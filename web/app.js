@@ -438,7 +438,8 @@ async function relayout({ fit = false, anchor = S.focus } = {}) {
   renderAll();
   edgeG.style.opacity = 0;
   clearTimeout(relayout.t);
-  relayout.t = setTimeout(() => { world.classList.remove('anim'); drawEdges(); edgeG.style.opacity = 1; renderExplode(); }, 360);
+  $('#labels').style.opacity = 0;
+  relayout.t = setTimeout(() => { world.classList.remove('anim'); drawEdges(); edgeG.style.opacity = 1; renderExplode(); renderMapLabels(); $('#labels').style.opacity = 1; }, 360);
   writeHash();
   renderPanel();
   updateCrumbs();
@@ -453,6 +454,8 @@ function nodeRect(id) {
 }
 
 function applyCamera() {
+  const mk = document.getElementById('arr');
+  if (mk) { const s = 7 / S.cam.z; mk.setAttribute('markerWidth', s); mk.setAttribute('markerHeight', s); }
   world.style.transform = `translate(${S.cam.x}px, ${S.cam.y}px) scale(${S.cam.z})` + (S.explode ? explodeTilt() : '');
   $('#zoomlbl').textContent = `${Math.round(S.cam.z * 100)}%`;
   stage.style.backgroundSize = `${24 * S.cam.z}px ${24 * S.cam.z}px`;
@@ -626,6 +629,7 @@ function renderCard(m) {
   if (el.dataset.key === key) return;
   const scroll = $('.body', el)?.scrollTop || 0;
   el.dataset.key = key;
+  el.classList.toggle('enter', !!el.dataset.lod && el.dataset.lod !== lod);
   el.dataset.lod = lod;
   const d = mData(m.id);
   el.innerHTML = cardHTML(m, d, lod, st);
@@ -637,20 +641,21 @@ function cardHTML(m, d, lod, st) {
   const name = shortName(m.id);
   const badge = st ? `<span class="chg-badge">${st}</span>` : '';
   if (!d) return `<div class="hd"><span class="nm">${esc(name)}</span></div>`;
-  const effects = [
-    d.ports.spawns.length ? '<span title="spawns async work" style="color:var(--k-spawn)">⇢</span>' : '',
-    d.ports.writes.length ? '<span title="writes state" style="color:var(--k-write)">✎</span>' : '',
-    d.ports.external.length ? '<span title="external request" style="color:#8c7a4a">⇄</span>' : '',
-    d.ports.throws.length ? '<span title="raises" style="color:var(--k-throw)">!</span>' : '',
-    d.ports.unknown ? `<span title="${d.ports.unknown} unresolved operations" style="color:var(--k-unknown)">?</span>` : '',
-  ].join('');
+  const sm = d.summary || { spawns: [], writes: [], external: [], throws: [] };
+  const effects = `<span class="fx">${[
+    d.ports.spawns.length + sm.spawns.length ? '<i class="fxd spawn" title="spawns async work"></i>' : '',
+    d.ports.writes.length + sm.writes.length ? '<i class="fxd write" title="writes persistent state"></i>' : '',
+    d.ports.external.length + sm.external.length ? '<i class="fxd ext" title="external request"></i>' : '',
+    d.ports.throws.length + sm.throws.length ? '<i class="fxd throw" title="raises"></i>' : '',
+    d.ports.unknown ? `<i class="fxd unk" title="${d.ports.unknown} unresolved operations"></i>` : '',
+  ].join('')}</span>`;
   const lodLbl = { source: 'source', expr: 'expressions', flow: 'control flow', contract: 'contract', gist: '', name: '', block: '' }[lod];
   const tools = lod === 'name' || lod === 'block' || lod === 'gist' ? '' :
-    `<span class="tool" data-act="lodm" title="Less detail here ( [ )">−</span><span class="tool" data-act="lodp" title="More detail here ( ] )">+</span><span class="tool" data-act="pin" title="Pin (P)">⌖</span><span class="tool" data-act="close" title="Remove from canvas">×</span>`;
+    `<span class="tools"><span class="tool" data-act="lodm" title="Less detail here ( [ )">−</span><span class="tool" data-act="lodp" title="More detail here ( ] )">+</span><span class="tool" data-act="pin" title="Pin (P)">⌖</span><span class="tool" data-act="close" title="Remove from canvas">×</span></span>`;
   const head = `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${d.visibility !== 'public' ? `<span class="vis">${d.visibility}</span>` : ''}${effects}${badge}${lodLbl ? `<span class="lod">${lodLbl}</span>` : ''}${tools}</div>`;
-  if (lod === 'block') return `<div class="hd" data-act="focus" style="flex-direction:column;gap:.2em"><span class="nm" title="${esc(m.id)}">${esc(name)}</span><span style="font-size:1.3em;letter-spacing:.2em">${effects}</span></div>`;
+  if (lod === 'block') return `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${effects}</div>`;
   if (lod === 'name') return head;
-  if (lod === 'gist') return head + `<div class="body gist">${gistHTML(d)}</div>`;
+  if (lod === 'gist') return head + `<div class="body">${gistHTML(d)}</div>`;
   if (lod === 'contract') return head + `<div class="body">${contractHTML(m, d)}</div>`;
   if (lod === 'flow' || lod === 'expr') return head + `<div class="body">${flowHTML(m, d, lod === 'expr')}</div>`;
   return head + `<div class="body"><div class="src">loading source…</div></div>`;
@@ -660,20 +665,21 @@ function cardHTML(m, d, lod, st) {
 // for the middle distance (too small for ports, too big for just a name).
 function gistHTML(d) {
   const p = d.ports, sm = d.summary || { spawns: [], writes: [], calls: [], external: [], throws: [] };
+  const row = (dot, html) => `<div class="g">${dot ? `<i class="fxd ${dot}"></i>` : '<i class="fxd" style="background:var(--c-data)"></i>'}<span>${html}</span></div>`;
   const lines = [];
-  if (d.params.length) lines.push(`<span style="color:var(--k-input)">in</span> ${esc(d.params.map((x) => x.name).join(', '))}`);
+  if (d.params.length) lines.push(row('', esc(d.params.map((x) => x.name).join(', '))));
   const spawns = [...p.spawns, ...sm.spawns];
-  if (spawns.length) lines.push(`<span style="color:var(--k-spawn)">⇢</span> ${spawns.length === 1 ? esc(shortId(spawns[0].target || spawns[0].label)) : `${spawns.length} async jobs`}`);
+  if (spawns.length) lines.push(row('spawn', spawns.length === 1 ? `<b>${esc(shortId(spawns[0].target || spawns[0].label))}</b>` : `<b>${spawns.length}</b> async jobs`));
   const writes = [...new Set([...p.writes, ...sm.writes].map((o) => shortModel(o.model || '?')))].filter((x) => x !== '?');
-  if (writes.length) lines.push(`<span style="color:var(--k-write)">✎</span> ${esc(writes.slice(0, 2).join(', '))}${writes.length > 2 ? ` +${writes.length - 2}` : ''}`);
+  if (writes.length) lines.push(row('write', `writes <b>${esc(writes.slice(0, 2).join(', '))}</b>${writes.length > 2 ? ` +${writes.length - 2}` : ''}`));
   const ext = [...p.external, ...sm.external];
-  if (ext.length) lines.push(`<span style="color:#8c7a4a">⇄</span> ${esc([...new Set(ext.map((o) => o.external))].join(', '))}`);
+  if (ext.length) lines.push(row('ext', esc([...new Set(ext.map((o) => o.external))].join(', '))));
   const calls = new Set([...p.calls, ...sm.calls].map((o) => o.target).filter((t) => t && ownerOf(t) !== d.owner));
-  if (calls.size) lines.push(`<span style="color:var(--k-call)">→</span> ${calls.size} other component${calls.size > 1 ? 's' : ''}`);
+  if (calls.size) lines.push(`<div class="g"><i class="fxd" style="background:var(--c-invoke)"></i><span>calls <b>${calls.size}</b> component${calls.size > 1 ? 's' : ''}</span></div>`);
   const thr = [...new Set([...p.throws, ...sm.throws].map((o) => o.exc))];
-  if (thr.length) lines.push(`<span style="color:var(--k-throw)">!</span> ${esc(thr[0])}${thr.length > 1 ? ` +${thr.length - 1}` : ''}`);
-  if (!lines.length) lines.push(`<span class="muted">returns ${esc(d.returns.kinds.join('|') || 'nil')}</span>`);
-  return `<div style="padding:.3em .7em;line-height:1.35;font-family:var(--mono);font-size:.95em">${lines.slice(0, 5).map((l) => `<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${l}</div>`).join('')}</div>`;
+  if (thr.length) lines.push(row('throw', `raises ${esc(thr[0].split('::').pop())}${thr.length > 1 ? ` +${thr.length - 1}` : ''}`));
+  if (!lines.length) lines.push(`<div class="g">returns ${esc(d.returns.kinds.join('|') || 'nil')}</div>`);
+  return `<div class="gist">${lines.slice(0, 5).join('')}</div>`;
 }
 
 const groupBy = (arr, f) => { const mm = new Map(); for (const x of arr) { const k = f(x); if (!mm.has(k)) mm.set(k, []); mm.get(k).push(x); } return mm; };
@@ -934,7 +940,7 @@ function drawEdges() {
     }
   }
   for (const [, bb] of bundles) if (bb.n > 1) labels.push({ x: (bb.a.x + bb.b.x) / 2, y: (bb.a.y + bb.b.y) / 2 - 8, t: `${bb.n} ${bb.e.kind}`, k: bb.e.kind });
-  const fsz = Math.max(10, Math.min(28, 11 / S.cam.z));
+  const fsz = 11 / S.cam.z;
   // greedy label placement: drop labels that would overlap an already placed one
   const placed = [];
   labels.sort((a, b) => (a.k === 'async' ? 0 : 1) - (b.k === 'async' ? 0 : 1));
@@ -944,7 +950,7 @@ function drawEdges() {
     if (placed.some((p) => p.x0 < box.x1 && box.x0 < p.x1 && p.y0 < box.y1 && box.y0 < p.y1)) { l.skip = true; continue; }
     placed.push(box);
   }
-  for (const l of labels.filter((x) => !x.skip)) svg += `<text class="elabel" x="${l.x}" y="${l.y}" text-anchor="middle" style="font-size:${fsz}px">${esc(l.t.length > 48 ? l.t.slice(0, 47) + '…' : l.t)}</text>`;
+  for (const l of labels.filter((x) => !x.skip)) svg += `<text class="elabel ${l.k}" x="${l.x}" y="${l.y}" text-anchor="middle" style="font-size:${fsz}px">${esc(l.t.length > 48 ? l.t.slice(0, 47) + '…' : l.t)}</text>`;
   edgeG.innerHTML = svg;
   edgeG.setAttribute('transform', 'translate(20000,20000)');
 }
@@ -1004,12 +1010,52 @@ let lastLOD = '';
 function onCamera() {
   applyCamera();
   updateCrumbs();
+  renderMapLabels();
   scaleLaneLabels();
   // re-render only cards whose LOD or collapse state changed
   const sig = [...G.methods.values()].map((m) => pickLOD(m.w || 1, m.tier || 'stub', S.cam.z)[0]).join() + [...G.boxes.values()].map(boxCollapsed).join();
   if (sig !== lastLOD) { lastLOD = sig; renderAll(); scheduleEdges(); }
   else for (const m of G.methods.values()) { const el = nodesEl.querySelector(`[data-node="${CSS.escape(m.id)}"]`); if (el) el.style.fontSize = `${pickLOD(m.w, m.tier, S.cam.z)[1]}px`; }
   writeHashSoon();
+}
+
+// Map-style labels: when a class or method is too small to carry readable text,
+// its name is drawn in screen space at a constant size, with collision avoidance
+// (focus and PR-significant items win), like place names on a map.
+function renderMapLabels() {
+  const L = $('#labels');
+  const z = S.cam.z;
+  const items = [];
+  const vw = stage.clientWidth, vh = stage.clientHeight;
+  const toS = (x, y) => [x * z + S.cam.x, y * z + S.cam.y];
+  for (const b of G.boxes.values()) {
+    if (b.x == null || b.kind !== 'class' || !boxCollapsed(b)) continue;
+    const [sx, sy] = toS(b.x + b.w / 2, b.y + b.h / 2);
+    const st = S.pr ? (S.pr.entities[b.id] === 'added' ? 'st-added' : S.pr.classChanges[b.id] || b.members.some((m) => diffStatus(m)) ? 'st-changed' : '') : '';
+    const pri = (S.focus === b.id || b.members.includes(S.focus)) ? 0 : st ? 1 : 2;
+    items.push({ id: b.id, sx, sy, t: b.id.split('::').pop(), k: 'c', pri, st });
+  }
+  for (const m of G.methods.values()) {
+    const b = G.boxes.get(m.cls);
+    if (m.x == null || !b || boxCollapsed(b)) continue;
+    if (pickLOD(m.w, m.tier, z)[0] !== 'block') continue;
+    const [sx, sy] = toS(m.x + m.w / 2, m.y + m.h / 2);
+    const st = diffStatus(m.id);
+    items.push({ id: m.id, sx, sy, t: shortName(m.id), k: 'm', pri: S.focus === m.id ? 0 : st ? 1 : 3, st: st ? `st-${st}` : '' });
+  }
+  items.sort((a, b) => a.pri - b.pri);
+  const placed = [], shown = new Set();
+  let html = '';
+  for (const it of items) {
+    if (it.sx < -50 || it.sy < -20 || it.sx > vw + 50 || it.sy > vh + 20) continue;
+    const w = it.t.length * (it.k === 'c' ? 6.6 : 6.4) + 18, h = 20;
+    const r = { x0: it.sx - w / 2 - 3, x1: it.sx + w / 2 + 3, y0: it.sy - h / 2 - 2, y1: it.sy + h / 2 + 2 };
+    if (placed.some((p) => p.x0 < r.x1 && r.x0 < p.x1 && p.y0 < r.y1 && r.y0 < p.y1)) continue;
+    placed.push(r); shown.add(it.id);
+    html += `<div class="ml ${it.k === 'm' ? 'm' : ''} ${S.focus === it.id ? 'sel' : ''} ${it.st}" style="left:${it.sx}px;top:${it.sy}px">${esc(it.t)}</div>`;
+  }
+  L.innerHTML = html;
+  for (const b of G.boxes.values()) nodesEl.querySelector(`[data-node="${CSS.escape(b.id)}"]`)?.classList.toggle('labelled', shown.has(b.id));
 }
 
 // IDE-style breadcrumbs for whatever is at the center of the view, as deep as the
@@ -1466,7 +1512,10 @@ $('#projection').onclick = async (e) => {
   }
   relayout({ anchor: S.focus });
 };
-$('#lens').innerHTML = Object.entries(LENSES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
+$('#lens').innerHTML = Object.entries(LENSES).map(([k, v]) => `<option value="${k}">Group: ${v.label}</option>`).join('');
+const savedTheme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+document.documentElement.dataset.theme = savedTheme;
+$('#theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('theme', t); };
 $('#lens').onchange = () => { S.lens = $('#lens').value; relayout({ anchor: S.focus }); };
 $('#explode').onclick = () => {
   S.explode = !S.explode;
@@ -1496,7 +1545,7 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('resize', () => onCamera());
 
-$('#legend').innerHTML = [['invoke', '#5b6b9a', 'solid'], ['async', 'var(--k-spawn)', 'dashed'], ['lifecycle', 'var(--k-emit)', 'dotted'], ['data', '#1f9a8a', 'solid'], ['write', 'var(--k-write)', 'solid'], ['error', 'var(--k-throw)', 'dashed']]
+$('#legend').innerHTML = [['invoke', 'var(--c-invoke)', 'solid'], ['async', 'var(--c-async)', 'dashed'], ['lifecycle', 'var(--c-lifecycle)', 'dotted'], ['data', 'var(--c-data)', 'solid'], ['write', 'var(--c-write)', 'solid'], ['error', 'var(--c-error)', 'dashed']]
   .map(([n, c, s]) => `<span><i style="border-color:${c};border-top-style:${s}"></i>${n}</span>`).join('');
 
 // --------------------------------------------------------------- URL state
@@ -1542,6 +1591,7 @@ async function boot() {
     if (/[#.]/.test(o.replace(/::/g, ''))) await openMethod(o); else await openClass(o);
   }
   if (h.get('focus')) S.focus = h.get('focus');
+  if (h.get('theme')) document.documentElement.dataset.theme = h.get('theme');
   if (h.get('explode')) setTimeout(() => $('#explode').click(), 500);
   if (h.get('cam')) { const [x, y, z] = h.get('cam').split(',').map(Number); S.cam = { x, y, z }; }
   await relayout({ fit: !h.get('cam') && G.boxes.size > 0 });

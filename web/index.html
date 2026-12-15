@@ -22,15 +22,16 @@
     <button data-p="failure">Failure</button>
     <button data-p="all">All</button>
   </div>
-  <label class="muted" style="font-size:12px">Group by <select id="lens" title="Grouping lens: regions only, never edges"></select></label>
-  <button id="prbtn" title="Review a commit or range as an architectural diff">Review diff…</button>
+  <select id="lens" title="Grouping lens: changes regions only, never edges"></select>
+  <button id="prbtn" title="Review a commit or range as an architectural diff">Review…</button>
   <div class="seg" id="prview" hidden>
     <button data-v="before">Before</button>
     <button data-v="diff" class="on">Diff</button>
     <button data-v="after">After</button>
   </div>
   <div class="spacer"></div>
-  <button id="explode" title="Experimental: tilt the canvas and show framework behavior on a plate behind the code">Explode ⧉</button>
+  <button id="explode" title="Experimental: tilt the canvas and show framework behavior on a plate behind the code">Explode</button>
+  <button id="theme" title="Light / dark">◐</button>
   <span id="zoomlbl" title="Camera zoom"></span>
   <button id="fit" title="Fit all (F)">Fit</button>
   <button id="clear" title="Clear canvas">Clear</button>
@@ -39,10 +40,11 @@
   <div id="world">
     <div id="lanes"></div>
     <svg id="edges" xmlns="http://www.w3.org/2000/svg"><defs>
-      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
+      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
     </defs><g id="edgegroup"></g></svg>
     <div id="nodes"></div>
   </div>
+  <div id="labels"></div>
   <div id="hud">
     <div id="crumbs"></div>
   </div>
