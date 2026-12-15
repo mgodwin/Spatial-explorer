@@ -1,0 +1,8 @@
+# Notes for agents working on this repo
+
+- Run: `node server/server.js` (port 4173). Repos come from `repos.json` (gitignored; copy repos.example.json). Corpus clones live in `../corpus`.
+- Verify UI changes with screenshots: `node test/shot.mjs "repo=shop&open=CheckoutService%23call" /tmp/x.png 1600 1000 [js]`. `window.app` exposes S, G, relayout, fitAll, zoomAt, etc.
+- Perf: `node test/perf.mjs mastodon PostStatusService`. Stress/correctness: `node test/stress.mjs` must print PASS.
+- The server caches indexes in memory: restart it after changing `indexer/index.rb` (disk cache invalidates on indexer mtime).
+- Never hand-author diagrams; everything must come from the IR. Unknown operations must stay visible.
+- Record measurements, decisions and limitations in docs/RESULTS.md.

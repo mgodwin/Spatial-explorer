@@ -1,0 +1,310 @@
+# Results, decisions and open problems (slice 1)
+
+Status as of 2026-12-15. All numbers below come from runs in this repository's
+harnesses (`test/perf.mjs`, `test/stress.mjs`) on a cloud container running
+headless Chrome. On real hardware with a GPU, frame times should be the same or
+better.
+
+## 1. What exists
+
+1. **Opening a real repository.** `repos.json` maps names to local git repos. The
+   working tree, or any revision, is indexed through `git cat-file`, so the checkout
+   is never touched.
+2. **Search** over classes, modules, methods, files and tables, in under 15ms on Mastodon.
+3. **Exact source on the canvas.** It's syntax highlighted, scrolls inside its card,
+   and has a gutter of IR markers that link source lines to ops and their edges.
+4. **Semantic abstractions when zooming out.** A method card drops through seven
+   representations: *source → expressions → control flow → contract → gist → name →
+   block*. A class becomes a single labelled block, a folder becomes a region, and
+   its parent folder becomes the label once the children are too small to read.
+5. **Revealing neighbours through ports.** Only the member at the other end of the
+   relation is materialized; the rest of the class stays behind a `+N hidden` badge.
+6. **Following relationships into source.** Every port maps to IR ops, and every op
+   has an exact source location.
+7. **Local variation of semantic detail.** Detail follows focus and graph distance,
+   and can be biased per card, independently of camera zoom.
+8. **Git diff as an architectural overlay**, with before / diff / after views on
+   one stable layout.
+9. **Interacting with contracts.** Parameters, return fields, writes, reads, spawns,
+   raises, external calls, resolved calls, own helpers and unresolved operations are
+   all individually clickable.
+
+## 2. Architecture
+
+### 2.1 Behavioral IR (language-independent core)
+
+`indexer/index.rb` compiles each method into an ordered list of ops:
+
+`INPUT TRANSFORM DECIDE CALL READ WRITE EMIT SPAWN AWAIT RETURN THROW REGION`. The
+`UNKNOWN` primitive is represented as `CALL` with `unknown: true`, so that
+uncertainty stays attached to a concrete operation and location.
+
+Each op records:
+
+- its source range;
+- `guard`: the stack of `[DECIDE op, branch]` it runs under, covering if/unless,
+  case/when, loops, short-circuit `&&`/`||`, and rescue;
+- `ctx`: the enclosing `REGION`s, which are transaction, lock and rescue boundaries;
+- `defs` and `uses`: local variables, giving intra-method data dependencies;
+- `target`: the resolved method id, if there is one;
+- a confidence level: `exact`, `convention`, `name` or `untyped`.
+
+Return statements record the returned *fields* when the value is a hash literal, a
+keyword `Struct.new`, or a local variable bound to one. Field reads in callers
+(`res[:total]`, `res.fetch(:total)`, `res.total`) are recorded as `field_uses`. This
+lets you click one return field and get only its consumers.
+
+**Dialects** (an MLIR-inspired idea, implemented as tables plus classification
+rules):
+
+- **persistence (Active Record):** each persistence verb has a lifecycle
+  description: validations, callbacks, transaction, raises, bulk. For example,
+  `update!` runs validations, `before_save`/`after_save`/`after_commit` and a
+  transaction, while `update_all` runs none of them. The dialect also covers
+  queries (one / many / scalar, and lazy relations), scopes, associations (typed
+  traversal), attribute writes (dirty tracking), and columns from `db/schema.rb`.
+- **lifecycle:** callbacks declared on a model, its superclasses or its concerns
+  (`included do … end`) are bound to the write ops that trigger them. Callbacks are
+  therefore reported as effects of `order.update!(…)`, even though no code in the
+  caller names them.
+- **concurrency:** `perform_later`, `perform_async`, `perform_in`, `deliver_later`
+  and `set(...).perform_later` become `SPAWN` ops with a payload and a target in a
+  separate execution context.
+- **external interfaces:** Faraday, Net::HTTP, Stripe, Redis and similar. Constants
+  from outside the repository become *opaque* calls: known to exist, deliberately
+  not expanded.
+- **http:** `params` is an `INPUT`, and `render`/`redirect_to`/`head` are a `RETURN`
+  of kind `http`, with JSON response fields.
+
+**Symbol resolution** is deliberately cheap: lexical constant resolution,
+superclass and include chains, `X.new`/`find`/`where`, association traversal,
+typed block parameters for collection iteration, class-wide ivar typing, and naming
+conventions (a parameter called `order` is an `Order`; `object` in
+`FooSerializer` is a `Foo`). Anything resolved by convention is marked `~` in the
+UI. Mailer actions (`Mailer.action` → `Mailer#action`) and service objects
+(`Foo.call` → `Foo#call`) are resolved by convention too.
+
+### 2.2 Cached semantic summaries
+
+`Idx.summary(method)` walks *self-calls into the same class or its ancestors* and
+merges the effects of those helpers: writes, spawns, external calls, raises, and
+calls to other components. Each merged effect is tagged `via #helper`. The public
+contract therefore describes what the method really does without expanding its
+private implementation. On Mastodon, `PostStatusService#call` has no direct effects;
+its summary has 6 spawned workers, `Status.save!`, `Quote.create` and 14 other
+components, all reached through helpers.
+
+### 2.3 Server
+
+There is one in-memory index per `repo@sha`, cached on disk per sha. The working
+tree is cached by HEAD plus a status digest. The server builds reverse indexes
+(callers, lifecycle callers) and answers lazy neighbourhood queries (`/api/entity`,
+`/api/method`, `/api/consumers`, `/api/table`, `/api/tests`). The client never
+downloads the whole graph. Mastodon's full IR is 16MB, and a typical interaction
+transfers a few KB.
+
+### 2.4 Semantic diff (`server/diff.js`)
+
+Ops are aligned by LCS on op keys (kind, label, target, persistence verb, attrs).
+The differences are then classified:
+
+| Category | Examples detected |
+|---|---|
+| contract | parameters, return fields added or removed, return kinds, returned values |
+| async | a synchronous call replaced by a `SPAWN` whose job reaches the same target ("moved to background"), plus the payload |
+| path | new or removed calls and spawns |
+| guard | new or removed conditions; an op that now runs under a different condition |
+| db | new, removed or changed writes; validations or callbacks no longer running; bulk vs per-record; **a write that moved into a background job** (comparing the lifecycle semantics of the old write with the job's write) |
+| transaction | boundaries added or removed; ops moved into or out of a transaction |
+| multiplicity | an op that is now inside or outside a loop |
+| failure | new or removed raises, changed rescue handling |
+| lifecycle (class level) | effective callbacks, including those from concerns, added or removed |
+| affected | unchanged callers of methods whose contract changed or that were removed; unchanged writers of models whose callbacks changed; plus one transitive hop |
+
+The PR view materializes only the significant changed methods, the targets of
+their new or moved paths, and the affected consumers.
+
+### 2.5 Canvas
+
+- **Two independent detail controls.** A card's *footprint tier* (stub → contract →
+  flow → source) is set by focus: distance 0 is flow, 1 is contract, 2 and beyond is
+  stub. Pins, PR significance and per-card bias (`[`/`]`) adjust it. The *rendered
+  LOD* is then chosen from the footprint's projected screen size, picking the
+  richest LOD whose text would be legible. Going beyond a footprint's native LOD
+  requires comfortably large text, so contracts don't flicker into control flow.
+  Together these give foveation: you can read one method while the architecture
+  around it stays visible.
+- **Stable spatial identity.** Each component gets a (column, insertion order) slot
+  on first reveal: downstream components go right, callers left, and the slot never
+  changes. Lanes come from the grouping lens. Changing focus moves cards smoothly
+  while the camera compensates, so the focused card stays where it was on screen.
+  PR before/after views share one union layout.
+- **Ports, not classes.** Edges anchor to the exact port row or op row, or to the
+  exact source line when a card shows source. In a collapsed class block, each
+  member gets its own stub on the boundary, inputs on the left and outputs on the
+  right. Bundling only merges the middle of parallel paths. This keeps contraction
+  from implying false dependencies: A→B.x plus B.y→C never draws an A→C path
+  through a shared point.
+- **Edge kinds look different:** invoke (solid), async (animated dashed orange,
+  labelled with the payload), lifecycle (dotted purple, labelled with the callback
+  event), data (teal, labelled with the field), write/read (blue), error (red
+  dashed), external.
+- **Grouping lenses** change only regions, never edges. Nested folders is the
+  default: when leaf folders get too small to label, their parent folder takes over
+  the label, which works like map labels. Breadcrumbs at the top follow the active
+  lens and zoom depth: folders → file → class → method.
+
+## 3. Measurements
+
+### Indexing (cold; Prism parse + IR compile, single process)
+
+| Repo | Files | Classes/modules | Methods | IR ops | Index time |
+|---|---:|---:|---:|---:|---:|
+| Mastodon | 1,539 | 1,758 | 7,641 | ~55k | 3.1–4.0 s |
+| Lobsters | 346 | 333 | 1,058 | 11k | 0.6–0.8 s |
+| Sidekiq | 107 | 159 | 831 | 5.9k | 0.37–0.4 s |
+| Rack | 51 | 94 | 578 | 3.9k | 0.21–0.33 s |
+| Solid Queue | 84 | 97 | 569 | 3.2k | 0.2–0.3 s |
+
+Warm start, from the on-disk cache, takes about 1s for Mastodon (JSON parse plus
+reverse indexes). Diffing two Mastodon revisions takes about 4s cold, since both
+are indexed in parallel, and about 70ms once cached.
+
+### Interaction latency (headless Chrome, 1600×1000)
+
+| Repo / target | Search | Open (fetch + layout + render) | Refocus | Zoom frame p50 / p95 | Pan frame p95 |
+|---|---:|---:|---:|---:|---:|
+| Mastodon / PostStatusService | 12 ms | 50–57 ms | 19–26 ms | 16.7 / 17.7–20 ms | 16.8 ms |
+| Mastodon / Account (60 members, many concerns) | 9.5 ms | 88 ms | 34 ms | 16.7 / 21.7 ms | 17.1 ms |
+| Lobsters / Story | 5 ms | 89 ms | 48 ms | 16.7 / 20.2 ms | 17.5 ms |
+| Sidekiq / Sidekiq::Client | 5 ms | 95 ms | 35 ms | 16.7 / 18.5 ms | 17.8 ms |
+| Rack / Rack::Request | 4 ms | 48 ms | 33 ms | 16.7 / 18.3 ms | 19.1 ms |
+
+A frame p50 of 16.7ms means the frame budget is set by vsync, not by the app. The
+occasional 30–50ms frames happen when cards cross an LOD threshold and are
+re-rendered. Only cards whose LOD changed are rebuilt.
+
+### Stress test (`node test/stress.mjs`)
+
+| | shop | shop-noise |
+|---|---:|---:|
+| methods in repo | 15 | 4,015 |
+| `Order` members / associations | 3 / 3 | 4,003 / 203 |
+| methods shown for the receipt PR | **3** | **3** |
+| hidden dependency found | ✔ | ✔ |
+
+The PR moves receipt delivery from `ReceiptMailer.receipt(order).deliver_now` into
+`SendReceiptJob`. It also replaces `order.update!(receipt_sent_at:)` with
+`Order.where(id:).update_all(...)` inside the job, and changes the return
+contract.
+
+In both repos the diff reports:
+
+- "moved to background" with payload `order.id`;
+- "write moved into background job: callbacks no longer run, validations no longer
+  run, now a bulk operation; skipped callbacks: `recalculate_total`,
+  `notify_warehouse`";
+- the transaction boundary;
+- the new guard;
+- `:receipt_status` added and `:order` removed;
+- `OrdersController#create` as an unchanged but affected consumer.
+
+The *seemingly unrelated* follow-up commit adds a concern with
+`after_save :award_points`. The tool reports it as a class-level lifecycle change
+on `Order` and marks `Order#mark_paid!` as affected (it persists an Order).
+`mark_paid!`'s write now lists `after_save LoyaltyPoints#award_points` as an effect.
+
+### Real PRs (Mastodon)
+
+- `0a8b993` (removes a refresh hack in `Account#needs_background_refresh?`): contract
+  change in the returned values, two removed guards, removed cache reads, and **5
+  unchanged callers flagged as affected**, including `AccountRefreshWorker#perform`
+  and two ActivityPub handlers.
+- `a86e3ea` ("use cascade" in `BatchedRemoveStatusService`): reports the removed
+  `PreviewCardsStatus.delete_all` and the associated reads. It does **not** yet show
+  that the deletion moved into a database `ON DELETE CASCADE` added by a migration.
+  See the limitations below.
+- `304077f` (removes account merging): 4 removed methods, the removed call from
+  `ActivityPub::ProcessAccountService#call`, and the mixin change on `Account`.
+
+## 4. Design decisions and why
+
+- **Prism plus a home-grown light resolver instead of a full type system.** It's
+  fast (Mastodon in about 3s) and keeps every op attached to an exact location. Types
+  come from Rails conventions and local inference. Where inference fails, the op
+  stays visible as `?` / unresolved; it is never dropped.
+- **Lazy neighbourhoods instead of a precomputed global graph.** The visible diagram
+  scales with what you are investigating; the stress test exists to prove that.
+- **Two detail controls (footprint tier and rendered LOD), not a global zoom
+  threshold.** Footprint is about attention and LOD is about legibility; combining
+  them is what produces the foveated look.
+- **DOM plus SVG, not canvas or WebGL.** It gives readable, selectable source text,
+  native scrolling inside cards, and cheap pan/zoom through a single CSS transform.
+  It runs at 60fps at the scale we show (tens of cards). WebGL would only pay off for
+  thousands of on-screen nodes, which the product deliberately avoids.
+- **A custom deterministic slot layout instead of ELK for now.** ELK lays out the
+  whole graph globally, so revealing one node can move everything. Insertion-stable
+  slots keep spatial memory intact. ELK is still promising for ordering *within* a
+  column and for edge routing; see the next experiments.
+- **Semantic diff on IR ops, not lines.** It lets a change from `update!` to
+  `update_all` read as "callbacks no longer run", which no text diff can say.
+
+## 5. Known limitations (honest list)
+
+- **Resolution gaps.** Dynamic dispatch (`send`, `public_send`, `method_missing`),
+  metaprogrammed methods (`define_method`, `delegate` is only partial), and most
+  instance types across method boundaries are unresolved. About 27% of Mastodon's IR
+  ops are `unknown` calls. Many are framework helpers (`t`, `can?`, `redirect_to`)
+  or untyped receivers; they are shown, not hidden.
+- **Returned fields** are only known for literal hashes, keyword `Struct.new`, and
+  locals bound to them. Serializers, `as_json` and POROs with readers are not traced.
+- **Schema-level effects** (`ON DELETE CASCADE`, triggers, DB-enforced constraints) are
+  not part of the persistence dialect yet. That's why `a86e3ea` reads as a removed
+  write rather than a moved effect.
+- **Callback conditions** (`if:`, `on:`) are shown but not evaluated against the
+  calling path. `after_commit on: :update` is still listed for a create.
+- **Error propagation** in the Failure projection connects raises to visible callers;
+  it does not yet match exception classes against `rescue` clauses on the path.
+- **Layout.** Long intra-column edges can cross cards. There is no ordering
+  optimization within a column yet, and edge labels are thinned by greedy
+  collision removal rather than placed.
+- **The exploded view** is a visual prototype. Its plates are generated from the
+  dialect descriptions, but you can't navigate into them yet, and tilt interactions
+  (picking, panning in perspective) are basic.
+- **Tests panel** relies on textual mentions in `spec/` / `test/` files, not on
+  coverage.
+- **Cold diff indexing** re-parses both revisions in full. Incremental indexing by
+  blob sha would make it near-instant (see below).
+- The `shop` fixture is synthetic by design, so the receipt story is reproducible.
+  The real-repo results above are the ones that matter for comprehension.
+
+## 6. Promising next experiments
+
+1. **Incremental, per-blob indexing.** Cache the skeleton and ops per file blob sha,
+   and re-resolve only files that reference changed constants. Cold PR diffs should
+   drop from about 4s to well under 1s.
+2. **ruby-lsp / RBS / Sorbet signatures as a type oracle** to shrink the `unknown`
+   set. The IR already carries confidence levels, so these can be layered in.
+3. **Schema dialect**: parse migrations and `schema.rb` foreign keys
+   (`on_delete`), unique indexes and check constraints as DB-side effects of writes.
+4. **Evaluate callback conditions on the path** (`on:`, `if: :saved_change_to_x?`
+   against the attrs actually written), so lifecycle effects are narrowed rather than
+   only listed.
+5. **ELK for local ordering and orthogonal routing** inside the stable slot frame:
+   run it per column or region with fixed slot constraints.
+6. **Exploded view, part 2**: make framework plates navigable (click a stage to open
+   the actual Rails callback chain), animate the separation with zoom, and put
+   generated association methods, scopes and `delegate` targets on the same back
+   plate. This is Mark's "go behind the code" idea.
+7. **Machine-inferred grouping lens** (optional, off by default): embeddings of
+   normalized IR plus contracts, clustered into domain regions. It changes regions
+   only and can never create edges. It's already structurally supported, because
+   lenses are pure functions from component to region.
+8. **Runtime evidence**: ingest OpenTelemetry or ActiveSupport::Notifications traces to
+   weight edges, confirm dynamic-dispatch targets, and show example payloads on
+   async edges. This would never execute mutations.
+9. **Across-revision identity**: keep layout slots in localStorage keyed by entity
+   id, so a component stays where you last saw it across sessions and revisions.
+10. **Value-level flow across methods**: connect parameter ports to the argument
+    producers at call sites (the IR already has `uses` per call op), giving true
+    interprocedural "follow this value".

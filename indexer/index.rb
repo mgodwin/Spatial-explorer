@@ -955,8 +955,8 @@ module Spatial
       end
       if tail && op
         add_return_op(op, n)
-      elsif tail && n.block.nil?
-        nil
+      elsif tail
+        add_return(n, n) # value of an uninteresting expression (e.g. `domain.nil?`) is still a return
       end
       op
     end

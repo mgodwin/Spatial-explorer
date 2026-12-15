@@ -900,8 +900,16 @@ function drawEdges() {
   const labels = [];
   for (const { e, a, b, bundle } of drawn) {
     const self = e.from === e.to;
+    const fromBox = G.methods.get(e.from)?.cls, toBox = G.methods.get(e.to)?.cls;
+    const sameBox = fromBox && fromBox === toBox && !a.collapsed;
     let d;
     if (self) { d = `M${a.x},${a.y} c 40,0 40,30 0,30`; }
+    else if (sameBox) {
+      // call between members of one class: a tight arc along the class's right edge
+      const t = G.methods.get(e.to), bx = t.x + t.w;
+      const by = b.y, bulge = 26 + Math.min(60, Math.abs(by - a.y) / 6);
+      d = `M${a.x},${a.y} C${a.x + bulge},${a.y} ${bx + bulge},${by} ${bx + 2},${by}`;
+    }
     else if (b.x > a.x + 20) {
       const bb = bundle && bundles.get(bundle);
       if (bb) { // converge to the bundle midpoint so parallel class-level flows read as one
