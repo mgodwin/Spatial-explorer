@@ -11,7 +11,7 @@
 // so the focal method can show source while its neighbors show contracts and
 // the periphery shows names — foveated, not a scaled bitmap.
 import { dedupEdges, prSeed } from './core.js';
-import { storyHTML, fullLines, mergeStories, storyTargets, markCrossings } from './story.js';
+import { storyHTML, effectsHTML, fullLines, mergeStories, storyTargets, markCrossings } from './story.js';
 import { highlightLine, esc } from './highlight.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -307,11 +307,8 @@ function methodSize(m) {
   const lines = d ? d.lines : 10;
   switch (m.tier) {
     case 'stub': return [240, 36];
-    case 'contract': {
-      const n = d ? fullLines(storyOf(m, d)) : 4;
-      return [340, Math.min(200, Math.max(78, 58 + 36 * Math.ceil(Math.min(n, 15) / 5)))];
-    }
-    case 'flow': { const n = d ? fullLines(storyOf(m, d)) : 6; return [460, Math.min(420, Math.max(120, 66 + 40 * Math.ceil(n / 5)))]; }
+    case 'contract': return [300, 92];
+    case 'flow': return [500, 140];
     case 'source': return [620, Math.min(660, Math.max(150, 44 + 17 * (lines + (S.pr ? 6 : 0)) + 14))];
   }
 }
@@ -776,7 +773,7 @@ function storyCardHTML(m, d, lod) {
   const fs = m._fs || 12;
   const story = storyOf(m, d);
   let top = '';
-  if (lod !== 'gist') {
+  if (lod !== 'gist' && S.focus === m.id) {
     const inputs = d.ops.filter((o) => o.k === 'INPUT');
     for (const x of d.params) {
       const op = inputs.find((o) => o.label === x.name);
@@ -786,15 +783,9 @@ function storyCardHTML(m, d, lod) {
     if (d.ports.unknown) top += `<span class="port unknown" data-act="unknown" title="Operations whose target could not be resolved. Shown, not assumed irrelevant.">? ${d.ports.unknown}</span>`;
     top = `<div class="sin">${top}</div>`;
   }
-  // capacity in shapes: rows of shapes that fit, times shapes per row
-  const rowH = fs * 2.6, perRow = Math.max(2, Math.floor((m.w - fs) / (fs * 6.5)));
-  const avail = m.h - fs * 2.2 - (lod !== 'gist' ? fs * 2 : 0) - 8;
-  const rows = Math.max(1, Math.floor(avail / rowH));
-  const budget = lod === 'gist' ? Math.max(3, Math.min(8, rows * perRow)) : Math.max(4, Math.round(rows * perRow * 0.8));
   const T = S.trace;
-  const hit = T ? (n) => T.hit.has(n.src || `${m.id}:${n.op}`) || (!n.via && n.t === 'step' && T.hit.has(`${m.id}:${n.op}`)) : null;
-  const { html } = storyHTML(story, budget, { sel, hit, forced: m.sx || {}, forceMinor: !!m.sxMinor });
-  return top + (story.length ? html : `<div class="story"><div class="sl k-return"><i class="sg">⟵</i><span class="st">${esc(d.returns.kinds.join('|') || 'nil')}</span></div></div>`);
+  const hit = T ? (n) => n && (T.hit.has(n.src || `${m.id}:${n.op}`)) : null;
+  return top + effectsHTML(story, { sel, hit, max: lod === 'gist' ? 4 : 6 });
 }
 
 function contractHTML(m, d) {
@@ -1674,32 +1665,7 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('resize', () => onCamera());
 
-$('#legend').innerHTML = [['invoke', 'var(--c-invoke)', 'solid'], ['async', 'var(--c-async)', 'dashed'], ['lifecycle', 'var(--c-lifecycle)', 'dotted'], ['data', 'var(--c-data)', 'solid'], ['write', 'var(--c-write)', 'solid'], ['error', 'var(--c-error)', 'dashed']]
-  .map(([n, c, s]) => `<span><i style="border-color:${c};border-top-style:${s}"></i>${n}</span>`).join('')
-  + '<button id="shapekey" title="What the shapes mean">Shapes</button>';
-// Shape key, drawn with the same markup and styles the cards use.
-const SHAPE_KEY = [
-  ['<div class="sh k-write"><span class="nm">Order</span></div>', 'Database write (model name)'],
-  ['<div class="sh k-write"><span class="nm">Order</span><span class="fxdots"><i class="d k-callback"></i><i class="d k-commit"></i></span></div>', 'Write that fires callbacks / after-commit hooks'],
-  ['<div class="sh k-write"><span class="nm">Order</span><span class="skip"></span></div>', 'Write that skips callbacks and validations (update_all, update_column)'],
-  ['<div class="sh k-spawn"><span class="nm">SendReceiptJob</span></div>', 'Background job enqueued'],
-  ['<div class="sh k-ext"><span class="nm">Stripe</span></div>', 'External system: HTTP API, Redis, email'],
-  ['<div class="sh k-call"><span class="nm">charge</span><span class="fxdots"><i class="d k-ext"></i><i class="d k-throw"></i></span></div>', 'Call into another component; squares = what it causes'],
-  ['<div class="sh k-guard"></div>', 'Guard: returns early if a condition holds (hover for it)'],
-  ['<div class="sh k-guard raises"></div>', 'Guard that raises'],
-  ['<div class="sh k-throw"></div>', 'Raises an exception'],
-  ['<div class="sh k-callback"><span class="nm">award_points</span></div>', 'Lifecycle callback'],
-  ['<div class="sh k-return"><span class="port field"></span><span class="port field"></span></div>', 'Returns; each dot is a field (click to trace it)'],
-  ['<div class="sh k-unknown"></div>', 'Unresolved call: target unknown, shown not hidden'],
-  ['<div class="sb b-txn" style="min-width:5em"><span class="tag">txn</span><div class="flow closed"><i class="d k-write"></i></div></div>', 'Database transaction'],
-  ['<div class="sb b-commit" style="min-width:5em"><span class="tag">after commit</span><div class="flow closed"><i class="d k-callback"></i></div></div>', 'Runs after the transaction commits'],
-  ['<div class="sb b-loop" style="min-width:3em"><span class="tag">↻</span><div class="flow closed"><i class="d k-call"></i></div></div>', 'Repeated per item'],
-  ['<div class="sb b-if" style="min-width:3em"><span class="tag">◇</span><div class="flow closed"><i class="d k-call"></i></div></div>', 'Only under a condition'],
-  ['<div class="sb b-rescue" style="min-width:3em"><span class="tag">!</span><div class="flow closed"><i class="d k-throw"></i></div></div>', 'Error handler'],
-  ['<div class="sb b-helper"><span class="cap">helper</span><div class="flow closed"><i class="d k-write"></i></div></div>', "This object's own helper method, folded in"],
-];
-document.body.insertAdjacentHTML('beforeend', `<div id="shapekeyp" hidden><div class="story shapes">${SHAPE_KEY.map(([h, t]) => `<div class="kr"><div class="ks">${h}</div><span>${t}</span></div>`).join('')}</div></div>`);
-$('#shapekey').onclick = () => { $('#shapekeyp').hidden = !$('#shapekeyp').hidden; };
+$('#legend').remove();
 
 // --------------------------------------------------------------- URL state
 // #repo=shop&open=CheckoutService&pr=HEAD~2..HEAD~1&view=diff&focus=..&z=..

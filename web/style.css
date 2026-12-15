@@ -394,3 +394,21 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 #shapekeyp .kr { display: flex; align-items: center; gap: 12px; padding: 5px 0; color: var(--ink-2); font-size: .9em; }
 #shapekeyp .ks { width: 150px; flex: none; display: flex; justify-content: center; }
 #shapekeyp .sh, #shapekeyp .sb { cursor: default; }
+
+/* ---- minimal effects view ------------------------------------------------- */
+.fxrow { display: flex; flex-wrap: wrap; align-items: center; gap: .5em; padding: .7em .7em .8em; font-family: var(--sans); }
+.fxb { display: inline-flex; align-items: center; height: 2.1em; padding: 0 .75em; border-radius: .4em; cursor: pointer; font-weight: 600; font-size: .9em; color: var(--ink); background: var(--surface-2); border: 1.5px solid var(--border-strong); max-width: 12em; }
+.fxb .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fxb.k-write { border-color: var(--c-write); background: color-mix(in srgb, var(--c-write) 10%, var(--surface)); }
+.fxb.k-spawn { border-color: var(--c-async); background: color-mix(in srgb, var(--c-async) 9%, var(--surface)); }
+.fxb.k-ext { border-color: var(--c-external); background: color-mix(in srgb, var(--c-external) 9%, var(--surface)); }
+.fxb:hover { box-shadow: 0 0 0 2px var(--select-soft); }
+.fxtxn { display: inline-flex; gap: .4em; padding: .35em; border: 2px solid var(--ink-3); border-radius: .55em; }
+.fxmore { color: var(--ink-3); font-size: .85em; }
+.fx-none { height: .6em; }
+.fxb.st-add { box-shadow: 0 0 0 2px var(--add); } .fxb.st-rem { box-shadow: 0 0 0 2px var(--rem); opacity: .6; text-decoration: line-through; }
+.fxb.st-mov { box-shadow: 0 0 0 2px var(--chg); } .fxb.st-movfrom { box-shadow: 0 0 0 2px var(--chg); opacity: .45; }
+.fxb.on-trace { box-shadow: 0 0 0 2.5px var(--c-data); }
+.tracing .fxb:not(.on-trace) { opacity: .35; }
+.lod-gist .fxb .nm { display: none; } .lod-gist .fxb { width: 1.4em; padding: 0; height: 1.4em; }
+.card .hd .fx { display: none; }

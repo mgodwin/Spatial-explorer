@@ -245,3 +245,56 @@ export function markCrossings(merged) {
   }
   return merged;
 }
+
+// ---- minimal view ---------------------------------------------------------
+// A method reduced to what it changes in the world: the records it writes, the
+// jobs it starts, the outside systems it talks to. Effects reached through calls
+// into other components are included (that is what the call *does*). Writes
+// inside a transaction sit in one box. Nothing else is drawn; no legend needed,
+// because every box carries the name of the thing it touches.
+export function effectsOf(story) {
+  const groups = []; // [{txn: bool, items: [{kind, name, key, src, op, target}]}]
+  let cur = null;
+  const push = (txn, it) => {
+    if (!cur || cur.txn !== txn) { cur = { txn, items: [] }; groups.push(cur); }
+    if (!cur.items.some((x) => x.key === it.key)) cur.items.push(it);
+  };
+  const ownerName = (id) => (id || '').replace(/[#.][^#.]+$/, '').split('::').pop();
+  const walk = (xs, txn) => xs.forEach((n) => {
+    if (n.t === 'block') return walk(n.children, txn || n.kind === 'txn');
+    const at = { src: n.src, op: n.op, via: n.via, target: n.target, st: n.st, step: n };
+    if (n.kind === 'write') { const nm = (n.text || '').split('.')[0]; push(txn, { kind: 'write', name: nm, key: `w:${nm}`, ...at }); }
+    else if (n.kind === 'spawn') { const nm = ownerName(n.target) || n.text; push(txn, { kind: 'spawn', name: nm, key: `s:${nm}`, ...at }); }
+    else if (n.kind === 'ext') { const nm = n.mail ? 'Email' : (n.text || '').split('::')[0]; push(txn, { kind: 'ext', name: nm, key: `e:${nm}`, ...at }); }
+    else if (n.kind === 'call' && n.fx) {
+      for (const w of n.fx.writes) { const nm = w.split('.')[0]; push(txn, { kind: 'write', name: nm, key: `w:${nm}`, ...at, via: n.target }); }
+      for (const sp of n.fx.spawns) { const nm = ownerName(sp); push(txn, { kind: 'spawn', name: nm, key: `s:${nm}`, ...at, via: n.target }); }
+      for (const e of n.fx.ext) { const nm = e.split('::')[0]; push(txn, { kind: 'ext', name: nm, key: `e:${nm}`, ...at, via: n.target }); }
+    }
+  });
+  walk(story, false);
+  return groups;
+}
+
+export function effectsHTML(story, ctx) {
+  const groups = effectsOf(story);
+  if (!groups.length) return '<div class="fx-none"></div>';
+  let shown = 0;
+  const max = ctx.max || 6;
+  const box = (it) => {
+    const hit = ctx.hit && ctx.hit(it.step);
+    const act = it.kind === 'spawn' ? `data-act="spawn" data-arg="${esc(it.target || '')}"` : it.via || it.kind === 'call' ? `data-act="reveal" data-arg="${esc(it.via || it.target || '')}"` : it.kind === 'write' ? `data-act="write" data-arg="${it.op}"` : `data-act="external" data-arg="${esc(it.name)}"`;
+    const title = `${it.kind === 'write' ? 'writes' : it.kind === 'spawn' ? 'starts job' : 'talks to'} ${it.name}${it.via ? ` (via ${it.via})` : ''}`;
+    return `<div class="fxb k-${it.kind}${it.st ? ` st-${it.st}` : ''}${hit ? ' on-trace' : ''}" ${act} data-ports="op:${it.op}${it.via ? ` sum:${esc(it.via)}` : ''}" title="${esc(title)}"><span class="nm">${esc(it.name)}</span></div>`;
+  };
+  const parts = [];
+  let hidden = 0;
+  for (const g of groups) {
+    const items = g.items.filter(() => (shown < max ? (shown++, true) : (hidden++, false)));
+    if (!items.length) continue;
+    const inner = items.map(box).join('');
+    parts.push(g.txn ? `<div class="fxtxn" title="database transaction">${inner}</div>` : inner);
+  }
+  if (hidden) parts.push(`<span class="fxmore">+${hidden}</span>`);
+  return `<div class="fxrow">${parts.join('')}</div>`;
+}
