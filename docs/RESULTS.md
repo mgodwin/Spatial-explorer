@@ -330,3 +330,10 @@ provenance chip (file / class) and staying near their siblings unless the lens
 has a real reason to split them. Lens switches animate. Later experiment: flag
 members whose behavior clusters with a different class than the one they are
 declared in ("misplaced code").
+
+## Round 2 additions (Dec 15)
+
+- **Behavioral story** (server/story.js): each method compiled into guard / call-with-effects / write (+callbacks) / async / external / raise / return steps; transaction, loop, branch, rescue and helper regions as blocks; same-class helpers inlined; `after_commit` callbacks hoisted after the transaction; async work enqueued inside a transaction flagged.
+- **Shapes, not text, above source** (Mark: "more rectangles, less text"; "no lines of things until the actual lines of code"). Effects are rectangles, regions are boxes, order is arrows. A shape budget from the card's on-screen size opens blocks by importance, so zoom unfolds the story. The IR-operations listing was removed; zoom goes from shapes to source.
+- **Value trace** (server/trace.js, `/api/trace`): param or return field → callees (arg→param by position/keyword), jobs (payload→param), instance variables into same-object helpers, return fields into reading callers, and upstream to every write of a model attribute. ~0.4 s on Mastodon PostStatusService (80-hop cap). Limitation: value matching inside an op uses the op's captured expression texts.
+- **Transaction-boundary lens**: regions = inside a transaction (opens one, or called inside one) / after commit / background jobs / outside. Switching to it brings in after-commit callbacks of visible writes.

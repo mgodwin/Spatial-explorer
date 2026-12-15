@@ -331,6 +331,18 @@ const LENSES = {
   context: { label: 'Execution context', of: (b, e) => e?.lane || 'other' },
   namespace: { label: 'Namespace', of: (b) => (b.id.includes('::') ? b.id.split('::')[0] : '(top level)') },
   folders2: { label: 'Folders (nested)', of: (b, e) => (e?.files?.[0] || '').split('/').slice(0, -1).join('/') || '.' },
+  transaction: {
+    label: 'Transaction boundary',
+    // where each component's behavior runs relative to database transactions:
+    // inside one (directly, or called from inside), after commit, in a background
+    // job, or outside any explicit transaction
+    of: (b) => {
+      const R = txnRoles();
+      const roles = b.members.map((mid) => R.get(mid)).filter(Boolean);
+      const pick = (k) => roles.find((r) => r.k === k);
+      return (pick('txn') || pick('commit') || pick('async') || { label: '4 · outside transactions' }).label;
+    },
+  },
   ownership: {
     label: 'Data ownership',
     of: (b, e) => {
@@ -343,6 +355,39 @@ const LENSES = {
   },
 };
 LENSES.folders = LENSES.folders2; delete LENSES.folders2;
+// Per visible method: its role relative to transactions, derived from the stories
+// of the visible methods (a method that opens a transaction, or is called inside
+// one, belongs to that transaction's region).
+let _txnRolesKey = null, _txnRoles = new Map();
+function txnRoles() {
+  const key = [...G.methods.keys()].join(',') + (S.pr?.head || '');
+  if (key === _txnRolesKey) return _txnRoles;
+  const R = new Map();
+  const set = (id, r) => { const cur = R.get(id); const rank = { txn: 0, commit: 1, async: 2 }; if (!cur || rank[r.k] < rank[cur.k]) R.set(id, r); };
+  for (const id of G.methods.keys()) {
+    const d = mData(id);
+    if (!d) continue;
+    const walk = (xs, txn) => {
+      for (const n of xs) {
+        if (n.t === 'block') {
+          if (n.kind === 'txn') { const lbl = `1 · ${n.label.replace('.transaction', '')} transaction`; set(id, { k: 'txn', label: lbl }); walk(n.children, lbl); }
+          else if (n.kind === 'commit') for (const c of n.children) c.target && set(c.target, { k: 'commit', label: '2 · after commit' });
+          else walk(n.children, txn);
+          continue;
+        }
+        if (txn && n.target && (n.kind === 'call' || n.kind === 'callback')) set(n.target, { k: 'txn', label: txn });
+        if (n.kind === 'spawn' && n.target) set(n.target, { k: 'async', label: '3 · background jobs' });
+        for (const c of n.commit || []) c.target && set(c.target, { k: 'commit', label: '2 · after commit' });
+        for (const c of n.fx?.commit || []) c.target && set(c.target, { k: 'commit', label: '2 · after commit' });
+      }
+    };
+    walk(d.story || [], null);
+    if (eData(ownerOf(id))?.lane === 'job') set(id, { k: 'async', label: '3 · background jobs' });
+  }
+  _txnRolesKey = key; _txnRoles = R;
+  return R;
+}
+
 function laneOf(b) {
   if (b.kind === 'table') return 'db';
   if (b.kind === 'external') return 'external';
@@ -350,6 +395,7 @@ function laneOf(b) {
 }
 function laneName(l) {
   if (S.lens === 'context' || l === 'db' || l === 'external') return (LANES.find((x) => x[0] === l) || [0, l])[1];
+  if (S.lens === 'transaction') return l.replace(/^\d · /, '');
   if (S.lens === 'folders') { const n = S.dirs?.[l]; return `${l.split('/').pop()}/${n ? `  · ${n} files` : ''}`; }
   return l;
 }
@@ -1591,7 +1637,14 @@ $('#lens').innerHTML = Object.entries(LENSES).map(([k, v]) => `<option value="${
 const savedTheme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 document.documentElement.dataset.theme = savedTheme;
 $('#theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('theme', t); };
-$('#lens').onchange = () => { S.lens = $('#lens').value; relayout({ anchor: S.focus }); };
+$('#lens').onchange = async () => {
+  S.lens = $('#lens').value;
+  if (S.lens === 'transaction') { // bring in after-commit callbacks so that region has its members
+    const R = txnRoles(); let n = 0;
+    for (const [id, r] of R) if (r.k === 'commit' && !G.methods.has(id) && n++ < 4) await revealMethod(id, { anchor: S.focus, dir: 1, silent: true });
+  }
+  relayout({ anchor: S.focus });
+};
 $('#explode').onclick = () => {
   S.explode = !S.explode;
   $('#explode').classList.toggle('on', S.explode);
