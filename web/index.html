@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spatial Software Explorer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header id="bar">
+  <div class="brand">◳ Spatial</div>
+  <select id="repo" title="Repository"></select>
+  <div id="searchwrap">
+    <input id="search" placeholder="Search class, method, file, table…  ( / )" autocomplete="off" spellcheck="false">
+    <div id="results" hidden></div>
+  </div>
+  <div class="seg" id="projection" title="Projection over the same semantic graph">
+    <button data-p="execution" class="on">Execution</button>
+    <button data-p="data">Data</button>
+    <button data-p="state">State</button>
+    <button data-p="failure">Failure</button>
+    <button data-p="all">All</button>
+  </div>
+  <button id="prbtn" title="Review a commit or range as an architectural diff">Review diff…</button>
+  <div class="seg" id="prview" hidden>
+    <button data-v="before">Before</button>
+    <button data-v="diff" class="on">Diff</button>
+    <button data-v="after">After</button>
+  </div>
+  <div class="spacer"></div>
+  <span id="zoomlbl" title="Camera zoom"></span>
+  <button id="fit" title="Fit all (F)">Fit</button>
+  <button id="clear" title="Clear canvas">Clear</button>
+</header>
+<main id="stage">
+  <div id="world">
+    <div id="lanes"></div>
+    <svg id="edges" xmlns="http://www.w3.org/2000/svg"><defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
+    </defs><g id="edgegroup"></g></svg>
+    <div id="nodes"></div>
+  </div>
+  <div id="hud">
+    <div id="crumbs"></div>
+  </div>
+  <aside id="panel" hidden></aside>
+  <div id="empty">
+    <h1>Understand software, spatially.</h1>
+    <p>Search for a class, method, file or table to place it on the canvas.<br>
+    Zoom in for implementation, zoom out for architecture. Click a component to focus it; click a port to follow it.</p>
+    <div id="suggest"></div>
+  </div>
+  <div id="legend"></div>
+  <div id="toast" hidden></div>
+</main>
+<dialog id="prdialog">
+  <form method="dialog">
+    <h3>Review a change</h3>
+    <p class="muted">Pick a commit. Its parent becomes the base. Or type any two refs.</p>
+    <div id="commitlist"></div>
+    <div class="row"><input id="baseref" placeholder="base (e.g. HEAD~1)"> <input id="headref" placeholder="head (e.g. HEAD)"></div>
+    <div class="row"><button value="cancel">Cancel</button><button id="prgo" value="go" class="primary">Open diff</button></div>
+  </form>
+</dialog>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

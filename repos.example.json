@@ -1,0 +1,9 @@
+{
+  "shop": "../corpus/shop",
+  "shop-noise": "../corpus/shop-noise",
+  "mastodon": "../corpus/mastodon",
+  "lobsters": "../corpus/lobsters",
+  "sidekiq": "../corpus/sidekiq",
+  "solid_queue": "../corpus/solid_queue",
+  "rack": "../corpus/rack"
+}
