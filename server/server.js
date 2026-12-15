@@ -1,6 +1,7 @@
 // Spatial Software Explorer — server.
 // Holds behavioral-IR indexes in memory (one per repo@rev), answers lazy
 // neighborhood queries, serves source text, and computes semantic diffs.
+import { buildStory } from './story.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -192,6 +193,12 @@ class Idx {
     return out;
   }
 
+  story(mid) {
+    this._story ||= new Map();
+    if (!this._story.has(mid)) this._story.set(mid, buildStory(this, mid));
+    return this._story.get(mid);
+  }
+
   // Contract view of a method: everything except the op list.
   contract(m) {
     if (!m) return null;
@@ -209,6 +216,7 @@ class Idx {
       },
       callers: (this.callers.get(m.id) || []).length,
       summary: this.summary(m.id),
+      story: this.story(m.id),
     };
   }
 

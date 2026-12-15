@@ -320,3 +320,13 @@ on `Order` and marks `Order#mark_paid!` as affected (it persists an Order).
 | Cyclic helper summaries depended on traversal order | `Idx.summary` is a BFS over the whole helper graph; only complete results are cached |
 
 `npm test` runs the unit tests and the noise stress test. Stress still PASSes; the three real Mastodon diffs show no new noise from argument comparison.
+
+## Design principle: files and classes are provenance, not hard boundaries
+
+Files and classes are where code *lives*, not mandatory grouping boundaries.
+Under the folder lens they are hard regions. Under other lenses (transaction,
+flow, domain) members may move into the lens's groups, keeping a subtle
+provenance chip (file / class) and staying near their siblings unless the lens
+has a real reason to split them. Lens switches animate. Later experiment: flag
+members whose behavior clusters with a different class than the one they are
+declared in ("misplaced code").

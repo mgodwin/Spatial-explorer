@@ -11,6 +11,7 @@
 // so the focal method can show source while its neighbors show contracts and
 // the periphery shows names — foveated, not a scaled bitmap.
 import { dedupEdges, prSeed } from './core.js';
+import { storyHTML, fullLines, mergeStories, storyTargets } from './story.js';
 import { highlightLine, esc } from './highlight.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -173,7 +174,8 @@ async function openMethod(mid, { neighbors = true } = {}) {
   const d = pm(mid, headRev());
   if (neighbors && d) {
     let n = 0;
-    for (const o of d.ops) if ((o.k === 'CALL' || o.k === 'SPAWN') && o.target && n++ < 8) await revealMethod(o.target, { anchor: mid, dir: 1, silent: true });
+    // own-class helpers are inlined in the story; reveal the components it reaches
+    for (const t of storyTargets(d.story || [])) if (n++ < 8) await revealMethod(t, { anchor: mid, dir: 1, silent: true });
     for (const c of (d.callers || []).slice(0, 4)) if (!c.from.endsWith('::lifecycle')) await revealMethod(c.from, { anchor: mid, dir: -1, silent: true });
   }
   await relayout({ fit: true });
@@ -305,10 +307,10 @@ function methodSize(m) {
   switch (m.tier) {
     case 'stub': return [240, 36];
     case 'contract': {
-      const p = d ? contractRows(d) : { l: 2, r: 3 };
-      return [310, Math.min(320, Math.max(84, 42 + 19 * Math.max(p.l, p.r) + 10))];
+      const n = d ? fullLines(storyOf(m, d)) : 4;
+      return [380, Math.min(300, Math.max(96, 66 + 20.5 * Math.min(n, 12) + 8))];
     }
-    case 'flow': return [430, Math.min(540, Math.max(130, 44 + 16 * nOps + 14))];
+    case 'flow': { const n = d ? fullLines(storyOf(m, d)) : 6; return [440, Math.min(620, Math.max(150, 70 + 21 * Math.max(n, nOps * 0.75) + 10))]; }
     case 'source': return [620, Math.min(660, Math.max(150, 44 + 17 * (lines + (S.pr ? 6 : 0)) + 14))];
   }
 }
@@ -590,6 +592,7 @@ function renderLeafBox(b) {
   el.style.zIndex = 2;
   const [lod, fs] = pickLOD(b.w, 'stub', S.cam.z);
   el.style.fontSize = `${fs}px`;
+  m._fs = fs;
   el.className = `card ${b.kind === 'table' ? 'table' : 'external'} lod-${lod} ${S.focus === b.id ? 'focus' : ''}`;
   const written = new Set(), read = new Set();
   for (const m of G.methods.keys()) for (const o of mData(m)?.ops || []) if (`table:${o.table}` === b.id) (o.k === 'WRITE' ? written : read).add(...(o.attrs?.length ? o.attrs : [o.attr || '*']));
@@ -626,7 +629,7 @@ function renderCard(m) {
   el.className = `card lod-${lod} ${S.focus === m.id ? 'focus' : ''} ${m.pinned ? 'pinned' : ''} ${st ? 'st-' + st : ''} ${ghost ? 'ghost' : ''}`;
   el.style.fontSize = `${fs}px`;
   const vh = S.valueHL && S.valueHL.method === m.id ? [...S.valueHL.ops].join(',') : '';
-  const key = `${lod}|${m.tier}|${S.view}|${S.projection}|${vh}|${S.selPort?.node === m.id ? S.selPort.port : ''}|${!!mData(m.id)}|${m.w}x${m.h}`;
+  const key = `${lod}|${m.tier}|${S.view}|${S.projection}|${vh}|${S.selPort?.node === m.id ? S.selPort.port : ''}|${!!mData(m.id)}|${m.w}x${m.h}|${JSON.stringify(m.sx || {})}${m.sxMinor ? 'M' : ''}|${S.pr?.head || ''}`;
   if (el.dataset.key === key) return;
   const scroll = $('.body', el)?.scrollTop || 0;
   el.dataset.key = key;
@@ -650,15 +653,16 @@ function cardHTML(m, d, lod, st) {
     d.ports.throws.length + sm.throws.length ? '<i class="fxd throw" title="raises"></i>' : '',
     d.ports.unknown ? `<i class="fxd unk" title="${d.ports.unknown} unresolved operations"></i>` : '',
   ].join('')}</span>`;
-  const lodLbl = { source: 'source', expr: 'expressions', flow: 'control flow', contract: 'contract', gist: '', name: '', block: '' }[lod];
+  const lodLbl = { source: 'source', expr: 'operations', flow: 'behavior', contract: 'behavior', gist: '', name: '', block: '' }[lod];
   const tools = lod === 'name' || lod === 'block' || lod === 'gist' ? '' :
     `<span class="tools"><span class="tool" data-act="lodm" title="Less detail here ( [ )">−</span><span class="tool" data-act="lodp" title="More detail here ( ] )">+</span><span class="tool" data-act="pin" title="Pin (P)">⌖</span><span class="tool" data-act="close" title="Remove from canvas">×</span></span>`;
   const head = `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${d.visibility !== 'public' ? `<span class="vis">${d.visibility}</span>` : ''}${effects}${badge}${lodLbl ? `<span class="lod">${lodLbl}</span>` : ''}${tools}</div>`;
   if (lod === 'block') return `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${effects}</div>`;
   if (lod === 'name') return head;
-  if (lod === 'gist') return head + `<div class="body">${gistHTML(d)}</div>`;
-  if (lod === 'contract') return head + `<div class="body">${contractHTML(m, d)}</div>`;
-  if (lod === 'flow' || lod === 'expr') return head + `<div class="body">${flowHTML(m, d, lod === 'expr')}</div>`;
+  if (lod === 'gist') return head + `<div class="body">${storyCardHTML(m, d, 'gist')}</div>`;
+  if (lod === 'contract') return head + `<div class="body">${storyCardHTML(m, d, 'contract')}</div>`;
+  if (lod === 'flow') return head + `<div class="body">${storyCardHTML(m, d, 'flow')}</div>`;
+  if (lod === 'expr') return head + `<div class="body">${flowHTML(m, d, true)}</div>`;
   return head + `<div class="body"><div class="src">loading source…</div></div>`;
 }
 
@@ -704,6 +708,40 @@ function portDiffClass(m, kind, key) {
   };
   const inA = has(a), inB = has(b);
   return inA && inB ? '' : inB ? 'add' : 'rem';
+}
+
+// The story of a method in the current view (merged base/head in PR diff view).
+function storyOf(m, d) {
+  if (S.pr && S.view === 'diff') {
+    const a = pm(m.id, S.pr.base), b = pm(m.id, S.pr.head);
+    if (a && b) return (m._merged && m._mergedKey === S.pr.head ? m._merged : (m._mergedKey = S.pr.head, m._merged = mergeStories(a.story || [], b.story || [])));
+    if (a && !b) return (a.story || []).map((n) => ({ ...n, st: 'rem' }));
+  }
+  return d.story || [];
+}
+
+// Middle-zoom card: inputs on one row, then the behavioral story with as much
+// opened as the card's on-screen size allows.
+function storyCardHTML(m, d, lod) {
+  const sel = (port) => (S.selPort?.node === m.id && S.selPort.port === port ? 'sel' : '');
+  const fs = m._fs || 12;
+  const story = storyOf(m, d);
+  let top = '';
+  if (lod !== 'gist') {
+    const inputs = d.ops.filter((o) => o.k === 'INPUT');
+    for (const x of d.params) {
+      const op = inputs.find((o) => o.label === x.name);
+      top += `<span class="port in ${sel('param:' + x.name)} ${portDiffClass(m, 'param', x.name)}" data-act="param" data-arg="${esc(x.name)}" ${op ? portsAttr([op]) : ''} title="parameter ${esc(x.kind)}: click to follow this value"><span class="dot"></span>${esc(x.name)}${x.kind === 'key' || x.kind === 'keyopt' ? ':' : ''}${op?.type ? `<span class="n">${esc(op.type)}</span>` : ''}</span>`;
+    }
+    top += `<span class="port in" data-act="callers" data-ports="in" title="Reveal callers"><span class="dot"></span>callers <span class="n">${d.callers.length}</span></span>`;
+    if (d.ports.unknown) top += `<span class="port unknown" data-act="unknown" title="Operations whose target could not be resolved. Shown, not assumed irrelevant.">? ${d.ports.unknown}</span>`;
+    top = `<div class="sin">${top}</div>`;
+  }
+  const lineH = fs * 1.5;
+  const avail = m.h - fs * 2.2 - (lod !== 'gist' ? fs * 2.1 : 0) - 8;
+  const budget = lod === 'gist' ? Math.max(2, Math.min(5, Math.floor(avail / lineH))) : Math.max(3, Math.floor(avail / lineH));
+  const { html } = storyHTML(story, budget, { sel, forced: m.sx || {}, forceMinor: !!m.sxMinor });
+  return top + (story.length ? html : `<div class="story"><div class="sl k-return"><i class="sg">⟵</i><span class="st">${esc(d.returns.kinds.join('|') || 'nil')}</span></div></div>`);
 }
 
 function contractHTML(m, d) {
@@ -1199,6 +1237,13 @@ nodesEl.addEventListener('click', async (ev) => {
       S.focus = id; S.valueHL = null; return relayout({ anchor: id });
     case 'focusbox': S.focus = id; return relayout({ anchor: id });
     case 'lodp': case 'lodm': { const m = G.methods.get(id); m.bias = Math.max(-2, Math.min(3, m.bias + (act === 'lodp' ? 1 : -1))); S.focus = S.focus || id; return relayout({ anchor: id }); }
+    case 'sx': { // open/close one block of the story
+      const m = G.methods.get(id); m.sx ||= {};
+      const isOpen = t.parentElement.classList.contains('open');
+      m.sx[arg] = !isOpen;
+      renderCard(m); return scheduleEdges();
+    }
+    case 'sxminor': { const m = G.methods.get(id); m.sxMinor = !m.sxMinor; renderCard(m); return scheduleEdges(); }
     case 'pin': { const m = G.methods.get(id); m.pinned = !m.pinned; return relayout({ anchor: id }); }
     case 'close': removeNode(id); return relayout({ anchor: S.focus });
     case 'hidden': return showHiddenMembers(id, t);

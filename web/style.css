@@ -262,3 +262,55 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 #under .plate .st .cb i { color: #9e93b8; }
 #under .plate .st.sk { color: #fca5a5; border-color: #f87171; }
 #under .pin { position: absolute; width: 1.5px; height: 320px; background: linear-gradient(rgba(165,180,252,.1), #a5b4fc); transform-origin: top center; transform: rotateX(-90deg); }
+
+/* ---- behavioral story (middle zoom) ------------------------------------ */
+.sin { display: flex; flex-wrap: wrap; gap: .2em .3em; padding: .35em .45em .2em; font-size: .86em; border-bottom: 1px solid var(--border); }
+.story { padding: .3em .35em .4em; font-family: var(--mono); font-size: .9em; line-height: 1.5; color: var(--ink); }
+.story .sl, .story .sbh { display: flex; align-items: center; gap: .45em; white-space: nowrap; overflow: hidden; border-radius: .3em; padding: 0 .3em; min-height: 1.5em; cursor: pointer; }
+.story .sl:hover, .story .sbh:hover { background: var(--hover); }
+.story .sg { font-style: normal; width: 1em; flex: none; text-align: center; color: var(--ink-3); }
+.story .st { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+.story .ss { color: var(--ink-3); font-size: .9em; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.story .sfx { display: inline-flex; gap: .3em; flex: none; margin-left: auto; }
+.story .sc { display: inline-flex; align-items: center; gap: .25em; color: var(--ink-3); font-size: .9em; }
+.story .sc b, .story .swarn b, .story .scond b { font-weight: 400; display: none; }
+.story .svia { display: none; color: var(--ink-4); font-size: .85em; }
+.story .scond { color: var(--ink-3); font-size: .9em; display: inline-flex; gap: .3em; }
+.story .swarn { color: var(--chg); display: inline-flex; gap: .3em; }
+/* text detail only where attention is: the focused card, or the hovered row */
+.card.focus .story .sc b, .card.focus .story .swarn b, .card.focus .story .scond b,
+.story .sl:hover .sc b, .story .sl:hover .scond b, .story .sl:hover .swarn b { display: inline; }
+.story .sl:hover .svia { display: inline; }
+.card:not(.focus) .story .sl:not(:hover) > .ss { display: none; }
+.story .k-write .sg, .story .sc.k-write { color: var(--c-write); }
+.story .k-spawn .sg, .story .sc.k-spawn { color: var(--c-async); }
+.story .k-ext .sg, .story .sc.k-ext { color: var(--c-external); }
+.story .k-throw .sg, .story .sc.k-throw { color: var(--c-error); }
+.story .k-callback .sg, .story .sc.k-callback, .story .sc.k-commit { color: var(--c-lifecycle); }
+.story .k-call .sg, .story .sc.k-call { color: var(--c-invoke); }
+.story .k-read .sg { color: var(--c-read); }
+.story .k-unknown, .story .minor { color: var(--ink-3); }
+.story .k-guard .st, .story .k-return .st { color: var(--ink-2); }
+.story .sc.k-skip { color: var(--rem); }
+.story .k-write > .st, .story .k-spawn > .st, .story .k-ext > .st { font-weight: 600; }
+.story .port.field { display: inline; padding: 0 .15em; color: var(--c-data); font-family: inherit; }
+.story .sb { margin: .1em 0; }
+.story .sbc { margin-left: .55em; padding-left: .45em; border-left: 1px solid var(--border-strong); }
+.story .sb > .sbh .st { color: var(--ink-2); }
+.story .b-helper > .sbh .st { color: var(--ink); font-weight: 600; }
+.story .b-txn { border: 1.5px solid var(--ink-3); border-radius: .4em; padding: .1em .15em; }
+.story .b-txn > .sbc { border-left: 0; margin-left: .2em; }
+.story .b-txn > .sbh .st { font-weight: 600; color: var(--ink); text-transform: uppercase; letter-spacing: .04em; font-size: .85em; font-family: var(--sans); }
+.story .b-commit { border: 1.5px dashed var(--c-lifecycle); border-radius: .4em; padding: .1em .15em; margin-top: .25em; }
+.story .b-commit > .sbc { border-left: 0; margin-left: .2em; }
+.story .b-commit > .sbh .st { color: var(--c-lifecycle); text-transform: uppercase; letter-spacing: .04em; font-size: .85em; font-family: var(--sans); font-weight: 600; }
+.story .b-rescue > .sbh .st { color: var(--c-error); }
+.story .b-loop > .sbc { border-left-style: dashed; }
+.story .st-add { background: var(--add-soft); box-shadow: inset 2px 0 var(--add); }
+.story .st-rem { background: var(--rem-soft); box-shadow: inset 2px 0 var(--rem); }
+.story .st-rem .st { text-decoration: line-through; }
+.story .st-chg { background: var(--chg-soft); box-shadow: inset 2px 0 var(--chg); }
+.story .sb.st-add, .story .sb.st-rem { padding-left: .2em; }
+.lod-gist .story { font-size: .95em; }
+.story .st { flex: 0 0 auto; max-width: 72%; }
+.story .sfx, .story .scond { flex: 0 1 auto; min-width: 0; overflow: hidden; }
