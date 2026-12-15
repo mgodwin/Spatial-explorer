@@ -8,6 +8,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { semanticDiff } from './diff.js';
+import crypto from 'node:crypto';
+const hash = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 10);
 
 const run = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -54,15 +56,22 @@ async function buildIndex(repo, sha) {
   const cacheFile = path.join(CACHE, `${repo}-${sha}.json`);
   let raw;
   const indexer = path.join(ROOT, 'indexer', 'index.rb');
-  const stale = sha === 'WORKTREE' || !fs.existsSync(cacheFile) || fs.statSync(cacheFile).mtimeMs < fs.statSync(indexer).mtimeMs;
-  if (!stale) raw = fs.readFileSync(cacheFile, 'utf8');
+  let wtKey = null;
+  if (sha === 'WORKTREE') { // cache the working tree by HEAD + status digest
+    const head = (await git(repo, 'rev-parse', 'HEAD').catch(() => 'nohead')).trim();
+    const st = await git(repo, 'status', '--porcelain').catch(() => '');
+    wtKey = path.join(CACHE, `${repo}-wt-${head.slice(0, 12)}-${hash(st)}.json`);
+  }
+  const file = wtKey || cacheFile;
+  const stale = !fs.existsSync(file) || fs.statSync(file).mtimeMs < fs.statSync(indexer).mtimeMs || (wtKey && /\S/.test(await git(repo, 'status', '--porcelain').catch(() => '')));
+  if (!stale) raw = fs.readFileSync(file, 'utf8');
   else {
     const args = [indexer, REPOS[repo]];
     if (sha !== 'WORKTREE') args.push(sha);
     const t0 = Date.now();
     ({ stdout: raw } = await run('ruby', args, { maxBuffer: 1 << 30 }));
     console.log(`indexed ${repo}@${sha.slice(0, 8)} in ${Date.now() - t0}ms`);
-    if (sha !== 'WORKTREE') fs.writeFileSync(cacheFile, raw);
+    fs.writeFileSync(file, raw);
   }
   return new Idx(repo, sha, JSON.parse(raw));
 }
@@ -145,6 +154,45 @@ class Idx {
     return scored.slice(0, limit).map((x) => x[1]);
   }
 
+  // Cached semantic summary: effects reached through this class's own helpers
+  // (self-calls), so a public method's contract tells the truth about what it does
+  // without expanding its private implementation. Calls to other classes stop the walk.
+  summary(mid, seen = new Set()) {
+    if (this._sum?.has(mid)) return this._sum.get(mid);
+    this._sum ||= new Map();
+    const m = this.methods.get(mid);
+    const out = { calls: [], writes: [], spawns: [], external: [], throws: [], emits: [], unknown: 0, helpers: [] };
+    if (!m || seen.has(mid)) return out;
+    seen.add(mid);
+    const own = new Set([m.owner, ...this.ancestors(m.owner)]);
+    for (const o of m.ops) {
+      if (o.k !== 'CALL' || !o.target || o.target === mid) continue;
+      const tOwner = o.target.replace(/[#.][^#.]+$/, '');
+      if (!own.has(tOwner)) continue;
+      const h = this.methods.get(o.target);
+      if (!h) continue;
+      out.helpers.push(o.target);
+      const via = `${o.target}`;
+      const add = (key, x) => out[key].push({ ...slimOp(x), via, viaOp: o.i });
+      for (const x of h.ops) {
+        if (x.k === 'WRITE' && x.state !== 'ivar') add('writes', x);
+        else if (x.k === 'SPAWN') add('spawns', x);
+        else if (x.k === 'THROW') add('throws', x);
+        else if (x.k === 'EMIT') add('emits', x);
+        else if (x.k === 'CALL' && x.external) add('external', x);
+        else if (x.k === 'CALL' && x.target && !own.has(x.target.replace(/[#.][^#.]+$/, ''))) add('calls', x);
+        else if (x.unknown) out.unknown++;
+      }
+      const deeper = this.summary(o.target, seen);
+      for (const k of ['calls', 'writes', 'spawns', 'external', 'throws', 'emits']) for (const x of deeper[k]) out[k].push({ ...x, via, viaOp: o.i });
+      out.unknown += deeper.unknown;
+      out.helpers.push(...deeper.helpers);
+    }
+    out.helpers = [...new Set(out.helpers)];
+    if (seen.size === 1 || true) this._sum.set(mid, out);
+    return out;
+  }
+
   // Contract view of a method: everything except the op list.
   contract(m) {
     if (!m) return null;
@@ -161,6 +209,7 @@ class Idx {
         regions: pick(e.regions).map(slimOp),
       },
       callers: (this.callers.get(m.id) || []).length,
+      summary: this.summary(m.id),
     };
   }
 

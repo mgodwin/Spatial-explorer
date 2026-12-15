@@ -1,0 +1,1341 @@
+// Spatial Software Explorer — canvas client.
+//
+// Model: a *materialized subgraph* of the repository's behavioral IR. Nothing is
+// shown until it is reached by search or by following a port. Every visible
+// object is a projection of an IR entity, and every port maps back to IR ops
+// with exact source locations.
+//
+// Detail is decided per card, not globally:
+//   footprint tier  ← focus (graph distance), pins, PR significance, local bias
+//   rendered LOD    ← projected screen size of that footprint (camera zoom)
+// so the focal method can show source while its neighbors show contracts and
+// the periphery shows names — foveated, not a scaled bitmap.
+import { highlightLine, esc } from './highlight.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const stage = $('#stage'), world = $('#world'), nodesEl = $('#nodes'), lanesEl = $('#lanes'), edgeG = $('#edgegroup');
+
+// ------------------------------------------------------------------ state
+const S = {
+  repo: null, head: 'WORKTREE', base: null,
+  pr: null,               // semantic diff payload
+  view: 'diff',           // before | diff | after (PR mode)
+  projection: 'execution',
+  cam: { x: 80, y: 60, z: 0.9 },
+  focus: null,            // method id or box id
+  selPort: null,          // {node, port}
+  valueHL: null,          // {method, ops:Set}
+  order: 0,
+};
+const G = { boxes: new Map(), methods: new Map() };
+const cache = { method: new Map(), entity: new Map(), source: new Map(), consumers: new Map() };
+
+// --------------------------------------------------------------------- api
+async function api(path, params = {}) {
+  const q = new URLSearchParams({ repo: S.repo, ...params });
+  const r = await fetch(`/api/${path}?${q}`);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  return path === 'source' ? r.text() : r.json();
+}
+const revs = () => (S.pr ? [S.pr.head, S.pr.base] : [S.head]);
+async function getMethod(id, rev = S.pr ? S.pr.head : S.head) {
+  const k = `${rev}|${id}`;
+  if (!cache.method.has(k)) cache.method.set(k, api('method', { id, rev }).catch(() => null));
+  return cache.method.get(k);
+}
+async function getEntity(id, rev = S.pr ? S.pr.head : S.head) {
+  const k = `${rev}|${id}`;
+  if (!cache.entity.has(k)) cache.entity.set(k, api('entity', { id, rev }).catch(() => null));
+  return cache.entity.get(k);
+}
+async function getSource(path, rev) {
+  const k = `${rev}|${path}`;
+  if (!cache.source.has(k)) cache.source.set(k, api('source', { path, rev }).then((t) => t.split('\n')).catch(() => null));
+  return cache.source.get(k);
+}
+// synchronous peeks (data already loaded)
+const peek = new Map(); // `${rev}|${id}` -> resolved data
+async function load(kind, id, rev) {
+  const v = await (kind === 'm' ? getMethod(id, rev) : getEntity(id, rev));
+  peek.set(`${kind}|${rev}|${id}`, v);
+  return v;
+}
+const pm = (id, rev) => peek.get(`m|${rev}|${id}`);
+const pe = (id, rev) => peek.get(`e|${rev}|${id}`);
+const headRev = () => (S.pr ? S.pr.head : S.head);
+const baseRev = () => (S.pr ? S.pr.base : null);
+// which version of a method a card shows
+function mData(id) {
+  if (!S.pr) return pm(id, S.head);
+  if (S.view === 'before') return pm(id, S.pr.base) || pm(id, S.pr.head);
+  return pm(id, S.pr.head) || pm(id, S.pr.base);
+}
+function eData(id) {
+  if (!S.pr) return pe(id, S.head);
+  return (S.view === 'before' ? pe(id, S.pr.base) : pe(id, S.pr.head)) || pe(id, S.pr.head) || pe(id, S.pr.base);
+}
+async function loadMethodAllRevs(id) { await Promise.all(revs().map((r) => load('m', id, r))); }
+async function loadEntityAllRevs(id) { await Promise.all(revs().map((r) => load('e', id, r))); }
+
+// ------------------------------------------------------------- graph model
+const LANES = [
+  ['http', 'HTTP requests'], ['job', 'Background jobs'], ['mail', 'Mailers'], ['service', 'Services'], ['model', 'Domain models'],
+  ['view', 'Presentation'], ['lib', 'Library'], ['app', 'Application'], ['other', 'Other'], ['config', 'Config'], ['db', 'Database'], ['external', 'External systems'],
+];
+const laneIndex = (l) => { const i = LANES.findIndex((x) => x[0] === l); return i < 0 ? LANES.findIndex((x) => x[0] === 'other') : i; };
+
+function ownerOf(mid) { const m = mid.match(/^(.*?)[#.]([^#.]+)$/); return m ? m[1] : mid; }
+function shortName(mid) { const m = mid.match(/^(.*?)([#.][^#.]+)$/); return m ? m[2] : mid; }
+
+async function ensureClass(cid, anchorBox, dir) {
+  if (G.boxes.has(cid)) return G.boxes.get(cid);
+  await loadEntityAllRevs(cid);
+  const e = eData(cid);
+  const lane = e?.lane || 'other';
+  const a = anchorBox && G.boxes.get(anchorBox);
+  const b = { id: cid, kind: 'class', lane, col: a ? a.col + (dir || 1) : 0, order: S.order++, members: [] };
+  G.boxes.set(cid, b);
+  return b;
+}
+
+async function revealMethod(mid, { anchor = null, dir = 1, focus = false, silent = false } = {}) {
+  if (!mid) return;
+  await loadMethodAllRevs(mid);
+  const d = mData(mid);
+  if (!d) { toast(`No indexed method ${mid}`); return; }
+  const cid = d.owner;
+  const anchorBox = anchor ? (G.methods.get(anchor)?.cls || anchor) : null;
+  const box = await ensureClass(cid, anchorBox, dir);
+  if (!G.methods.has(mid)) {
+    G.methods.set(mid, { id: mid, cls: cid, order: S.order++, pinned: false, bias: 0 });
+    box.members.push(mid);
+  }
+  if (focus) S.focus = mid;
+  if (!silent) await relayout();
+}
+
+async function revealBox(kind, id, { anchor = null, dir = 1 } = {}) {
+  if (G.boxes.has(id)) return;
+  const a = anchor && (G.boxes.get(anchor) || G.boxes.get(G.methods.get(anchor)?.cls));
+  G.boxes.set(id, { id, kind, lane: kind === 'table' ? 'db' : 'external', col: a ? a.col + dir : 0, order: S.order++, members: [] });
+}
+
+function removeNode(id) {
+  if (G.methods.has(id)) {
+    const m = G.methods.get(id);
+    G.methods.delete(id);
+    const b = G.boxes.get(m.cls);
+    if (b) { b.members = b.members.filter((x) => x !== id); if (!b.members.length) G.boxes.delete(b.id); }
+  } else if (G.boxes.has(id)) {
+    for (const mid of G.boxes.get(id).members) G.methods.delete(mid);
+    G.boxes.delete(id);
+  }
+  if (S.focus === id) S.focus = null;
+}
+
+// "Open" a class: its public interface, chosen by behavioral weight, not all members.
+async function openClass(cid, opts = {}) {
+  const e = await getEntity(cid, headRev());
+  await loadEntityAllRevs(cid);
+  if (!e) return toast(`No class ${cid}`);
+  const ranked = e.memberContracts.filter(Boolean)
+    .map((c) => ({ c, w: weight(c) }))
+    .sort((a, b) => b.w - a.w);
+  const pub = ranked.filter((x) => x.c.visibility === 'public');
+  const pick = (pub.length ? pub : ranked).slice(0, opts.max || 6).map((x) => x.c.id);
+  await ensureClass(cid, opts.anchor, opts.dir);
+  for (const mid of pick) await revealMethod(mid, { silent: true, anchor: opts.anchor, dir: opts.dir });
+  S.focus = cid;
+  // immediate neighborhood: resolved callees of the shown interface (as stubs)
+  if (!opts.noNeighbors) {
+    const callees = new Map();
+    for (const mid of pick) {
+      const d = pm(mid, headRev());
+      for (const o of d?.ops || []) if ((o.k === 'CALL' || o.k === 'SPAWN') && o.target && ownerOf(o.target) !== cid) callees.set(o.target, mid);
+      for (const x of [...(d?.summary?.spawns || []), ...(d?.summary?.calls || [])]) if (x.target && ownerOf(x.target) !== cid && !callees.has(x.target)) callees.set(x.target, mid);
+    }
+    let n = 0;
+    for (const [t, from] of callees) { if (n++ >= 8) break; await revealMethod(t, { anchor: from, dir: 1, silent: true }); }
+  }
+  await relayout({ fit: !opts.keepCamera });
+}
+
+function weight(c) {
+  const p = c.ports;
+  return p.writes.length * 3 + p.spawns.length * 4 + p.emits.length * 2 + p.external.length * 2 + p.calls.length + p.throws.length + (c.callers || 0) * 0.5 + Math.min(c.lines, 40) / 20 + (c.name === 'call' || c.name === 'perform' ? 5 : 0);
+}
+
+async function openMethod(mid, { neighbors = true } = {}) {
+  await revealMethod(mid, { focus: true, silent: true });
+  const d = pm(mid, headRev());
+  if (neighbors && d) {
+    let n = 0;
+    for (const o of d.ops) if ((o.k === 'CALL' || o.k === 'SPAWN') && o.target && n++ < 8) await revealMethod(o.target, { anchor: mid, dir: 1, silent: true });
+    for (const c of (d.callers || []).slice(0, 4)) if (!c.from.endsWith('::lifecycle')) await revealMethod(c.from, { anchor: mid, dir: -1, silent: true });
+  }
+  await relayout({ fit: true });
+}
+
+// ------------------------------------------------------------------- edges
+// Edges are derived from the IR of visible methods for the active projection.
+const PROJ = {
+  execution: new Set(['invoke', 'async', 'lifecycle', 'external']),
+  data: new Set(['data', 'async']),
+  state: new Set(['write', 'read', 'lifecycle']),
+  failure: new Set(['error', 'invoke']),
+  all: new Set(['invoke', 'async', 'lifecycle', 'external', 'data', 'write', 'read', 'error']),
+};
+
+function edgesFor(d, rev) {
+  const out = [];
+  if (!d) return out;
+  const vis = (id) => G.methods.has(id);
+  for (const o of d.ops) {
+    const port = `op:${o.i}`;
+    if (o.k === 'CALL' && o.target && vis(o.target)) {
+      out.push({ from: d.id, fp: port, to: o.target, tp: 'in', kind: 'invoke' });
+      if ((o.defs && o.defs.length) || d.ops.some((r) => r.k === 'RETURN' && r.from === o.i))
+        out.push({ from: o.target, fp: 'ret', to: d.id, tp: port, kind: 'data', label: (o.defs || []).join(', ') });
+    }
+    if (o.k === 'SPAWN' && o.target && vis(o.target)) out.push({ from: d.id, fp: port, to: o.target, tp: 'in', kind: 'async', label: `payload: ${(o.payload || []).join(', ') || '∅'}` });
+    if (o.k === 'WRITE' && o.table && G.boxes.has(`table:${o.table}`)) out.push({ from: d.id, fp: port, to: `table:${o.table}`, tp: 'in', kind: 'write', label: (o.attrs || []).join(', ') });
+    if (o.k === 'READ' && o.table && G.boxes.has(`table:${o.table}`)) out.push({ from: `table:${o.table}`, fp: 'out', to: d.id, tp: port, kind: 'read' });
+    if (o.k === 'CALL' && (o.external || o.opaque) && G.boxes.has(`ext:${o.external || o.opaque}`)) out.push({ from: d.id, fp: port, to: `ext:${o.external || o.opaque}`, tp: 'in', kind: 'external' });
+    if (o.k === 'WRITE' && d.lifecycle && d.lifecycle[o.i]) {
+      for (const cb of d.lifecycle[o.i]) if (cb.target && vis(cb.target)) out.push({ from: d.id, fp: port, to: cb.target, tp: 'in', kind: 'lifecycle', label: cb.event });
+    }
+    if (o.k === 'THROW') {
+      for (const c of d.callers || []) if (vis(c.from)) out.push({ from: d.id, fp: port, to: c.from, tp: `op:${c.op}`, kind: 'error', label: o.exc });
+    }
+  }
+  // effects through private helpers that are not on the canvas: attach to the summary port
+  const sm = d.summary;
+  if (sm) {
+    const has = new Set(out.map((e) => `${e.to}|${e.kind}`));
+    for (const x of sm.calls) if (vis(x.target) && !vis(x.via) && !has.has(`${x.target}|invoke`)) { out.push({ from: d.id, fp: `sum:${x.target}`, to: x.target, tp: 'in', kind: 'invoke', label: `via ${shortName(x.via)}` }); has.add(`${x.target}|invoke`); }
+    for (const x of sm.spawns) if (x.target && vis(x.target) && !vis(x.via) && !has.has(`${x.target}|async`)) { out.push({ from: d.id, fp: `sum:${x.target}`, to: x.target, tp: 'in', kind: 'async', label: `payload: ${(x.payload || []).join(', ')} (via ${shortName(x.via)})` }); has.add(`${x.target}|async`); }
+  }
+  return out;
+}
+
+function computeEdges() {
+  const ekey = (e) => `${e.from}|${e.fp}|${e.to}|${e.tp}|${e.kind}`;
+  const byKey = new Map();
+  const add = (e, st) => { const k = `${e.from}|${e.to}|${e.kind}|${e.label || ''}`; if (!byKey.has(k)) byKey.set(k, { ...e, st }); else if (byKey.get(k).st !== st) byKey.get(k).st = 'same'; };
+  if (!S.pr) {
+    for (const id of G.methods.keys()) for (const e of edgesFor(pm(id, S.head), S.head)) add(e, 'same');
+  } else {
+    const H = [], B = [];
+    for (const id of G.methods.keys()) { H.push(...edgesFor(pm(id, S.pr.head), S.pr.head)); B.push(...edgesFor(pm(id, S.pr.base), S.pr.base)); }
+    const sk = (e) => `${e.from}|${e.to}|${e.kind}`;
+    const hk = new Set(H.map(sk)), bk = new Set(B.map(sk));
+    if (S.view === 'before') B.forEach((e) => add(e, 'same'));
+    else if (S.view === 'after') H.forEach((e) => add(e, 'same'));
+    else { H.forEach((e) => add(e, bk.has(sk(e)) ? 'same' : 'added')); B.forEach((e) => { if (!hk.has(sk(e))) add(e, 'removed'); }); }
+  }
+  return [...byKey.values()];
+}
+
+// ----------------------------------------------------------- tiers & layout
+const TIERS = ['stub', 'contract', 'flow', 'source'];
+function graphDistances(edges) {
+  const adj = new Map();
+  const link = (a, b) => { if (!adj.has(a)) adj.set(a, []); adj.get(a).push(b); };
+  for (const e of edges) { link(e.from, e.to); link(e.to, e.from); }
+  for (const b of G.boxes.values()) for (const m of b.members) { link(b.id, m); link(m, b.id); }
+  const dist = new Map();
+  if (!S.focus) return dist;
+  const q = [S.focus]; dist.set(S.focus, 0);
+  const isClassFocus = G.boxes.has(S.focus);
+  while (q.length) {
+    const x = q.shift();
+    for (const y of adj.get(x) || []) {
+      if (dist.has(y)) continue;
+      // class membership is containment, not a dependency: members of a focused class are at distance 0
+      const step = (G.boxes.has(x) && G.methods.has(y)) ? (x === S.focus && isClassFocus ? 0 : 1) : (G.methods.has(x) && G.boxes.has(y) ? 0 : 1);
+      dist.set(y, dist.get(x) + step);
+      q.push(y);
+    }
+  }
+  return dist;
+}
+
+function significance(id) {
+  if (!S.pr) return 0;
+  const d = S.pr.methods[id];
+  if (d) return d.status === 'moved' ? 0 : d.significance || 1;
+  return S.pr.affected[id] ? 3 : 0;
+}
+
+function assignTiers(edges) {
+  const dist = graphDistances(edges);
+  const n = G.methods.size;
+  for (const m of G.methods.values()) {
+    let t;
+    const dd = dist.has(m.id) ? dist.get(m.id) : Infinity;
+    if (!S.focus) t = n <= 10 ? 1 : 0;
+    else if (dd === 0) t = G.boxes.has(S.focus) ? 1 : 2;
+    else if (dd === 1) t = 1;
+    else t = 0;
+    if (m.pinned) t = Math.max(t, 1);
+    const sig = significance(m.id);
+    if (sig >= 3) t = Math.max(t, 1);
+    if (sig >= 12 && (!S.focus || dd <= 1)) t = Math.max(t, 2);
+    t = Math.max(0, Math.min(3, t + m.bias));
+    m.tier = TIERS[t];
+  }
+}
+
+function methodSize(m) {
+  const d = mData(m.id);
+  const nOps = d ? d.ops.filter((o) => !(o.attr_read || (o.k === 'READ' && o.assoc && !o.defs?.length) || (o.opaque && !o.defs?.length))).length : 6;
+  const lines = d ? d.lines : 10;
+  switch (m.tier) {
+    case 'stub': return [240, 36];
+    case 'contract': {
+      const p = d ? contractRows(d) : { l: 2, r: 3 };
+      return [310, Math.min(320, Math.max(84, 42 + 19 * Math.max(p.l, p.r) + 10))];
+    }
+    case 'flow': return [430, Math.min(540, Math.max(130, 44 + 16 * nOps + 14))];
+    case 'source': return [620, Math.min(660, Math.max(150, 44 + 17 * (lines + (S.pr ? 6 : 0)) + 14))];
+  }
+}
+function contractRows(d) {
+  const p = d.ports;
+  const l = d.params.length + 1;
+  const sm = d.summary || { writes: [], spawns: [], calls: [], external: [], throws: [] };
+  const r = Math.min(6, sm.spawns.length + new Set(sm.calls.map((x) => x.target)).size + groupBy(sm.writes, (x) => x.model).size + sm.external.length + new Set(sm.throws.map((x) => x.exc)).size) + 1 + (d.returns.fields.length ? 1 : 0) + groupBy(p.writes, (o) => o.model || o.label).size + (p.reads.length ? 1 : 0) + p.spawns.length + p.emits.length +
+    new Set(p.throws.map((o) => o.exc)).size + p.external.length + Math.min(5, new Set(p.calls.map((o) => o.target)).size) + (p.unknown ? 1 : 0);
+  return { l, r };
+}
+
+const COLGAP = 150, LANEGAP = 46, LANEPAD = 44, STACKGAP = 26, CLSPAD = 10, CLSHEAD = 32, MEMGAP = 10;
+function layout(edges) {
+  assignTiers(edges);
+  // sizes
+  for (const b of G.boxes.values()) {
+    if (b.kind === 'class') {
+      let w = 220, h = CLSHEAD;
+      b.members.sort((x, y) => G.methods.get(x).order - G.methods.get(y).order);
+      for (const mid of b.members) {
+        const m = G.methods.get(mid);
+        [m.w, m.h] = methodSize(m);
+        m.dx = CLSPAD; m.dy = h; h += m.h + MEMGAP;
+        w = Math.max(w, m.w + 2 * CLSPAD);
+      }
+      b.w = w; b.h = h + CLSPAD - MEMGAP + 4;
+    } else if (b.kind === 'table') {
+      const cols = (b.columns || []).length || 4;
+      b.w = 250; b.h = 44 + Math.ceil(Math.min(cols, 24) / 2) * 15 + 10;
+    } else { b.w = 230; b.h = 64; }
+  }
+  // columns and lanes, in stable order
+  const boxes = [...G.boxes.values()].sort((a, b) => a.order - b.order);
+  const cols = [...new Set(boxes.map((b) => b.col))].sort((a, b) => a - b);
+  // a tall (lane, column) stack wraps into sub-columns so fan-outs stay compact
+  const cell = groupBy(boxes, (b) => `${b.lane}|${b.col}`);
+  const colW = new Map(cols.map((c) => [c, 0]));
+  for (const [, bs] of cell) {
+    const k = bs.length > 8 ? 3 : bs.length > 3 ? 2 : 1;
+    const mw = Math.max(...bs.map((b) => b.w));
+    bs.forEach((b, i) => { b.sub = i % k; b.subW = mw; });
+    colW.set(bs[0].col, Math.max(colW.get(bs[0].col), k * mw + (k - 1) * 30));
+  }
+  const colX = new Map(); let x = 0;
+  for (const c of cols) { colX.set(c, x); x += colW.get(c) + COLGAP; }
+  const lanes = [...new Set(boxes.map((b) => b.lane))].sort((a, b) => laneIndex(a) - laneIndex(b));
+  const laneY = new Map(); let y = 0;
+  S.laneRects = [];
+  const totalW = Math.max(400, x - COLGAP) + 2 * 60;
+  for (const l of lanes) {
+    let lh = 0;
+    for (const c of cols) {
+      const bs = cell.get(`${l}|${c}`) || [];
+      const k = Math.max(1, ...bs.map((b) => b.sub + 1));
+      const sh = new Array(k).fill(0);
+      const used = k * (bs[0]?.subW || 0) + (k - 1) * 30;
+      for (const b of bs) {
+        b.x = colX.get(c) + (colW.get(c) - used) / 2 + b.sub * (b.subW + 30) + (b.subW - b.w) / 2;
+        b.y = y + LANEPAD + sh[b.sub]; sh[b.sub] += b.h + STACKGAP;
+      }
+      lh = Math.max(lh, ...sh.map((h) => h - STACKGAP));
+    }
+    S.laneRects.push({ lane: l, x: -60, y, w: totalW, h: lh + LANEPAD + 30 });
+    laneY.set(l, y);
+    y += lh + LANEPAD + 30 + LANEGAP;
+  }
+  for (const m of G.methods.values()) { const b = G.boxes.get(m.cls); m.x = b.x + m.dx; m.y = b.y + m.dy; }
+}
+
+// ------------------------------------------------------------------ render
+let EDGES = [];
+async function relayout({ fit = false, anchor = S.focus } = {}) {
+  // make sure every visible method is loaded in each revision we show
+  await Promise.all([...G.methods.keys()].map(loadMethodAllRevs));
+  // table metadata
+  for (const b of G.boxes.values()) if (b.kind === 'table' && !b.columns) {
+    const t = await api('table', { name: b.id.slice(6), rev: headRev() }).catch(() => null);
+    b.columns = t?.columns || [];
+  }
+  const before = anchorScreen(anchor);
+  EDGES = computeEdges();
+  layout(EDGES);
+  $('#empty').style.display = G.boxes.size ? 'none' : '';
+  if (fit) fitAll(false);
+  else if (before) {
+    const p = nodeRect(anchor);
+    if (p) { S.cam.x = before.sx - p.x * S.cam.z; S.cam.y = before.sy - p.y * S.cam.z; }
+  }
+  world.classList.add('anim');
+  applyCamera();
+  renderAll();
+  edgeG.style.opacity = 0;
+  clearTimeout(relayout.t);
+  relayout.t = setTimeout(() => { world.classList.remove('anim'); drawEdges(); edgeG.style.opacity = 1; }, 360);
+  writeHash();
+  renderPanel();
+}
+function anchorScreen(id) {
+  const r = id && nodeRect(id);
+  return r ? { sx: r.x * S.cam.z + S.cam.x, sy: r.y * S.cam.z + S.cam.y } : null;
+}
+function nodeRect(id) {
+  const n = G.methods.get(id) || G.boxes.get(id);
+  return n && n.x != null ? { x: n.x, y: n.y, w: n.w, h: n.h } : null;
+}
+
+function applyCamera() {
+  world.style.transform = `translate(${S.cam.x}px, ${S.cam.y}px) scale(${S.cam.z})`;
+  $('#zoomlbl').textContent = `${Math.round(S.cam.z * 100)}%`;
+  stage.style.backgroundSize = `${24 * S.cam.z}px ${24 * S.cam.z}px`;
+  stage.style.backgroundPosition = `${S.cam.x}px ${S.cam.y}px`;
+}
+
+// LOD from projected size. Each LOD needs ~N characters per line to be legible.
+const LODS = [['source', 82], ['expr', 64], ['flow', 46], ['contract', 34], ['gist', 20], ['name', 14]];
+// richest LOD a footprint may reach by zooming, and its "native" LOD. Going beyond
+// native needs comfortably large text (zooming in on purpose), not merely legible text.
+const TIERCAP = { stub: 3, contract: 2, flow: 0, source: 0 };
+const NATIVE = { stub: 5, contract: 3, flow: 2, source: 0 };
+const BASEFS = 14, MINPX = 7.5, UPGRADEPX = 11.5;
+function pickLOD(w, tier, z) {
+  for (let i = TIERCAP[tier]; i < LODS.length; i++) {
+    const [lod, chars] = LODS[i];
+    const fs = Math.min(i >= 4 ? 22 : BASEFS, w / (chars * 0.62));
+    if (fs * z >= (i < NATIVE[tier] ? UPGRADEPX : MINPX)) return [lod, fs];
+  }
+  return ['block', Math.min(BASEFS * 1.6, w / 10)];
+}
+
+function renderAll() {
+  const z = S.cam.z;
+  // lanes
+  lanesEl.innerHTML = '';
+  for (const r of S.laneRects || []) {
+    const el = document.createElement('div');
+    el.className = `lane ${r.lane}`;
+    Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+    el.innerHTML = `<div class="lname">${esc((LANES.find((l) => l[0] === r.lane) || [0, r.lane])[1])}</div>`;
+    lanesEl.appendChild(el);
+  }
+  scaleLaneLabels();
+  const seen = new Set();
+  for (const b of G.boxes.values()) { seen.add(b.id); renderBox(b); }
+  for (const m of G.methods.values()) { seen.add(m.id); renderCard(m); }
+  for (const el of $$('[data-node]', nodesEl)) if (!seen.has(el.dataset.node)) el.remove();
+}
+function scaleLaneLabels() {
+  const s = Math.max(1, Math.min(6, 1 / S.cam.z));
+  for (const el of $$('.lane .lname', lanesEl)) el.style.transform = `scale(${s})`;
+}
+
+function nodeEl(id, cls) {
+  let el = nodesEl.querySelector(`[data-node="${CSS.escape(id)}"]`);
+  if (!el) { el = document.createElement('div'); el.dataset.node = id; el.className = cls; nodesEl.appendChild(el); }
+  return el;
+}
+function place(el, n) { Object.assign(el.style, { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }); }
+
+function boxCollapsed(b) { return b.kind === 'class' && (b.w * S.cam.z < 95 || S.cam.z < 0.2); }
+
+function renderBox(b) {
+  if (b.kind !== 'class') return renderLeafBox(b);
+  const el = nodeEl(b.id, 'cls');
+  el.style.zIndex = 1;
+  place(el, b);
+  const e = eData(b.id);
+  const total = e ? e.members.length : 0;
+  const hidden = total - b.members.length;
+  const collapsed = boxCollapsed(b);
+  const st = S.pr ? (S.pr.entities[b.id] === 'added' ? 'st-added' : S.pr.classChanges[b.id] ? 'st-changed' : '') : '';
+  el.className = `cls ${collapsed ? 'collapsed' : ''} ${S.focus === b.id ? 'focus' : ''} ${st}`;
+  const key = `${collapsed}|${hidden}|${b.w}|${b.h}|${S.cam.z < 0.12}`;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  const kind = e ? (e.ar ? 'model' : e.kind) : 'class';
+  const nm = b.id.split('::').pop();
+  const fsz = Math.min(b.h * 0.3, 18 / S.cam.z, (b.w * 0.9) / Math.max(4, nm.length * 0.62));
+  el.innerHTML = `<div class="ch" data-act="focusbox"><span class="kind">${esc(kind)}</span><span>${esc(b.id)}</span>${hidden > 0 ? `<span class="hidden" data-act="hidden" title="Members not on canvas (selective exploration)">+${hidden} hidden</span>` : ''}</div>
+    <div class="block" data-act="focusbox" title="${esc(b.id)}" style="font-size:${fsz}px">${esc(nm)}</div>`;
+}
+
+function renderLeafBox(b) {
+  const el = nodeEl(b.id, 'card');
+  place(el, b);
+  el.style.zIndex = 2;
+  const [lod, fs] = pickLOD(b.w, 'stub', S.cam.z);
+  el.style.fontSize = `${fs}px`;
+  el.className = `card ${b.kind === 'table' ? 'table' : 'external'} lod-${lod} ${S.focus === b.id ? 'focus' : ''}`;
+  const written = new Set(), read = new Set();
+  for (const m of G.methods.keys()) for (const o of mData(m)?.ops || []) if (`table:${o.table}` === b.id) (o.k === 'WRITE' ? written : read).add(...(o.attrs?.length ? o.attrs : [o.attr || '*']));
+  const key = `${lod}|${[...written]}|${[...read]}`;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  if (b.kind === 'table') {
+    el.innerHTML = `<div class="hd" data-act="focusbox"><span>⛁</span><span class="nm">${esc(b.id.slice(6))}</span><span class="lod">table</span></div>
+      ${lod === 'name' || lod === 'block' ? '' : `<div class="body"><div class="cols">${(b.columns || []).slice(0, 24).map((c) => `<div class="col ${written.has(c) ? 'w' : read.has(c) ? 'r' : ''}">${written.has(c) ? '✎ ' : ''}${esc(c)}</div>`).join('')}</div></div>`}`;
+  } else {
+    el.innerHTML = `<div class="hd" data-act="focusbox"><span>⇄</span><span class="nm">${esc(b.id.slice(4))}</span><span class="lod">external</span></div><div class="body muted" style="padding:.4em .7em;font-size:.85em">outside repository · not analyzed</div>`;
+  }
+}
+
+function diffStatus(id) {
+  if (!S.pr) return '';
+  const d = S.pr.methods[id];
+  if (d && d.status !== 'moved') return d.status;
+  if (S.pr.affected[id]) return 'affected';
+  return '';
+}
+
+function renderCard(m) {
+  const el = nodeEl(m.id, 'card');
+  const b = G.boxes.get(m.cls);
+  const hide = b && boxCollapsed(b);
+  el.style.display = hide ? 'none' : '';
+  if (hide) return;
+  place(el, m);
+  el.style.zIndex = 3;
+  const [lod, fs] = pickLOD(m.w, m.tier, S.cam.z);
+  const st = diffStatus(m.id);
+  const ghost = S.pr && ((S.view === 'after' && st === 'removed') || (S.view === 'before' && st === 'added'));
+  el.className = `card lod-${lod} ${S.focus === m.id ? 'focus' : ''} ${m.pinned ? 'pinned' : ''} ${st ? 'st-' + st : ''} ${ghost ? 'ghost' : ''}`;
+  el.style.fontSize = `${fs}px`;
+  const vh = S.valueHL && S.valueHL.method === m.id ? [...S.valueHL.ops].join(',') : '';
+  const key = `${lod}|${m.tier}|${S.view}|${S.projection}|${vh}|${S.selPort?.node === m.id ? S.selPort.port : ''}|${!!mData(m.id)}|${m.w}x${m.h}`;
+  if (el.dataset.key === key) return;
+  const scroll = $('.body', el)?.scrollTop || 0;
+  el.dataset.key = key;
+  el.dataset.lod = lod;
+  const d = mData(m.id);
+  el.innerHTML = cardHTML(m, d, lod, st);
+  if (lod === 'source') fillSource(el, m, d);
+  const body = $('.body', el); if (body) { body.scrollTop = scroll; body.addEventListener('scroll', scheduleEdges, { passive: true }); }
+}
+
+function cardHTML(m, d, lod, st) {
+  const name = shortName(m.id);
+  const badge = st ? `<span class="chg-badge">${st}</span>` : '';
+  if (!d) return `<div class="hd"><span class="nm">${esc(name)}</span></div>`;
+  const effects = [
+    d.ports.spawns.length ? '<span title="spawns async work" style="color:var(--k-spawn)">⇢</span>' : '',
+    d.ports.writes.length ? '<span title="writes state" style="color:var(--k-write)">✎</span>' : '',
+    d.ports.external.length ? '<span title="external request" style="color:#8c7a4a">⇄</span>' : '',
+    d.ports.throws.length ? '<span title="raises" style="color:var(--k-throw)">!</span>' : '',
+    d.ports.unknown ? `<span title="${d.ports.unknown} unresolved operations" style="color:var(--k-unknown)">?</span>` : '',
+  ].join('');
+  const lodLbl = { source: 'source', expr: 'expressions', flow: 'control flow', contract: 'contract', gist: '', name: '', block: '' }[lod];
+  const tools = lod === 'name' || lod === 'block' || lod === 'gist' ? '' :
+    `<span class="tool" data-act="lodm" title="Less detail here ( [ )">−</span><span class="tool" data-act="lodp" title="More detail here ( ] )">+</span><span class="tool" data-act="pin" title="Pin (P)">⌖</span><span class="tool" data-act="close" title="Remove from canvas">×</span>`;
+  const head = `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${d.visibility !== 'public' ? `<span class="vis">${d.visibility}</span>` : ''}${effects}${badge}${lodLbl ? `<span class="lod">${lodLbl}</span>` : ''}${tools}</div>`;
+  if (lod === 'block') return `<div class="hd" data-act="focus" style="flex-direction:column;gap:.2em"><span class="nm" title="${esc(m.id)}">${esc(name)}</span><span style="font-size:1.3em;letter-spacing:.2em">${effects}</span></div>`;
+  if (lod === 'name') return head;
+  if (lod === 'gist') return head + `<div class="body gist">${gistHTML(d)}</div>`;
+  if (lod === 'contract') return head + `<div class="body">${contractHTML(m, d)}</div>`;
+  if (lod === 'flow' || lod === 'expr') return head + `<div class="body">${flowHTML(m, d, lod === 'expr')}</div>`;
+  return head + `<div class="body"><div class="src">loading source…</div></div>`;
+}
+
+// Gist: the contract compressed to its few most consequential facts, in large type,
+// for the middle distance (too small for ports, too big for just a name).
+function gistHTML(d) {
+  const p = d.ports, sm = d.summary || { spawns: [], writes: [], calls: [], external: [], throws: [] };
+  const lines = [];
+  if (d.params.length) lines.push(`<span style="color:var(--k-input)">in</span> ${esc(d.params.map((x) => x.name).join(', '))}`);
+  const spawns = [...p.spawns, ...sm.spawns];
+  if (spawns.length) lines.push(`<span style="color:var(--k-spawn)">⇢</span> ${spawns.length === 1 ? esc(shortId(spawns[0].target || spawns[0].label)) : `${spawns.length} async jobs`}`);
+  const writes = [...new Set([...p.writes, ...sm.writes].map((o) => shortModel(o.model || '?')))].filter((x) => x !== '?');
+  if (writes.length) lines.push(`<span style="color:var(--k-write)">✎</span> ${esc(writes.slice(0, 2).join(', '))}${writes.length > 2 ? ` +${writes.length - 2}` : ''}`);
+  const ext = [...p.external, ...sm.external];
+  if (ext.length) lines.push(`<span style="color:#8c7a4a">⇄</span> ${esc([...new Set(ext.map((o) => o.external))].join(', '))}`);
+  const calls = new Set([...p.calls, ...sm.calls].map((o) => o.target).filter((t) => t && ownerOf(t) !== d.owner));
+  if (calls.size) lines.push(`<span style="color:var(--k-call)">→</span> ${calls.size} other component${calls.size > 1 ? 's' : ''}`);
+  const thr = [...new Set([...p.throws, ...sm.throws].map((o) => o.exc))];
+  if (thr.length) lines.push(`<span style="color:var(--k-throw)">!</span> ${esc(thr[0])}${thr.length > 1 ? ` +${thr.length - 1}` : ''}`);
+  if (!lines.length) lines.push(`<span class="muted">returns ${esc(d.returns.kinds.join('|') || 'nil')}</span>`);
+  return `<div style="padding:.3em .7em;line-height:1.35;font-family:var(--mono);font-size:.95em">${lines.slice(0, 5).map((l) => `<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${l}</div>`).join('')}</div>`;
+}
+
+const groupBy = (arr, f) => { const mm = new Map(); for (const x of arr) { const k = f(x); if (!mm.has(k)) mm.set(k, []); mm.get(k).push(x); } return mm; };
+const portsAttr = (ops) => `data-ports="${ops.map((o) => `op:${o.i ?? o}`).join(' ')}"`;
+
+function portDiffClass(m, kind, key) {
+  if (!S.pr || S.view !== 'diff') return '';
+  const a = pm(m.id, S.pr.base), b = pm(m.id, S.pr.head);
+  if (!a || !b) return '';
+  const has = (d) => {
+    const p = d.ports;
+    switch (kind) {
+      case 'param': return d.params.some((x) => x.name === key);
+      case 'field': return d.returns.fields.includes(key);
+      case 'write': return p.writes.some((o) => (o.model || o.label) === key.split('|')[0] && `${o.persist}` === key.split('|')[1]);
+      case 'spawn': return p.spawns.some((o) => (o.target || o.label) === key);
+      case 'call': return p.calls.some((o) => o.target === key);
+      case 'throw': return p.throws.some((o) => o.exc === key);
+      default: return true;
+    }
+  };
+  const inA = has(a), inB = has(b);
+  return inA && inB ? '' : inB ? 'add' : 'rem';
+}
+
+function contractHTML(m, d) {
+  const p = d.ports;
+  const sel = (port) => (S.selPort?.node === m.id && S.selPort.port === port ? 'sel' : '');
+  let L = '', R = '';
+  const inputs = d.ops.filter((o) => o.k === 'INPUT');
+  const params = [...d.params];
+  if (S.pr && S.view === 'diff') { const a = pm(m.id, S.pr.base); for (const x of a?.params || []) if (!params.some((y) => y.name === x.name)) params.push({ ...x, removed: true }); }
+  for (const x of params) {
+    const op = inputs.find((o) => o.label === x.name);
+    L += `<span class="port in ${sel('param:' + x.name)} ${x.removed ? 'rem' : portDiffClass(m, 'param', x.name)}" data-act="param" data-arg="${esc(x.name)}" ${op ? portsAttr([op]) : ''} title="parameter ${esc(x.kind)} — click to follow this value"><span class="dot"></span>${esc(x.name)}${x.kind === 'key' || x.kind === 'keyopt' ? ':' : ''}${op?.type ? `<span class="n">${esc(op.type)}</span>` : ''}</span>`;
+  }
+  if (d.ops.some((o) => o.k === 'INPUT' && o.source === 'http') || p.reads.length === 0 && false) L += '';
+  L += `<span class="port in" data-act="callers" data-ports="in" title="Reveal callers"><span class="dot"></span>callers <span class="n">${d.callers.length}</span></span>`;
+  const rets = d.ops.filter((o) => o.k === 'RETURN');
+  R += `<span class="port ret ${sel('ret')}" data-act="consumers" data-arg="" ${portsAttr(rets)} data-ports2="ret" title="Return value — click to find consumers">returns ${esc(d.returns.kinds.join('|') || 'nil')}<span class="dot"></span></span>`;
+  const fields = [...d.returns.fields];
+  if (S.pr && S.view === 'diff') { const a = pm(m.id, S.pr.base); for (const f of a?.returns.fields || []) if (!fields.includes(f)) fields.push(f); }
+  if (fields.length) R += `<span>${fields.map((f) => `<span class="port field ${sel('field:' + f)} ${portDiffClass(m, 'field', f)}" data-act="consumers" data-arg="${esc(f)}" title="Return field — click to reveal only the consumers of :${esc(f)}">:${esc(f)}<span class="dot"></span></span>`).join('')}</span>`;
+  for (const [model, ops] of groupBy(p.writes, (o) => o.model || o.label)) {
+    for (const [persist, ops2] of groupBy(ops, (o) => o.persist || (o.dirty ? 'attr=' : 'write'))) {
+      const attrs = [...new Set(ops2.flatMap((o) => o.attrs || []))];
+      const sem = ops2[0].sem;
+      const lc = d.lifecycle?.[ops2[0].i]?.length;
+      const skipped = d.skipped?.[ops2[0].i]?.length;
+      R += `<span class="port write ${portDiffClass(m, 'write', `${model}|${persist}`)}" data-act="write" data-arg="${ops2[0].i}" ${portsAttr(ops2)} title="${esc(ops2.map((o) => o.label).join(', '))}${sem ? `\nvalidations: ${sem.validations}, callbacks: ${sem.callbacks}` : ''}">✎ ${esc(shortModel(model))}.${esc(persist)}${attrs.length ? `<span class="n">(${esc(attrs.slice(0, 3).join(','))})</span>` : ''}${lc ? `<span class="n" style="color:var(--k-emit)">+${lc} cb</span>` : ''}${skipped ? `<span class="n" style="color:var(--rem)">skips ${skipped} cb</span>` : ''}<span class="dot"></span></span>`;
+    }
+  }
+  if (p.reads.length) {
+    const models = [...new Set(p.reads.map((o) => shortModel(o.model || o.label)))];
+    R += `<span class="port read" data-act="reads" ${portsAttr(p.reads)} title="${esc(p.reads.map((o) => o.label).join('\n'))}">reads ${esc(models.slice(0, 3).join(', '))}${models.length > 3 ? ` +${models.length - 3}` : ''}<span class="dot"></span></span>`;
+  }
+  for (const o of p.spawns) R += `<span class="port spawn ${portDiffClass(m, 'spawn', o.target || o.label)}" data-act="spawn" data-arg="${esc(o.target || '')}" ${portsAttr([o])} title="${esc(o.label)} — async, payload: ${esc((o.payload || []).join(', '))}">⇢ ${esc(o.target ? shortId(o.target) : o.label)}<span class="n">async</span><span class="dot"></span></span>`;
+  for (const o of p.emits) R += `<span class="port emit" ${portsAttr([o])} title="${esc(o.label)}">◉ ${esc(o.event || o.label)}<span class="dot"></span></span>`;
+  for (const [exc, ops] of groupBy(p.throws, (o) => o.exc)) R += `<span class="port throw ${portDiffClass(m, 'throw', exc)}" data-act="throw" data-arg="${ops[0].i}" ${portsAttr(ops)} title="raises ${esc(exc)}">! ${esc(exc)}<span class="dot"></span></span>`;
+  for (const o of p.external) R += `<span class="port ext" data-act="external" data-arg="${esc(o.external)}" ${portsAttr([o])} title="${esc(o.label)}">⇄ ${esc(o.label)}<span class="dot"></span></span>`;
+  // calls into this class's own helpers are implementation, summarized above the fold
+  const helperCalls = p.calls.filter((o) => o.target && ownerOf(o.target) === d.owner && o.target !== m.id);
+  const calls = [...groupBy(p.calls.filter((o) => o.target && o.target !== m.id && ownerOf(o.target) !== d.owner), (o) => o.target)];
+  if (helperCalls.length) R += `<span class="port call" data-act="helpers" title="${esc([...new Set(helperCalls.map((o) => o.target))].join('\n'))}">uses ${new Set(helperCalls.map((o) => o.target)).size} own helpers<span class="dot"></span></span>`;
+  for (const [t, ops] of calls.slice(0, 5)) R += `<span class="port call ${G.methods.has(t) ? '' : 'hidden-link'} ${portDiffClass(m, 'call', t)}" data-act="reveal" data-arg="${esc(t)}" ${portsAttr(ops)} title="calls ${esc(t)}">→ ${esc(shortId(t))}<span class="dot"></span></span>`;
+  if (calls.length > 5) R += `<span class="port call" data-act="morecalls" title="More resolved calls">+${calls.length - 5} more calls</span>`;
+  // effects reached through private helpers (cached semantic summary), shown on the public contract
+  const sm = d.summary;
+  if (sm && (sm.writes.length || sm.spawns.length || sm.calls.length || sm.external.length || sm.throws.length)) {
+    const via = (x) => `<span class="n" title="via ${esc(x.via)}">via ${esc(shortName(x.via))}</span>`;
+    const sp = (x) => `data-ports="sum:${esc(x.target || x.label)}"`;
+    for (const [k, xs] of groupBy(sm.writes, (x) => `${x.model || x.label}|${x.persist || ''}`)) R += `<span class="port write" title="${esc(xs.map((x) => `${x.label} via ${x.via}`).join('\n'))}">✎ ${esc(shortModel(xs[0].model || xs[0].label))}.${esc(xs[0].persist || 'write')}${via(xs[0])}<span class="dot"></span></span>`;
+    for (const x of sm.spawns) R += `<span class="port spawn" data-act="spawn" data-arg="${esc(x.target || '')}" ${sp(x)} title="${esc(x.label)} via ${esc(x.via)}">⇢ ${esc(x.target ? shortId(x.target) : x.label)}${via(x)}<span class="dot"></span></span>`;
+    for (const [t, xs] of [...groupBy(sm.calls, (x) => x.target)].slice(0, 6)) R += `<span class="port call ${G.methods.has(t) ? '' : 'hidden-link'}" data-act="reveal" data-arg="${esc(t)}" ${sp(xs[0])} title="calls ${esc(t)} via ${esc(xs.map((x) => x.via).join(', '))}">→ ${esc(shortId(t))}${via(xs[0])}<span class="dot"></span></span>`;
+    if (new Set(sm.calls.map((x) => x.target)).size > 6) R += `<span class="port call" data-act="morecalls">+${new Set(sm.calls.map((x) => x.target)).size - 6} more via helpers</span>`;
+    for (const x of sm.external) R += `<span class="port ext" data-act="external" data-arg="${esc(x.external)}" title="${esc(x.label)} via ${esc(x.via)}">⇄ ${esc(x.label)}${via(x)}<span class="dot"></span></span>`;
+    for (const [exc, xs] of groupBy(sm.throws, (x) => x.exc)) R += `<span class="port throw" title="raises ${esc(exc)} via ${esc(xs[0].via)}">! ${esc(exc)}${via(xs[0])}<span class="dot"></span></span>`;
+  }
+  if (p.unknown) R += `<span class="port unknown" data-act="unknown" title="Operations whose target could not be resolved. Shown, not assumed irrelevant.">? ${p.unknown} unresolved</span>`;
+  return `<div class="ports"><div class="col in">${L}</div><div class="col out">${R}</div></div>`;
+}
+const shortModel = (s) => (s || '').split('::').pop();
+const shortId = (id) => { const o = ownerOf(id).split('::').pop(); return `${o}${shortName(id)}`; };
+
+// interleave removed base ops into head ops for the diff view
+function diffOps(m) {
+  const head = pm(m.id, S.pr.head), base = pm(m.id, S.pr.base);
+  const dd = S.pr.methods[m.id];
+  if (!head || !base || !dd || dd.status !== 'changed') return (head || base).ops.map((o) => ({ o, st: '' }));
+  const added = new Set(dd.added), removed = new Set(dd.removed);
+  const opMap = dd.opMap; // head -> base
+  const out = [];
+  let bi = 0;
+  for (const o of head.ops) {
+    const mapped = opMap[o.i];
+    if (mapped != null) { while (bi < mapped) { if (removed.has(bi)) out.push({ o: base.ops[bi], st: 'rem' }); bi++; } bi = mapped + 1; }
+    const chg = dd.changes.some((c) => c.op === o.i || (c.ops || []).includes(o.i));
+    out.push({ o, st: added.has(o.i) ? 'add' : chg ? 'chg' : '' });
+  }
+  while (bi < base.ops.length) { if (removed.has(bi)) out.push({ o: base.ops[bi], st: 'rem' }); bi++; }
+  return out;
+}
+
+function flowHTML(m, d, expr) {
+  const rows = S.pr && S.view === 'diff' && pm(m.id, S.pr.head) && pm(m.id, S.pr.base) ? diffOps(m) : d.ops.map((o) => ({ o, st: '' }));
+  const vh = S.valueHL && S.valueHL.method === m.id ? S.valueHL : null;
+  let h = '<div class="ops">';
+  for (const { o, st } of rows) {
+    // control-flow LOD compresses expression-level detail (attribute reads, association
+    // traversal, opaque library calls); the expressions LOD shows every op.
+    if (!expr && !st && (o.attr_read || (o.k === 'READ' && o.assoc && !o.defs?.length) || (o.opaque && !o.defs?.length)) && !(vh && vh.ops.has(o.i))) continue;
+    const depth = (o.guard || []).length;
+    const txn = (o.ctx || []).some((c) => c.startsWith('transaction'));
+    const link = o.target || o.table || o.k === 'SPAWN' || (o.k === 'WRITE' && d.lifecycle?.[o.i]?.length) || o.external || o.defs?.length;
+    let lbl = esc(expr && o.expr ? o.expr : o.label || '');
+    if (o.k === 'WRITE' && st !== 'rem') {
+      const lc = d.lifecycle?.[o.i];
+      if (lc?.length) lbl += ` <span class="lc" title="framework lifecycle">⟲ ${esc(lc.map((c) => `${c.event} ${c.method}`).join(', '))}</span>`;
+      const sk = d.skipped?.[o.i];
+      if (sk?.length) lbl += ` <span class="lc" style="color:var(--rem)" title="this operation bypasses callbacks and validations">⊘ skips ${esc(sk.map((c) => c.method).join(', '))}</span>`;
+      if (o.sem && !o.sem.validations && o.sem.callbacks === false) lbl += ' <span class="gd">no validations</span>';
+    }
+    if (o.k === 'SPAWN') lbl += ` <span class="gd">payload(${esc((o.payload || []).join(', '))})</span>`;
+    if (o.k === 'INPUT' && o.type) lbl += ` <span class="gd">: ${esc(o.type)}${o.type_conf === 'name' ? ' (by name)' : ''}</span>`;
+    if (o.conf === 'name' || o.conf === 'convention') lbl += ` <span class="gd" title="resolved by ${o.conf} convention">~</span>`;
+    const g = (o.guard || []).at(-1);
+    const gl = g && g[1] !== 'then' && g[1] !== 'loop' && g[1] !== 'block' ? `<span class="gd">${esc(g[1])}</span> ` : '';
+    const cls = [`op k-${o.k}`, o.unknown ? 'unk' : '', o.opaque ? 'opq' : '', txn ? 'txn' : '', o.k === 'SPAWN' ? 'async' : '', link ? 'link' : '', st ? `d-${st}` : '', vh && vh.ops.has(o.i) && st !== 'rem' ? (vh.src === o.i ? 'vhl-src' : 'vhl') : ''].join(' ');
+    h += `<div class="${cls}" ${st === 'rem' ? '' : `data-ports="op:${o.i}" data-op="${o.i}"`} data-act="op" style="padding-left:${0.6 + depth * 1.1}em" title="${esc(o.expr || o.label || '')}${o.loc ? `\nline ${o.loc[0]}` : ''}"><span class="k">${o.k}</span><span class="lbl">${gl}${lbl}</span><span class="ln">${o.loc ? o.loc[0] : ''}</span></div>`;
+  }
+  return h + '</div>';
+}
+
+async function fillSource(el, m, d) {
+  const body = $('.body', el);
+  const headD = S.pr ? pm(m.id, S.pr.head) : d, baseD = S.pr ? pm(m.id, S.pr.base) : null;
+  const showRev = S.pr ? (S.view === 'before' ? S.pr.base : S.pr.head) : S.head;
+  const dd = S.view === 'before' ? (baseD || headD) : (headD || baseD);
+  const lines = await getSource(dd.file, S.pr && !(S.view === 'before' ? baseD : headD) ? (S.view === 'before' ? S.pr.head : S.pr.base) : showRev);
+  if (!lines || !el.isConnected) return;
+  const take = (D, L) => L.slice(D.loc[0] - 1, D.loc[2]).map((t, i) => ({ t, n: D.loc[0] + i }));
+  let rows = take(dd, lines).map((r) => ({ ...r, st: '' }));
+  if (S.pr && S.view === 'diff' && headD && baseD && diffStatus(m.id) === 'changed') {
+    const bl = await getSource(baseD.file, S.pr.base);
+    rows = lineDiff(take(baseD, bl), take(headD, lines));
+  }
+  // IR markers per line
+  const marks = new Map();
+  for (const o of dd.ops) if (o.loc && o.k !== 'INPUT') { if (!marks.has(o.loc[0])) marks.set(o.loc[0], []); marks.get(o.loc[0]).push(o); }
+  const vh = S.valueHL && S.valueHL.method === m.id ? S.valueHL : null;
+  const hlLines = new Set(vh ? [...vh.ops].map((i) => dd.ops[i]?.loc?.[0]) : []);
+  body.innerHTML = `<div class="src">${rows.map((r) => {
+    const mk = r.st === 'rem' ? null : marks.get(r.n);
+    const ports = mk ? `data-ports="${mk.map((o) => `op:${o.i}`).join(' ')}"` : '';
+    const sym = r.st === 'add' ? '+' : r.st === 'rem' ? '−' : mk ? `<span class="mk" data-act="op" data-op="${mk.find((o) => o.target || o.k === 'SPAWN' || o.k === 'WRITE')?.i ?? mk[0].i}" title="${esc(mk.map((o) => `${o.k} ${o.label}`).join('\n'))}" style="color:var(--k-${mk[0].k.toLowerCase()})">●</span>` : '';
+    return `<div class="l ${r.st} ${hlLines.has(r.n) && r.st !== 'rem' ? 'hl' : ''}" ${ports}><span class="g">${r.st === 'rem' ? '' : r.n}</span><span class="m">${sym}</span><span>${highlightLine(r.t)}</span></div>`;
+  }).join('')}</div>`;
+  scheduleEdges();
+}
+
+function lineDiff(a, b) {
+  const n = a.length, mm = b.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(mm + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = mm - 1; j >= 0; j--) dp[i][j] = a[i].t.trim() === b[j].t.trim() ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = []; let i = 0, j = 0;
+  while (i < n || j < mm) {
+    if (i < n && j < mm && a[i].t.trim() === b[j].t.trim()) { out.push({ ...b[j], st: '' }); i++; j++; }
+    else if (j < mm && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) { out.push({ ...b[j], st: 'add' }); j++; }
+    else { out.push({ ...a[i], st: 'rem' }); i++; }
+  }
+  return out;
+}
+
+// -------------------------------------------------------------- edge drawing
+let edgeTimer = null;
+function scheduleEdges() { if (edgeTimer) return; edgeTimer = requestAnimationFrame(() => { edgeTimer = null; drawEdges(); }); }
+
+function anchor(nodeId, port, side) {
+  const n = G.methods.get(nodeId) || G.boxes.get(nodeId);
+  if (!n || n.x == null) return null;
+  // collapsed class: member-specific stubs on the class boundary (never merge ports)
+  if (G.methods.has(nodeId)) {
+    const b = G.boxes.get(n.cls);
+    if (b && boxCollapsed(b)) {
+      const i = b.members.indexOf(nodeId);
+      return { x: side === 'out' ? b.x + b.w : b.x, y: b.y + (b.h * (i + 1)) / (b.members.length + 1), collapsed: b.id };
+    }
+  }
+  const el = nodesEl.querySelector(`[data-node="${CSS.escape(nodeId)}"]`);
+  const fallback = { x: side === 'out' ? n.x + n.w : n.x, y: n.y + Math.min(18, n.h / 2) };
+  if (!el || !port || port === 'in' || port === 'out') return fallback;
+  let pel = null;
+  if (port === 'ret') pel = el.querySelector('[data-ports2="ret"]');
+  else pel = el.querySelector(`[data-ports~="${port}"]`);
+  if (!pel) return fallback;
+  const er = el.getBoundingClientRect(), pr = pel.getBoundingClientRect();
+  const z = S.cam.z;
+  let y = n.y + (pr.top + pr.height / 2 - er.top) / z;
+  y = Math.max(n.y + 6, Math.min(n.y + n.h - 6, y));
+  let x = side === 'out' ? n.x + n.w : n.x;
+  // ports in the right column of a contract anchor on the right edge, left column on the left
+  return { x, y };
+}
+
+function drawEdges() {
+  const allow = PROJ[S.projection];
+  const focusSet = S.focus ? new Set([S.focus, ...(G.boxes.get(S.focus)?.members || [])]) : null;
+  const vis = EDGES.filter((e) => allow.has(e.kind) || (e.st === 'added' || e.st === 'removed') && allow.has(e.kind));
+  // bundle edges whose endpoints are both inside collapsed classes
+  const drawn = [];
+  const bundles = new Map();
+  for (const e of vis) {
+    const a = anchor(e.from, e.fp, 'out'), b = anchor(e.to, e.tp, 'in');
+    if (!a || !b) continue;
+    if (a.collapsed && b.collapsed) {
+      const k = `${a.collapsed}|${b.collapsed}|${e.kind}|${e.st}`;
+      if (!bundles.has(k)) bundles.set(k, { e, a, b, n: 0, labels: new Set() });
+      const bb = bundles.get(k); bb.n++; if (e.label) bb.labels.add(e.label);
+      // keep per-member stubs: bundle shares the middle of the path only
+      drawn.push({ e, a, b, bundle: k });
+    } else drawn.push({ e, a, b });
+  }
+  let svg = '';
+  const labels = [];
+  for (const { e, a, b, bundle } of drawn) {
+    const self = e.from === e.to;
+    let d;
+    if (self) { d = `M${a.x},${a.y} c 40,0 40,30 0,30`; }
+    else if (b.x > a.x + 20) {
+      const bb = bundle && bundles.get(bundle);
+      if (bb) { // converge to the bundle midpoint so parallel class-level flows read as one
+        const mx = (bb.a.x + bb.b.x) / 2, my = (bb.a.y + bb.b.y) / 2;
+        d = `M${a.x},${a.y} C${a.x + 60},${a.y} ${mx - 60},${my} ${mx},${my} S${b.x - 60},${b.y} ${b.x},${b.y}`;
+      } else {
+        const dx = Math.max(40, (b.x - a.x) / 2);
+        d = `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`;
+      }
+    } else {
+      // backwards edge: leave right, loop around, enter left
+      const out = 50, ex = b.x - out;
+      const midY = Math.abs(a.y - b.y) < 40 ? Math.max(a.y, b.y) + 70 : (a.y + b.y) / 2;
+      d = `M${a.x},${a.y} C${a.x + out * 2},${a.y} ${a.x + out * 2},${midY} ${(a.x + ex) / 2},${midY} S${ex - out},${b.y} ${b.x},${b.y}`;
+    }
+    const hl = focusSet && (focusSet.has(e.from) || focusSet.has(e.to));
+    const dim = focusSet && !hl && G.methods.size > 6;
+    const cls = `e ${e.kind} ${e.st && e.st !== 'same' ? 'st-' + e.st : ''} ${bundle ? 'bundle' : ''} ${hl ? 'hl' : ''} ${dim ? 'dim' : ''}`;
+    svg += `<path class="${cls}" d="${d}" marker-end="url(#arr)"><title>${esc(`${e.kind}: ${e.from} → ${e.to}${e.label ? ` (${e.label})` : ''}`)}</title></path>`;
+    if (e.label && (S.cam.z > 0.62 || (hl && drawn.length < 5)) && (e.kind === 'async' || e.kind === 'lifecycle' || e.kind === 'error' || (e.kind === 'write' && S.cam.z > 0.5) || (e.kind === 'data' && S.cam.z > 0.6)) && !bundle) {
+      labels.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, t: e.label, k: e.kind });
+    }
+  }
+  for (const [, bb] of bundles) if (bb.n > 1) labels.push({ x: (bb.a.x + bb.b.x) / 2, y: (bb.a.y + bb.b.y) / 2 - 8, t: `${bb.n} ${bb.e.kind}`, k: bb.e.kind });
+  const fsz = Math.max(10, Math.min(28, 11 / S.cam.z));
+  // greedy label placement: drop labels that would overlap an already placed one
+  const placed = [];
+  labels.sort((a, b) => (a.k === 'async' ? 0 : 1) - (b.k === 'async' ? 0 : 1));
+  for (const l of labels) {
+    const w = Math.min(48, l.t.length) * fsz * 0.55, h = fsz * 1.2;
+    const box = { x0: l.x - w / 2, x1: l.x + w / 2, y0: l.y - h, y1: l.y };
+    if (placed.some((p) => p.x0 < box.x1 && box.x0 < p.x1 && p.y0 < box.y1 && box.y0 < p.y1)) { l.skip = true; continue; }
+    placed.push(box);
+  }
+  for (const l of labels.filter((x) => !x.skip)) svg += `<text class="elabel" x="${l.x}" y="${l.y}" text-anchor="middle" style="font-size:${fsz}px">${esc(l.t.length > 48 ? l.t.slice(0, 47) + '…' : l.t)}</text>`;
+  edgeG.innerHTML = svg;
+}
+
+// ------------------------------------------------------------ camera input
+let lastLOD = '';
+function onCamera() {
+  applyCamera();
+  scaleLaneLabels();
+  // re-render only cards whose LOD or collapse state changed
+  const sig = [...G.methods.values()].map((m) => pickLOD(m.w || 1, m.tier || 'stub', S.cam.z)[0]).join() + [...G.boxes.values()].map(boxCollapsed).join();
+  if (sig !== lastLOD) { lastLOD = sig; renderAll(); scheduleEdges(); }
+  else for (const m of G.methods.values()) { const el = nodesEl.querySelector(`[data-node="${CSS.escape(m.id)}"]`); if (el) el.style.fontSize = `${pickLOD(m.w, m.tier, S.cam.z)[1]}px`; }
+  writeHashSoon();
+}
+
+function zoomAt(sx, sy, factor) {
+  const z0 = S.cam.z, z1 = Math.max(0.04, Math.min(6, z0 * factor));
+  S.cam.x = sx - ((sx - S.cam.x) * z1) / z0;
+  S.cam.y = sy - ((sy - S.cam.y) * z1) / z0;
+  S.cam.z = z1;
+  onCamera();
+}
+
+let zoomIdle = null, lastPointer = { x: 0, y: 0 };
+stage.addEventListener('wheel', (ev) => {
+  const r = stage.getBoundingClientRect();
+  const sx = ev.clientX - r.left, sy = ev.clientY - r.top;
+  lastPointer = { x: sx, y: sy };
+  // independent source scrolling: plain wheel over a scrollable card body scrolls it
+  const body = ev.target.closest?.('.card .body');
+  if (body && !ev.ctrlKey && !ev.metaKey && body.scrollHeight > body.clientHeight + 2) {
+    const atTop = body.scrollTop <= 0 && ev.deltaY < 0, atBot = body.scrollTop + body.clientHeight >= body.scrollHeight - 1 && ev.deltaY > 0;
+    if (!atTop && !atBot) return;
+  }
+  ev.preventDefault();
+  if (ev.ctrlKey || ev.metaKey || !ev.deltaX && Math.abs(ev.deltaY) >= 50 && ev.deltaMode === 0 && !ev.shiftKey && Number.isInteger(ev.deltaY)) {
+    // pinch (ctrlKey) or mouse wheel → zoom
+    const f = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.012 : 0.0022));
+    zoomAt(sx, sy, f);
+    clearTimeout(zoomIdle);
+    zoomIdle = setTimeout(() => autoFocusUnderPointer(f > 1), 280);
+  } else {
+    S.cam.x -= ev.deltaX; S.cam.y -= ev.deltaY; onCamera();
+  }
+}, { passive: false });
+
+// Zooming into a card makes it the focus: foveation follows the user's attention.
+let zoomedIn = false;
+function autoFocusUnderPointer() {
+  const el = document.elementFromPoint(lastPointer.x + stage.getBoundingClientRect().left, lastPointer.y + stage.getBoundingClientRect().top)?.closest('.card[data-node]');
+  if (!el) return;
+  const id = el.dataset.node;
+  const m = G.methods.get(id);
+  if (!m) return;
+  const sw = m.w * S.cam.z, vw = stage.clientWidth;
+  if (sw > vw * 0.42 && S.focus !== id) { S.focus = id; relayout({ anchor: id }); }
+  else if (S.focus === id && sw > vw * 0.62 && m.tier === 'flow' && el.dataset.lod === 'source') { m.bias = Math.max(m.bias, 1); relayout({ anchor: id }); }
+  else if (S.focus === id && sw > vw * 0.55 && m.tier === 'flow' && el.dataset.lod !== 'source') { m.bias = Math.max(m.bias, 1); relayout({ anchor: id }); }
+}
+
+let drag = null;
+stage.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== 0 || ev.target.closest('#panel, .popover, button, input')) return;
+  if (ev.target.closest('[data-act]') && !ev.target.closest('.cls .ch, .card .hd')) return;
+  drag = { x: ev.clientX, y: ev.clientY, cx: S.cam.x, cy: S.cam.y, moved: false, id: ev.pointerId };
+});
+window.addEventListener('pointermove', (ev) => {
+  if (!drag) return;
+  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  drag.moved = true; stage.classList.add('panning');
+  S.cam.x = drag.cx + dx; S.cam.y = drag.cy + dy; onCamera();
+});
+window.addEventListener('pointerup', (ev) => {
+  if (drag && !drag.moved && !ev.target.closest('[data-node], #panel, .popover, #bar')) { S.focus = null; S.valueHL = null; relayout(); }
+  if (drag?.moved) stage.dataset.justDragged = '1';
+  drag = null; stage.classList.remove('panning');
+  setTimeout(() => delete stage.dataset.justDragged, 0);
+});
+
+// touch pinch
+const touches = new Map();
+stage.addEventListener('touchstart', (e) => { for (const t of e.changedTouches) touches.set(t.identifier, t); }, { passive: true });
+stage.addEventListener('touchmove', (e) => {
+  if (e.touches.length !== 2) return;
+  e.preventDefault();
+  const [a, b] = e.touches, pa = touches.get(a.identifier), pb = touches.get(b.identifier);
+  if (!pa || !pb) return;
+  const d0 = Math.hypot(pa.clientX - pb.clientX, pa.clientY - pb.clientY), d1 = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  const r = stage.getBoundingClientRect();
+  zoomAt((a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top, d1 / d0);
+  touches.set(a.identifier, a); touches.set(b.identifier, b);
+}, { passive: false });
+stage.addEventListener('touchend', (e) => { for (const t of e.changedTouches) touches.delete(t.identifier); });
+
+function fitAll(apply = true, ids = null) {
+  const rects = ids ? ids.map(nodeRect).filter(Boolean) : [...G.boxes.values()].filter((b) => b.x != null).map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h }));
+  if (!rects.length) return;
+  const x0 = Math.min(...rects.map((r) => r.x)) - 60, y0 = Math.min(...rects.map((r) => r.y)) - 60;
+  const x1 = Math.max(...rects.map((r) => r.x + r.w)) + 60, y1 = Math.max(...rects.map((r) => r.y + r.h)) + 60;
+  const vw = stage.clientWidth - ($('#panel').hidden ? 0 : 380), vh = stage.clientHeight;
+  const z = Math.min(2.2, vw / (x1 - x0), vh / (y1 - y0));
+  S.cam = { z, x: (vw - (x1 - x0) * z) / 2 - x0 * z, y: (vh - (y1 - y0) * z) / 2 - y0 * z };
+  if (apply) { world.classList.add('anim'); onCamera(); setTimeout(() => { world.classList.remove('anim'); scheduleEdges(); }, 360); }
+}
+
+// ------------------------------------------------------------ interactions
+nodesEl.addEventListener('click', async (ev) => {
+  if (stage.dataset.justDragged) return;
+  const t = ev.target.closest('[data-act]');
+  const nodeEl = ev.target.closest('[data-node]');
+  if (!nodeEl) return;
+  const id = nodeEl.dataset.node;
+  const act = t?.dataset.act;
+  const arg = t?.dataset.arg;
+  ev.stopPropagation();
+  closePopover();
+  switch (act) {
+    case 'focus': case undefined:
+      if (S.focus === id && act === 'focus') { fitAll(true, [id]); return; }
+      S.focus = id; S.valueHL = null; return relayout({ anchor: id });
+    case 'focusbox': S.focus = id; return relayout({ anchor: id });
+    case 'lodp': case 'lodm': { const m = G.methods.get(id); m.bias = Math.max(-2, Math.min(3, m.bias + (act === 'lodp' ? 1 : -1))); S.focus = S.focus || id; return relayout({ anchor: id }); }
+    case 'pin': { const m = G.methods.get(id); m.pinned = !m.pinned; return relayout({ anchor: id }); }
+    case 'close': removeNode(id); return relayout({ anchor: S.focus });
+    case 'hidden': return showHiddenMembers(id, t);
+    case 'callers': return revealCallers(id, t);
+    case 'reveal': await revealMethod(arg, { anchor: id, dir: 1 }); return;
+    case 'spawn': if (arg) { await revealMethod(arg, { anchor: id, dir: 1 }); toast('Async boundary: payload crosses into a separate execution context'); } return;
+    case 'consumers': return revealConsumers(id, arg, t);
+    case 'param': return followValue(id, arg);
+    case 'write': return revealWrite(id, +arg);
+    case 'reads': return revealReads(id, t);
+    case 'throw': return revealThrow(id, +arg);
+    case 'external': await revealBox('external', `ext:${arg}`, { anchor: id }); return relayout({ anchor: id });
+    case 'unknown': return showUnknown(id, t);
+    case 'morecalls': return showMoreCalls(id, t);
+    case 'helpers': { const d = mData(id); const hs = [...new Set(d.ports.calls.filter((o) => o.target && ownerOf(o.target) === d.owner).map((o) => o.target))]; return popover(t, 'Own helpers (implementation)', hs.map((h) => ({ label: shortName(h), act: () => revealMethod(h, { anchor: id, dir: 0 }) }))); }
+    case 'op': return opClick(id, +t.dataset.op, t);
+  }
+});
+nodesEl.addEventListener('dblclick', (ev) => {
+  const el = ev.target.closest('.card[data-node]');
+  if (!el || ev.target.closest('.body')) return;
+  const m = G.methods.get(el.dataset.node);
+  if (m) { S.focus = m.id; m.bias = Math.min(3, m.bias + 1); relayout({ anchor: m.id }).then(() => setTimeout(() => fitAll(true, [m.id]), 380)); }
+});
+
+async function opClick(mid, i, el) {
+  const d = mData(mid);
+  const o = d?.ops[i];
+  if (!o) return;
+  if (o.target && (o.k === 'CALL' || o.k === 'SPAWN')) return revealMethod(o.target, { anchor: mid, dir: 1 });
+  if (o.k === 'WRITE' && (o.table || d.lifecycle?.[i]?.length)) return revealWrite(mid, i);
+  if (o.k === 'READ' && o.table) { await revealBox('table', `table:${o.table}`, { anchor: mid }); return relayout({ anchor: mid }); }
+  if (o.external || o.opaque) { await revealBox('external', `ext:${o.external || o.opaque}`, { anchor: mid }); return relayout({ anchor: mid }); }
+  if (o.k === 'THROW') return revealThrow(mid, i);
+  if (o.defs?.length || o.uses?.length) return followValue(mid, null, i);
+}
+
+// Follow a value: transitive def→use within the method (data dependencies),
+// plus the guards that control its uses (supporting dependencies).
+function followValue(mid, param, fromOp = null) {
+  const d = mData(mid);
+  if (!d) return;
+  const start = fromOp != null ? d.ops[fromOp] : d.ops.find((o) => o.k === 'INPUT' && o.label === param);
+  if (!start) return;
+  const ops = new Set([start.i]);
+  const vars = new Set(start.defs || []);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const o of d.ops) {
+      if (ops.has(o.i)) continue;
+      if ((o.uses || []).some((u) => vars.has(u))) { ops.add(o.i); grew = true; for (const v of o.defs || []) vars.add(v); }
+    }
+  }
+  // uses inside a call chain receiver are ops that mention the var in their expression
+  for (const o of d.ops) if (!ops.has(o.i) && o.expr && [...vars].some((v) => new RegExp(`\\b${v.replace(/[@$]/g, '\\$&')}\\b`).test(o.expr))) ops.add(o.i);
+  S.valueHL = { method: mid, ops, src: start.i };
+  S.selPort = param ? { node: mid, port: `param:${param}` } : null;
+  const m = G.methods.get(mid);
+  if (m && m.tier !== 'flow' && m.tier !== 'source') m.bias = Math.max(m.bias, 1 + (m.tier === 'stub' ? 1 : 0));
+  S.focus = mid;
+  toast(`${param || start.label}: flows into ${ops.size - 1} operation(s)`);
+  return relayout({ anchor: mid });
+}
+
+async function revealCallers(mid, el) {
+  const d = mData(mid);
+  const callers = (d?.callers || []);
+  if (!callers.length) return toast('No callers found in the index (may be invoked dynamically, by the framework, or by routes).');
+  const direct = callers.filter((c) => !c.from.endsWith('::lifecycle'));
+  const lifecycle = callers.filter((c) => c.from.endsWith('::lifecycle'));
+  if (direct.length <= 6) {
+    for (const c of direct) await revealMethod(c.from, { anchor: mid, dir: -1, silent: true });
+    if (lifecycle.length) toast(`Also invoked by the framework lifecycle: ${lifecycle.map((c) => c.event).join(', ')}`);
+    S.focus = mid;
+    return relayout({ anchor: mid });
+  }
+  popover(el, `${direct.length} callers`, direct.map((c) => ({ label: c.from, act: async () => revealMethod(c.from, { anchor: mid, dir: -1 }) })));
+}
+
+async function revealConsumers(mid, field, el) {
+  S.selPort = { node: mid, port: field ? `field:${field}` : 'ret' };
+  const key = `${headRev()}|${mid}|${field}`;
+  if (!cache.consumers.has(key)) cache.consumers.set(key, api('consumers', { id: mid, field: field || '', rev: headRev() }));
+  let cons = await cache.consumers.get(key);
+  if (S.pr && S.view !== 'after') {
+    // a removed field's consumers live in the base revision too
+    const b = await api('consumers', { id: mid, field: field || '', rev: S.pr.base });
+    for (const c of b) if (!cons.some((x) => x.from === c.from)) cons = [...cons, { ...c, baseOnly: true }];
+  }
+  if (!cons.length) { toast(field ? `No consumer reads :${field} of this result` : 'No callers use the returned value'); return relayout({ anchor: mid }); }
+  for (const c of cons.slice(0, 8)) await revealMethod(c.from, { anchor: mid, dir: -1, silent: true });
+  // highlight the exact field reads in each consumer
+  const first = cons[0];
+  if (field && first.uses?.length) {
+    const d = mData(first.from);
+    const ops = new Set([first.op]);
+    for (const u of first.uses) for (const o of d?.ops || []) if (o.loc && o.loc[0] === u.loc[0]) ops.add(o.i);
+    S.valueHL = { method: first.from, ops, src: first.op };
+  }
+  S.projection = S.projection === 'execution' ? 'data' : S.projection; syncProjectionButtons();
+  toast(field ? `:${field} is read by ${cons.length} consumer(s)${cons.length > 8 ? ' (showing 8)' : ''}; other members stay hidden` : `${cons.length} caller(s) use the result`);
+  return relayout({ anchor: mid });
+}
+
+async function revealWrite(mid, i) {
+  const d = mData(mid);
+  const o = d.ops[i];
+  if (o.table) await revealBox('table', `table:${o.table}`, { anchor: mid });
+  const cbs = d.lifecycle?.[i] || [];
+  for (const cb of cbs.slice(0, 8)) if (cb.target) await revealMethod(cb.target, { anchor: mid, dir: 1, silent: true });
+  if (cbs.length) toast(`${o.label} triggers ${cbs.length} lifecycle callback(s): ${cbs.map((c) => c.method).join(', ')}`);
+  else if (d.skipped?.[i]?.length) toast(`${o.label} bypasses callbacks and validations (${d.skipped[i].map((c) => c.method).join(', ')} will NOT run)`);
+  if (S.projection === 'execution' && o.table) { S.projection = 'all'; syncProjectionButtons(); }
+  return relayout({ anchor: mid });
+}
+
+async function revealReads(mid, el) {
+  const d = mData(mid);
+  const tables = [...new Set(d.ports.reads.map((o) => o.table).filter(Boolean))];
+  popover(el, 'Reads', [
+    ...tables.map((t) => ({ label: `⛁ ${t}`, act: async () => { await revealBox('table', `table:${t}`, { anchor: mid }); S.projection = S.projection === 'execution' ? 'state' : S.projection; syncProjectionButtons(); relayout({ anchor: mid }); } })),
+    ...d.ports.reads.map((o) => ({ label: `${o.label}  (line ${o.loc?.[0]})`, act: () => followValue(mid, null, o.i) })),
+  ]);
+}
+
+async function revealThrow(mid, i) {
+  const d = mData(mid);
+  for (const c of (d.callers || []).slice(0, 6)) if (!c.from.endsWith('::lifecycle')) await revealMethod(c.from, { anchor: mid, dir: -1, silent: true });
+  S.projection = 'failure'; syncProjectionButtons();
+  toast(`Failure projection: where ${d.ops[i].exc} propagates`);
+  return relayout({ anchor: mid });
+}
+
+function showUnknown(mid, el) {
+  const d = mData(mid);
+  const ops = d.ops.filter((o) => o.unknown);
+  popover(el, `${ops.length} unresolved operations (receiver type or target unknown)`, ops.map((o) => ({ label: `${o.label}  · line ${o.loc?.[0]}${o.framework ? '  (framework?)' : ''}`, act: () => followValue(mid, null, o.i) })));
+}
+function showMoreCalls(mid, el) {
+  const d = mData(mid);
+  const ts = [...new Set(d.ports.calls.map((o) => o.target).filter((t) => t && !G.methods.has(t)))];
+  popover(el, 'Resolved calls', ts.map((t) => ({ label: t, act: () => revealMethod(t, { anchor: mid, dir: 1 }) })));
+}
+async function showHiddenMembers(cid, el) {
+  const e = await getEntity(cid, headRev());
+  const b = G.boxes.get(cid);
+  const items = e.memberContracts.filter((c) => c && !b.members.includes(c.id)).sort((x, y) => weight(y) - weight(x));
+  popover(el, `${items.length} members not shown — pick only what you need`, [
+    ...(e.callbacks.length ? [{ label: `⟲ lifecycle callbacks (${e.callbacks.length})`, act: async () => { for (const cb of e.callbacks) if (cb.target) await revealMethod(cb.target, { anchor: cid, dir: 0, silent: true }); relayout({ anchor: cid }); } }] : []),
+    ...items.map((c) => ({ label: `${c.singleton ? '.' : '#'}${c.name}  ${c.visibility !== 'public' ? '(' + c.visibility + ')' : ''}  ${c.ports.writes.length ? '✎' : ''}${c.ports.spawns.length ? '⇢' : ''}`, act: () => revealMethod(c.id, { anchor: cid, dir: 0 }) })),
+  ]);
+}
+
+let pop = null;
+function popover(anchorEl, title, items) {
+  closePopover();
+  pop = document.createElement('div');
+  pop.className = 'popover';
+  pop.innerHTML = `<div class="ph">${esc(title)}</div>` + items.slice(0, 300).map((it, i) => `<div class="pi" data-i="${i}">${esc(it.label)}</div>`).join('');
+  const r = anchorEl.getBoundingClientRect();
+  pop.style.left = `${Math.min(window.innerWidth - 300, r.left)}px`;
+  pop.style.top = `${Math.min(window.innerHeight - 200, r.bottom + 4)}px`;
+  pop.addEventListener('click', (e) => { const i = e.target.closest('.pi')?.dataset.i; if (i != null) { items[+i].act(); closePopover(); } });
+  document.body.appendChild(pop);
+}
+function closePopover() { pop?.remove(); pop = null; }
+document.addEventListener('pointerdown', (e) => { if (pop && !e.target.closest('.popover')) closePopover(); });
+
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3800); }
+
+// ------------------------------------------------------------------ search
+const sInput = $('#search'), sRes = $('#results');
+let sItems = [], sSel = 0, sTimer;
+sInput.addEventListener('input', () => { clearTimeout(sTimer); sTimer = setTimeout(doSearch, 90); });
+sInput.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') { sSel = Math.min(sItems.length - 1, sSel + 1); drawResults(); e.preventDefault(); }
+  if (e.key === 'ArrowUp') { sSel = Math.max(0, sSel - 1); drawResults(); e.preventDefault(); }
+  if (e.key === 'Enter' && sItems[sSel]) openResult(sItems[sSel]);
+  if (e.key === 'Escape') { sRes.hidden = true; sInput.blur(); }
+});
+async function doSearch() {
+  const q = sInput.value;
+  if (!q.trim()) { sRes.hidden = true; return; }
+  sItems = await api('search', { q, rev: headRev() });
+  sSel = 0; drawResults();
+}
+function drawResults() {
+  sRes.hidden = !sItems.length;
+  sRes.innerHTML = sItems.map((r, i) => `<div class="res ${i === sSel ? 'sel' : ''}" data-i="${i}"><span class="ty">${r.type}</span><span class="nm">${esc(r.type === 'method' ? r.id : r.id)}</span><span class="sub">${esc(r.file || '')}${r.n ? ` · ${r.n} members` : ''}${r.lane ? ` · ${r.lane}` : ''}</span></div>`).join('');
+}
+sRes.addEventListener('click', (e) => { const i = e.target.closest('.res')?.dataset.i; if (i != null) openResult(sItems[+i]); });
+async function openResult(r) {
+  sRes.hidden = true; sInput.blur();
+  if (r.type === 'method') await openMethod(r.id);
+  else if (r.type === 'class' || r.type === 'module') await openClass(r.id);
+  else if (r.type === 'table') { await revealBox('table', r.id); S.focus = r.id; await relayout({ fit: true }); }
+  else if (r.type === 'file') {
+    const f = await api('file', { path: r.id, rev: headRev() });
+    for (const e of f.entities.slice(0, 4)) await openClass(e, { keepCamera: true, noNeighbors: f.entities.length > 1 });
+    await relayout({ fit: true });
+  }
+}
+
+// ------------------------------------------------------------------ panel
+function renderPanel() {
+  const p = $('#panel');
+  if (S.pr) return renderPRPanel(p);
+  const id = S.focus;
+  if (!id || !G.methods.has(id)) { p.hidden = true; return; }
+  const d = mData(id);
+  if (!d) { p.hidden = true; return; }
+  p.hidden = false;
+  const unk = d.ops.filter((o) => o.unknown);
+  const lc = Object.entries(d.lifecycle || {}).flatMap(([i, cbs]) => cbs.map((c) => ({ ...c, op: d.ops[i] })));
+  p.innerHTML = `<button class="x" data-x>×</button><h3><code>${esc(id)}</code></h3>
+    <div class="muted">${esc(d.file)}:${d.loc[0]}–${d.loc[2]} · ${d.ops.length} IR ops · ${d.callers.length} callers</div>
+    <h4>Contract</h4>
+    <div>in: ${d.params.map((x) => `<code>${esc(x.name)}</code>`).join(' ') || '<span class="muted">none</span>'}</div>
+    <div>out: <code>${esc(d.returns.kinds.join('|') || 'nil')}</code> ${d.returns.fields.map((f) => `<code>:${esc(f)}</code>`).join(' ')}</div>
+    ${lc.length ? `<h4>Lifecycle (framework-invoked)</h4>${lc.map((c) => `<div class="item" data-reveal="${esc(c.target || '')}"><div class="t"><span class="cat lifecycle">${esc(c.event)}</span>${esc(c.method)}</div><div class="s">via ${esc(c.op.label)} · declared in ${esc(c.declared_in)}${c.if ? ` · if ${esc(c.if)}` : ''}</div></div>`).join('')}` : ''}
+    ${d.skipped && Object.keys(d.skipped).length ? `<h4>Bypassed lifecycle</h4>${Object.entries(d.skipped).map(([i, cbs]) => `<div class="item"><div class="t">${esc(d.ops[i].label)}</div><div class="s">skips: ${esc(cbs.map((c) => `${c.event} ${c.method}`).join(', ') || '(no callbacks declared)')} · no validations</div></div>`).join('')}` : ''}
+    <h4>Uncertainty</h4>
+    <div class="muted">${unk.length} unresolved operation(s)${unk.length ? ': ' : ''}${unk.slice(0, 12).map((o) => `<code>${esc(o.label)}</code>`).join(' ')}</div>
+    <h4>Tests</h4><div id="tests" class="muted">searching…</div>`;
+  $('[data-x]', p).onclick = () => { p.hidden = true; };
+  for (const it of $$('[data-reveal]', p)) it.onclick = () => it.dataset.reveal && revealMethod(it.dataset.reveal, { anchor: id });
+  api('tests', { id, rev: headRev() }).then((ts) => {
+    const el = $('#tests', p);
+    if (el) el.innerHTML = ts.length ? ts.map((t) => `<div class="item"><div class="t">${esc(t.file)}</div><div class="s">lines ${t.lines.join(', ') || '—'}</div></div>`).join('') : 'No tests mention this method.';
+  }).catch(() => {});
+}
+
+function renderPRPanel(p) {
+  p.hidden = false;
+  const pr = S.pr;
+  const ms = Object.values(pr.methods).filter((d) => d.status !== 'moved').sort((a, b) => b.significance - a.significance);
+  const cc = Object.entries(pr.classChanges);
+  const describe = (c) => {
+    const bits = [c.before && `before: ${fmt(c.before)}`, c.after && `after: ${fmt(c.after)}`, c.label, c.lifecycle, c.validations, c.failure, c.multiplicity,
+      c.added?.length && `+ ${c.added.map((x) => ':' + x).join(' ')}`, c.removed?.length && `− ${c.removed.map((x) => ':' + x).join(' ')}`,
+      c.payload && `payload: ${c.payload.join(', ')}`, c.skippedCallbacks?.length && `skipped callbacks: ${c.skippedCallbacks.map((x) => x.method).join(', ')}`].filter(Boolean);
+    return bits.join(' · ');
+  };
+  p.innerHTML = `<button class="x" data-exit title="Leave review mode">×</button><h3>Change review</h3>
+    <div class="muted"><code>${pr.base.slice(0, 8)}</code> → <code>${pr.head.slice(0, 8)}</code> · ${pr.files.length} files · ${pr.summary.changedMethods} methods with behavioral change · ${pr.summary.affected} unchanged but affected</div>
+    ${cc.map(([cls, ch]) => `<h4>${esc(cls)}</h4>${ch.map((c) => `<div class="item" data-cls="${esc(cls)}" data-target="${esc(c.target || '')}"><div class="t"><span class="cat ${c.cat}">${c.cat}</span>${esc(c.what)}</div><div class="s">${esc(describe(c))}${c.declared_in ? ` · from ${esc(c.declared_in)}` : ''}</div></div>`).join('')}`).join('')}
+    ${ms.map((d) => `<h4>${esc(d.id)} <span class="muted">· ${d.status} · significance ${d.significance}</span></h4>${(d.changes || []).map((c, i) => `<div class="item" data-m="${esc(d.id)}" data-ci="${i}"><div class="t"><span class="cat ${c.cat}">${c.cat}</span>${esc(c.what)}</div><div class="s">${esc(describe(c))}</div></div>`).join('')}`).join('')}
+    ${Object.keys(pr.affected).length ? `<h4>Unchanged but possibly affected</h4>${Object.entries(pr.affected).map(([id, rs]) => `<div class="item" data-m="${esc(id)}"><div class="t"><span class="cat affected">affected</span>${esc(id)}</div><div class="s">${esc(rs.map((r) => `${r.reason} (${r.because})`).join('; '))}</div></div>`).join('')}` : ''}`;
+  $('[data-exit]', p).onclick = exitPR;
+  for (const it of $$('.item[data-m]', p)) it.onclick = async () => {
+    const id = it.dataset.m;
+    const ch = pr.methods[id]?.changes?.[+it.dataset.ci];
+    await revealMethod(id, { focus: true, silent: true });
+    const m = G.methods.get(id); m.bias = Math.max(m.bias, 1);
+    if (ch?.target) await revealMethod(ch.target, { anchor: id, dir: 1, silent: true });
+    if (ch?.movedTo) await revealMethod(ch.movedTo.method, { anchor: id, dir: 1, silent: true });
+    if (ch?.op != null) S.valueHL = { method: id, ops: new Set([ch.op, ...(ch.ops || [])]), src: ch.op };
+    await relayout({ anchor: id });
+    setTimeout(() => fitAll(true, [id, ch?.target, ch?.movedTo?.method].filter((x) => x && G.methods.has(x))), 380);
+  };
+  for (const it of $$('.item[data-cls]', p)) it.onclick = async () => {
+    if (it.dataset.target) await revealMethod(it.dataset.target, { anchor: it.dataset.cls, dir: 0, focus: true });
+  };
+}
+const fmt = (v) => (Array.isArray(v) ? v.join(', ') : String(v));
+
+// ---------------------------------------------------------------- PR mode
+$('#prbtn').onclick = async () => {
+  const dlg = $('#prdialog');
+  const cs = await api('commits', { n: 60 });
+  $('#commitlist').innerHTML = cs.map((c) => `<div class="c" data-sha="${c.sha}"><code>${c.short}</code><span>${esc(c.subject)}</span><span class="muted" style="margin-left:auto">${esc(c.date)}</span></div>`).join('');
+  $('#commitlist').onclick = (e) => { const c = e.target.closest('.c'); if (!c) return; $('#baseref').value = `${c.dataset.sha}~1`; $('#headref').value = c.dataset.sha; };
+  dlg.showModal();
+  dlg.onclose = () => { if (dlg.returnValue === 'go' && $('#headref').value) openPR($('#baseref').value || `${$('#headref').value}~1`, $('#headref').value); };
+};
+
+async function openPR(base, head, { keep = false } = {}) {
+  toast('Indexing both revisions and computing the semantic diff…');
+  const diff = await api('diff', { base, head });
+  S.pr = { ...diff, baseRef: base, headRef: head };
+  if (!keep) { G.boxes.clear(); G.methods.clear(); }
+  S.order = 0;
+  $('#prview').hidden = false;
+  // materialize: significant changes, their spawn/moved targets, affected consumers; nothing else
+  const ranked = Object.values(diff.methods).filter((d) => d.status !== 'moved').sort((a, b) => b.significance - a.significance).slice(0, 10);
+  for (const d of ranked) {
+    await revealMethod(d.id, { silent: true });
+    // follow each change's new/removed execution path one hop, so it lands downstream of its cause
+    for (const c of d.changes || []) {
+      if (c.target && (c.cat === 'async' || c.cat === 'path')) await revealMethod(c.target, { anchor: d.id, dir: 1, silent: true });
+      if (c.movedTo) await revealMethod(c.movedTo.method, { anchor: d.id, dir: 1, silent: true });
+    }
+  }
+  for (const [cls, chs] of Object.entries(diff.classChanges)) for (const c of chs) if (c.target) await revealMethod(c.target, { silent: true });
+  for (const id of Object.keys(diff.affected).slice(0, 6)) await revealMethod(id, { anchor: ranked[0]?.id, dir: -1, silent: true });
+  S.focus = ranked[0]?.id || null;
+  await relayout({ fit: true });
+}
+function exitPR() { S.pr = null; $('#prview').hidden = true; $('#panel').hidden = true; relayout(); }
+$('#prview').onclick = (e) => { const v = e.target.dataset.v; if (!v) return; S.view = v; $$('#prview button').forEach((b) => b.classList.toggle('on', b.dataset.v === v)); relayout({ anchor: S.focus }); };
+
+// --------------------------------------------------------------- toolbar etc
+function syncProjectionButtons() { $$('#projection button').forEach((b) => b.classList.toggle('on', b.dataset.p === S.projection)); }
+$('#projection').onclick = async (e) => {
+  const p = e.target.dataset.p; if (!p) return;
+  S.projection = p; syncProjectionButtons();
+  if (p === 'state') { // reveal tables touched by visible methods
+    for (const id of G.methods.keys()) for (const o of mData(id)?.ops || []) if ((o.k === 'WRITE') && o.table) await revealBox('table', `table:${o.table}`, { anchor: id });
+  }
+  relayout({ anchor: S.focus });
+};
+$('#fit').onclick = () => fitAll();
+$('#clear').onclick = () => { G.boxes.clear(); G.methods.clear(); S.focus = null; S.valueHL = null; relayout(); };
+window.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, dialog')) return;
+  const m = S.focus && G.methods.get(S.focus);
+  if (e.key === '/') { e.preventDefault(); sInput.focus(); sInput.select(); }
+  else if (e.key === 'f') fitAll();
+  else if (e.key === 'Escape') { S.focus = null; S.valueHL = null; S.selPort = null; closePopover(); relayout(); }
+  else if ((e.key === ']' || e.key === '[') && m) { m.bias = Math.max(-2, Math.min(3, m.bias + (e.key === ']' ? 1 : -1))); relayout({ anchor: m.id }); }
+  else if (e.key === 'p' && m) { m.pinned = !m.pinned; relayout({ anchor: m.id }); }
+  else if (e.key === 'z' && S.focus) fitAll(true, [S.focus]);
+  else if ((e.key === 'Backspace' || e.key === 'Delete') && S.focus) { removeNode(S.focus); relayout(); }
+});
+window.addEventListener('resize', () => onCamera());
+
+$('#legend').innerHTML = [['invoke', '#5b6b9a', 'solid'], ['async', 'var(--k-spawn)', 'dashed'], ['lifecycle', 'var(--k-emit)', 'dotted'], ['data', '#1f9a8a', 'solid'], ['write', 'var(--k-write)', 'solid'], ['error', 'var(--k-throw)', 'dashed']]
+  .map(([n, c, s]) => `<span><i style="border-color:${c};border-top-style:${s}"></i>${n}</span>`).join('');
+
+// --------------------------------------------------------------- URL state
+// #repo=shop&open=CheckoutService&pr=HEAD~2..HEAD~1&view=diff&focus=..&z=..
+function writeHash() {
+  const h = new URLSearchParams();
+  h.set('repo', S.repo);
+  if (S.pr) { h.set('pr', `${S.pr.baseRef}..${S.pr.headRef}`); h.set('view', S.view); }
+  h.set('nodes', [...G.methods.keys()].join(','));
+  const tb = [...G.boxes.values()].filter((b) => b.kind !== 'class').map((b) => b.id);
+  if (tb.length) h.set('boxes', tb.join(','));
+  if (S.focus) h.set('focus', S.focus);
+  h.set('proj', S.projection);
+  h.set('cam', `${Math.round(S.cam.x)},${Math.round(S.cam.y)},${S.cam.z.toFixed(3)}`);
+  history.replaceState(null, '', `#${h}`);
+}
+let hashT; function writeHashSoon() { clearTimeout(hashT); hashT = setTimeout(writeHash, 300); }
+
+async function boot() {
+  const repos = await (await fetch('/api/repos')).json();
+  const h = new URLSearchParams(location.hash.slice(1));
+  S.repo = h.get('repo') || repos[0]?.name;
+  $('#repo').innerHTML = repos.map((r) => `<option ${r.name === S.repo ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
+  $('#repo').onchange = () => { location.hash = `repo=${$('#repo').value}`; location.reload(); };
+  const info = await api('index', { rev: S.head });
+  $('#suggest').innerHTML = `<div class="muted">${esc(S.repo)} · ${info.stats.files} files · ${info.stats.entities} classes/modules · ${info.stats.methods} methods · ${info.stats.ops} IR ops · ${info.tables} tables (indexed in ${info.stats.ms} ms)</div>`;
+  if (h.get('proj')) { S.projection = h.get('proj'); syncProjectionButtons(); }
+  if (h.get('pr')) {
+    const [b, hd] = h.get('pr').split('..');
+    S.view = h.get('view') || 'diff';
+    $$('#prview button').forEach((x) => x.classList.toggle('on', x.dataset.v === S.view));
+    await openPR(b, hd);
+  }
+  if (h.get('nodes')) {
+    for (const id of h.get('nodes').split(',').filter(Boolean)) await revealMethod(id, { silent: true });
+    for (const id of (h.get('boxes') || '').split(',').filter(Boolean)) await revealBox(id.startsWith('table:') ? 'table' : 'external', id);
+  }
+  if (h.get('open')) {
+    const o = h.get('open');
+    if (/[#.]/.test(o.replace(/::/g, ''))) await openMethod(o); else await openClass(o);
+  }
+  if (h.get('focus')) S.focus = h.get('focus');
+  if (h.get('cam')) { const [x, y, z] = h.get('cam').split(',').map(Number); S.cam = { x, y, z }; }
+  await relayout({ fit: !h.get('cam') && G.boxes.size > 0 });
+  if (h.get('follow')) { const [mid, p] = h.get('follow').split('|'); followValue(mid, p); }
+  if (h.get('consumers')) { const [mid, f] = h.get('consumers').split('|'); await revealConsumers(mid, f, document.body); }
+  window.__ready = true;
+}
+boot().catch((e) => { console.error(e); toast(String(e.message || e)); });
+window.app = { S, G, fitAll, relayout, revealMethod, followValue, revealConsumers, zoomAt, onCamera, openClass, openMethod, revealWrite, revealBox }; // automation / debugging

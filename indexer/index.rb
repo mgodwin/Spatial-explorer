@@ -129,6 +129,8 @@ module Spatial
     end
   end
 
+  # persistence verbs distinctive enough to classify on an untyped receiver
+  UNTYPED_PERSIST = %w[save! update! update_columns update_column update_all destroy! destroy_all delete_all insert_all insert_all! upsert_all create! increment! toggle! find_or_create_by! update_attribute].freeze
   EXTERNAL_CONSTS = %w[Net::HTTP Faraday HTTP HTTParty RestClient Excon Typhoeus Aws Stripe Twilio Redis OpenSSL Resolv Socket TCPSocket URI Down].freeze
   EMIT_METHODS = %w[instrument broadcast broadcast_to publish emit notify trigger broadcast_replace_to broadcast_append_to broadcast_prepend_to broadcast_remove_to broadcast_update_to].freeze
   SPAWN_METHODS = %w[perform_later perform_async perform_in perform_at perform_bulk deliver_later set enqueue].freeze
@@ -1042,7 +1044,7 @@ module Spatial
       end
 
       # untyped receiver: still classify known AR-ish verbs by name, flagged uncertain
-      if (sem = ActiveRecordDialect::PERSIST[name]) && recv
+      if (sem = ActiveRecordDialect::PERSIST[name]) && recv && UNTYPED_PERSIST.include?(name)
         return add(base.merge(k: "WRITE", label: "#{text(recv, 30)}.#{name}", model: nil, persist: name, sem: sem,
                               attrs: kw_keys(args), conf: "untyped", unknown: true))
       end
@@ -1104,6 +1106,10 @@ module Spatial
           return add(base.merge(k: "CALL", label: "#{ent[:name]}.new", target: init, conf: conf, constructs: cls)) if init
           return nil unless ent[:ar]
           return add(base.merge(k: "TRANSFORM", label: "#{ent[:name]}.new", constructs: cls, model: cls))
+        end
+        # ActionMailer: Mailer.action(...) invokes the instance method Mailer#action
+        if ent[:lane] == "mail" && (id = find_method(cls, name, false))
+          return add(base.merge(k: "CALL", label: "#{ent[:name]}.#{name}", target: id, conf: "convention", mail: true))
         end
         if %w[call perform run execute].include?(name) && (id = find_method(cls, name, false))
           return add(base.merge(k: "CALL", label: "#{ent[:name]}.#{name}", target: id, conf: "convention", rfields: @index.methods[id][:returns][:fields]))
