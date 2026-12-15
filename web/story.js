@@ -133,6 +133,7 @@ function tip(n) {
   if (n.commit?.length) parts.push(`after commit: ${n.commit.map((c) => c.target || c.method).join(', ')}`);
   if (n.skipsCallbacks) parts.push(`skips ${n.skipsCallbacks} callbacks`);
   if (n.warn) parts.push(`⚠ ${n.warn}`);
+  if (n.crossed) parts.push(`↔ ${n.crossed}`);
   if (n.via) parts.push(`via ${n.via}`);
   return parts.join('\n');
 }
@@ -224,4 +225,23 @@ export function storyTargets(story) {
   const walk = (xs) => xs.forEach((n) => (n.t === 'block' ? walk(n.children) : (n.kind === 'call' || n.kind === 'spawn') && n.target && out.push(n)));
   walk(story);
   return [...new Map(out.sort((a, b) => weight(b) - weight(a)).map((n) => [n.target, n])).keys()];
+}
+
+// After merging, a step that disappears outside a transaction and reappears
+// inside one (or the reverse) is one effect crossing the boundary, not a
+// removal plus an addition. Mark both sides so the crossing reads as a move.
+export function markCrossings(merged) {
+  const rems = [], adds = [];
+  const walk = (xs, inTxn) => xs.forEach((n) => {
+    if (n.t === 'block') return walk(n.children, inTxn || n.kind === 'txn');
+    if (n.st === 'rem') rems.push([n, inTxn]); else if (n.st === 'add') adds.push([n, inTxn]);
+  });
+  walk(merged, false);
+  for (const [a, ta] of adds) {
+    const hit = rems.find(([r, tr]) => r.kind === a.kind && r.text === a.text && tr !== ta && !r.crossed);
+    if (!hit) continue;
+    const dir = ta ? 'moved into a transaction' : 'moved out of a transaction';
+    a.st = 'mov'; a.crossed = dir; hit[0].st = 'movfrom'; hit[0].crossed = dir;
+  }
+  return merged;
 }

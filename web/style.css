@@ -386,3 +386,6 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .tracing .story.shapes .sh:not(.on-trace) { opacity: .35; }
 .sin { border-bottom: 0; padding: .45em .5em 0; gap: .25em .5em; font-size: .78em; }
 .sin .port { padding: 0; background: none; }
+.story.shapes .st-mov { box-shadow: 0 0 0 2px var(--chg); }
+.story.shapes .st-mov::after { content: '↔'; position: absolute; top: -.75em; right: -.4em; font-size: .75em; background: var(--chg); color: #fff; border-radius: 50%; width: 1.2em; height: 1.2em; display: grid; place-items: center; }
+.story.shapes .st-movfrom { box-shadow: 0 0 0 2px var(--chg); border-style: dashed; opacity: .45; }

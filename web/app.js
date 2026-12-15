@@ -11,7 +11,7 @@
 // so the focal method can show source while its neighbors show contracts and
 // the periphery shows names — foveated, not a scaled bitmap.
 import { dedupEdges, prSeed } from './core.js';
-import { storyHTML, fullLines, mergeStories, storyTargets } from './story.js';
+import { storyHTML, fullLines, mergeStories, storyTargets, markCrossings } from './story.js';
 import { highlightLine, esc } from './highlight.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -763,7 +763,7 @@ function portDiffClass(m, kind, key) {
 function storyOf(m, d) {
   if (S.pr && S.view === 'diff') {
     const a = pm(m.id, S.pr.base), b = pm(m.id, S.pr.head);
-    if (a && b) return (m._merged && m._mergedKey === S.pr.head ? m._merged : (m._mergedKey = S.pr.head, m._merged = mergeStories(a.story || [], b.story || [])));
+    if (a && b) return (m._merged && m._mergedKey === S.pr.head ? m._merged : (m._mergedKey = S.pr.head, m._merged = markCrossings(mergeStories(a.story || [], b.story || []))));
     if (a && !b) return (a.story || []).map((n) => ({ ...n, st: 'rem' }));
   }
   return d.story || [];

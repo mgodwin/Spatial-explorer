@@ -35,10 +35,10 @@ await sleep(3500);
 let [x, y] = await center('.card.focus');
 await caption('Semantic zoom: the same method compresses to a name, a gist, then its behavior');
 await zoom(x, y, 1.9, 1800); await sleep(1500);
-await caption('Behavior, not a method list: guard clause, transaction box, calls with their effects, async job, return fields');
+await caption('Behavior as shapes: guard ◇, transaction box, calls with colored effect squares, the async job, return fields');
 await sleep(4000);
 [x, y] = await center('.card.focus');
-await caption('Zoom further: IR operations, then exact source');
+await caption('Keep zooming: shapes give way to the exact source');
 await zoom(x, y, 1.5, 1300); await sleep(1800);
 await zoom(x, y, 1.6, 1300); await sleep(2200);
 await caption('…and back out to the architecture');
@@ -46,12 +46,12 @@ await zoom(x, y, 1 / 6, 2200); await sleep(1500);
 await page.evaluate(() => window.app.fitAll(true)); await sleep(1400);
 [x, y] = await center('.card.focus');
 await zoom(x, y, 2, 1200); await sleep(800);
-await caption('Ports are interactive: click a return field to reveal only its consumers');
-const f = await page.$('.card.focus .port.field');
-if (f) { await f.evaluate((el) => el.click()).catch(() => {}); await sleep(2800); }
+await caption('Click the total field: the value is traced to where it is set (Order#recalculate_total) and who reads it; the rest fades');
+await page.evaluate(() => window.app.traceFrom('CheckoutService#call', { field: 'total' })); await sleep(4200);
+await page.keyboard.press('Escape'); await sleep(600);
 await caption('Grouping is a lens. Folders (default) …');
 await page.evaluate(() => window.app.fitAll(true)); await sleep(1500);
-for (const [v, t] of [['context', '… execution context …'], ['ownership', '… data ownership. Lenses move regions, never edges.'], ['folders', '']]) {
+for (const [v, t] of [['context', '… execution context …'], ['transaction', '… transaction boundary: inside a transaction, after commit, background jobs. Lenses move regions, never edges.'], ['folders', '']]) {
   await page.select('#lens', v); await sleep(t ? 2600 : 1200); if (t) await caption(t);
 }
 await caption('Review a PR semantically: the receipt PR moves an email into a background job');
@@ -62,7 +62,7 @@ await sleep(4000);
 await hidePanel();
 [x, y] = await center('.card.focus');
 await zoom(x, y, 1.6, 1200);
-await caption('In the story: the synchronous receipt is gone, the job is new, the written value changed');
+await caption('Red: the synchronous receipt is gone. Green: the new job. Amber ↔: reserve! moved into a transaction');
 await sleep(3500);
 for (const [v, t] of [['before', 'Before'], ['after', 'After'], ['diff', 'Diff']]) {
   await page.evaluate((v) => document.querySelector(`#prview button[data-v="${v}"]`)?.click(), v); await caption(t); await sleep(1700);
@@ -72,7 +72,7 @@ await page.goto('http://localhost:4173/#repo=mastodon&open=PostStatusService%23c
 await ready(); await tick(); await hidePanel(); await sleep(2000);
 [x, y] = await center('.card.focus');
 await zoom(x, y, 3.2, 2000);
-await caption('PostStatusService#call: helpers inlined as one flow, opened by importance as you zoom; the transaction and after-commit callbacks are explicit');
+await caption('PostStatusService#call: helpers fold into one flow of shapes, opening by importance as you zoom');
 await sleep(5000);
 await caption('');
 await sleep(500);
