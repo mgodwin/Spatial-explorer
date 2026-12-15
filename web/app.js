@@ -791,7 +791,8 @@ function storyCardHTML(m, d, lod) {
   const avail = m.h - fs * 2.2 - (lod !== 'gist' ? fs * 2 : 0) - 8;
   const rows = Math.max(1, Math.floor(avail / rowH));
   const budget = lod === 'gist' ? Math.max(3, Math.min(8, rows * perRow)) : Math.max(4, Math.round(rows * perRow * 0.8));
-  const hit = S.trace ? (n) => S.trace.hit.has(n.src || `${m.id}:${n.op}`) || (!n.via && n.t === 'step' && S.trace.hit.has(`${m.id}:${n.op}`)) : null;
+  const T = S.trace;
+  const hit = T ? (n) => T.hit.has(n.src || `${m.id}:${n.op}`) || (!n.via && n.t === 'step' && T.hit.has(`${m.id}:${n.op}`)) : null;
   const { html } = storyHTML(story, budget, { sel, hit, forced: m.sx || {}, forceMinor: !!m.sxMinor });
   return top + (story.length ? html : `<div class="story"><div class="sl k-return"><i class="sg">⟵</i><span class="st">${esc(d.returns.kinds.join('|') || 'nil')}</span></div></div>`);
 }
