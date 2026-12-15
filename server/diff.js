@@ -216,7 +216,9 @@ export function semanticDiff(a, b, changedFiles) {
     for (const c of cbA) if (!cbB.includes(c)) ch.push({ cat: 'lifecycle', what: 'callback removed', before: c, sev: 4 });
     for (const c of asB) if (!asA.includes(c)) ch.push({ cat: 'dependency', what: 'association added', after: c, sev: 2 });
     for (const c of asA) if (!asB.includes(c)) ch.push({ cat: 'dependency', what: 'association removed', before: c, sev: 2 });
-    if ((ea.include_ids || []).join() !== (eb.include_ids || []).join()) ch.push({ cat: 'dependency', what: 'mixins changed', before: ea.includes, after: eb.includes, sev: 3 });
+    const incA = ea.includes || [], incB = eb.includes || [];
+    const incAdd = incB.filter((x) => !incA.includes(x)), incRem = incA.filter((x) => !incB.includes(x));
+    if (incAdd.length || incRem.length) ch.push({ cat: 'dependency', what: 'mixins changed', added: incAdd, removed: incRem, sev: 3 });
     if (ch.length) classChanges[id] = ch;
   }
 
@@ -235,6 +237,16 @@ export function semanticDiff(a, b, changedFiles) {
     for (const m of b.data.methods) {
       if (methods[m.id] && methods[m.id].status !== 'moved') continue;
       if (m.ops.some((o) => o.k === 'WRITE' && o.model === cls && o.sem?.callbacks)) (affected[m.id] ||= []).push({ because: cls, reason: 'persists a model whose callbacks changed' });
+    }
+  }
+
+  // one more hop: unchanged callers of affected methods (e.g. a service calling a model
+  // method whose persistence now triggers a new callback)
+  for (const [id, rs] of Object.entries({ ...affected })) {
+    if (rs.some((r) => r.transitive)) continue;
+    for (const c of b.callers.get(id) || []) {
+      if (affected[c.from] || (methods[c.from] && methods[c.from].status !== 'moved') || c.from.endsWith('::lifecycle')) continue;
+      (affected[c.from] ||= []).push({ because: id, reason: `calls ${id}, which is affected`, transitive: true });
     }
   }
 

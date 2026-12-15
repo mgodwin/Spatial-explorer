@@ -27,6 +27,7 @@ const S = {
   selPort: null,          // {node, port}
   valueHL: null,          // {method, ops:Set}
   order: 0,
+  lens: 'folders',
 };
 const G = { boxes: new Map(), methods: new Map() };
 const cache = { method: new Map(), entity: new Map(), source: new Map(), consumers: new Map() };
@@ -195,8 +196,17 @@ function edgesFor(d, rev) {
     const port = `op:${o.i}`;
     if (o.k === 'CALL' && o.target && vis(o.target)) {
       out.push({ from: d.id, fp: port, to: o.target, tp: 'in', kind: 'invoke' });
-      if ((o.defs && o.defs.length) || d.ops.some((r) => r.k === 'RETURN' && r.from === o.i))
-        out.push({ from: o.target, fp: 'ret', to: d.id, tp: port, kind: 'data', label: (o.defs || []).join(', ') });
+      if ((o.defs && o.defs.length) || d.ops.some((r) => r.k === 'RETURN' && r.from === o.i)) {
+        // port-level data flow: if a return field is selected, connect that field to the exact read
+        const sel = S.selPort?.node === o.target && S.selPort.port.startsWith('field:') ? S.selPort.port.slice(6) : null;
+        const uses = sel ? (d.field_uses || []).filter((u) => (o.defs || []).includes(u.var) && u.field === sel) : [];
+        if (sel && uses.length) {
+          const callee = pm(o.target, rev);
+          const retOps = (callee?.ops || []).filter((r) => r.k === 'RETURN' && (r.fields || []).includes(sel)).map((r) => `op:${r.i}`);
+          const readOps = d.ops.filter((x) => x.loc && uses.some((u) => u.loc[0] === x.loc[0]) && x.i !== o.i).map((x) => `op:${x.i}`);
+          out.push({ from: o.target, fp: [`field:${sel}`, ...retOps].join(' '), to: d.id, tp: [...readOps, port].join(' '), kind: 'data', label: `:${sel}` });
+        } else out.push({ from: o.target, fp: 'ret', to: d.id, tp: port, kind: 'data', label: (o.defs || []).join(', ') });
+      }
     }
     if (o.k === 'SPAWN' && o.target && vis(o.target)) out.push({ from: d.id, fp: port, to: o.target, tp: 'in', kind: 'async', label: `payload: ${(o.payload || []).join(', ') || '∅'}` });
     if (o.k === 'WRITE' && o.table && G.boxes.has(`table:${o.table}`)) out.push({ from: d.id, fp: port, to: `table:${o.table}`, tp: 'in', kind: 'write', label: (o.attrs || []).join(', ') });
@@ -310,6 +320,41 @@ function contractRows(d) {
   return { l, r };
 }
 
+// Grouping lenses: alternative regionings of the same components. A lens only
+// changes which region a component sits in; it never adds or removes edges.
+const LENSES = {
+  folders: null,
+  context: { label: 'Execution context', of: (b, e) => e?.lane || 'other' },
+  namespace: { label: 'Namespace', of: (b) => (b.id.includes('::') ? b.id.split('::')[0] : '(top level)') },
+  folders2: { label: 'Folders (nested)', of: (b, e) => (e?.files?.[0] || '').split('/').slice(0, -1).join('/') || '.' },
+  ownership: {
+    label: 'Data ownership',
+    of: (b, e) => {
+      const n = new Map();
+      for (const mid of b.members) for (const o of mData(mid)?.ops || []) if (o.k === 'WRITE' && o.table) n.set(o.table, (n.get(o.table) || 0) + 1);
+      if (n.size) return `writes ${[...n].sort((x, y) => y[1] - x[1])[0][0]}`;
+      if (e?.table) return `writes ${e.table}`;
+      return '(no persistent writes)';
+    },
+  },
+};
+LENSES.folders = LENSES.folders2; delete LENSES.folders2;
+function laneOf(b) {
+  if (b.kind === 'table') return 'db';
+  if (b.kind === 'external') return 'external';
+  return LENSES[S.lens].of(b, eData(b.id));
+}
+function laneName(l) {
+  if (S.lens === 'context' || l === 'db' || l === 'external') return (LANES.find((x) => x[0] === l) || [0, l])[1];
+  if (S.lens === 'folders') { const n = S.dirs?.[l]; return `${l.split('/').pop()}/${n ? `  · ${n} files` : ''}`; }
+  return l;
+}
+function laneOrder(a, b) {
+  const fixed = (l) => (l === 'db' ? 2 : l === 'external' ? 3 : (l.startsWith('(') ? 1 : 0));
+  if (S.lens === 'context') return laneIndex(a) - laneIndex(b);
+  return fixed(a) - fixed(b) || a.localeCompare(b);
+}
+
 const COLGAP = 150, LANEGAP = 46, LANEPAD = 44, STACKGAP = 26, CLSPAD = 10, CLSHEAD = 32, MEMGAP = 10;
 function layout(edges) {
   assignTiers(edges);
@@ -332,6 +377,7 @@ function layout(edges) {
   }
   // columns and lanes, in stable order
   const boxes = [...G.boxes.values()].sort((a, b) => a.order - b.order);
+  for (const b of boxes) b.lane = laneOf(b);
   const cols = [...new Set(boxes.map((b) => b.col))].sort((a, b) => a - b);
   // a tall (lane, column) stack wraps into sub-columns so fan-outs stay compact
   const cell = groupBy(boxes, (b) => `${b.lane}|${b.col}`);
@@ -344,7 +390,7 @@ function layout(edges) {
   }
   const colX = new Map(); let x = 0;
   for (const c of cols) { colX.set(c, x); x += colW.get(c) + COLGAP; }
-  const lanes = [...new Set(boxes.map((b) => b.lane))].sort((a, b) => laneIndex(a) - laneIndex(b));
+  const lanes = [...new Set(boxes.map((b) => b.lane))].sort(laneOrder);
   const laneY = new Map(); let y = 0;
   S.laneRects = [];
   const totalW = Math.max(400, x - COLGAP) + 2 * 60;
@@ -392,9 +438,10 @@ async function relayout({ fit = false, anchor = S.focus } = {}) {
   renderAll();
   edgeG.style.opacity = 0;
   clearTimeout(relayout.t);
-  relayout.t = setTimeout(() => { world.classList.remove('anim'); drawEdges(); edgeG.style.opacity = 1; }, 360);
+  relayout.t = setTimeout(() => { world.classList.remove('anim'); drawEdges(); edgeG.style.opacity = 1; renderExplode(); }, 360);
   writeHash();
   renderPanel();
+  updateCrumbs();
 }
 function anchorScreen(id) {
   const r = id && nodeRect(id);
@@ -406,7 +453,7 @@ function nodeRect(id) {
 }
 
 function applyCamera() {
-  world.style.transform = `translate(${S.cam.x}px, ${S.cam.y}px) scale(${S.cam.z})`;
+  world.style.transform = `translate(${S.cam.x}px, ${S.cam.y}px) scale(${S.cam.z})` + (S.explode ? explodeTilt() : '');
   $('#zoomlbl').textContent = `${Math.round(S.cam.z * 100)}%`;
   stage.style.backgroundSize = `${24 * S.cam.z}px ${24 * S.cam.z}px`;
   stage.style.backgroundPosition = `${S.cam.x}px ${S.cam.y}px`;
@@ -434,11 +481,13 @@ function renderAll() {
   lanesEl.innerHTML = '';
   for (const r of S.laneRects || []) {
     const el = document.createElement('div');
-    el.className = `lane ${r.lane}`;
+    el.className = `lane ${S.lens === 'context' || r.lane === 'db' || r.lane === 'external' ? r.lane : 'other'}`;
+    el.dataset.path = r.lane;
     Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
-    el.innerHTML = `<div class="lname">${esc((LANES.find((l) => l[0] === r.lane) || [0, r.lane])[1])}</div>`;
+    el.innerHTML = `<div class="lname">${esc(laneName(r.lane))}</div>`;
     lanesEl.appendChild(el);
   }
+  if (S.lens === 'folders') renderFolderFrames();
   scaleLaneLabels();
   const seen = new Set();
   for (const b of G.boxes.values()) { seen.add(b.id); renderBox(b); }
@@ -448,6 +497,57 @@ function renderAll() {
 function scaleLaneLabels() {
   const s = Math.max(1, Math.min(6, 1 / S.cam.z));
   for (const el of $$('.lane .lname', lanesEl)) el.style.transform = `scale(${s})`;
+  // folder lens: deep folder names fade out as you zoom out, enclosing folders fade in
+  // label the smallest folder regions that are still big enough to read on screen;
+  // as you zoom out, children get too small and their enclosing folder takes over
+  if (S.lens === 'folders') {
+    const MIN = 110;
+    const labeled = [];
+    for (const el of $$('.lane', lanesEl)) {
+      const on = el.offsetHeight * S.cam.z >= MIN;
+      el.querySelector('.lname').style.opacity = on ? 1 : 0;
+      if (on) labeled.push(el.dataset.path);
+    }
+    const frames = $$('.folder', lanesEl).sort((a, b) => b.dataset.path.length - a.dataset.path.length);
+    for (const el of frames) {
+      const p = el.dataset.path;
+      const on = el.offsetHeight * S.cam.z >= MIN && !labeled.some((q) => q && q.startsWith(p + '/'));
+      const f = el.querySelector('.fname');
+      f.style.opacity = on ? 1 : 0;
+      f.style.transform = `scale(${Math.max(1, Math.min(12, 1 / S.cam.z))})`;
+      el.style.borderColor = on ? 'rgba(29,34,48,.4)' : '';
+      if (on) labeled.push(p);
+    }
+  }
+}
+
+// Nested folder frames: every ancestor directory of a visible file becomes an
+// enclosing region, so zooming out reveals the containing folder, then its parent.
+function renderFolderFrames() {
+  const rects = (S.laneRects || []).filter((r) => r.lane !== 'db' && r.lane !== 'external');
+  const prefixes = new Map();
+  const maxDepth = Math.max(0, ...rects.map((r) => r.lane.split('/').length));
+  for (const r of rects) {
+    const parts = r.lane.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const pre = parts.slice(0, i).join('/');
+      if (!prefixes.has(pre)) prefixes.set(pre, []);
+      prefixes.get(pre).push(r);
+    }
+  }
+  for (const [pre, rs] of [...prefixes].sort((a, b) => a[0].length - b[0].length)) {
+    const depth = pre.split('/').length;
+    const pad = 14 * (maxDepth - depth);
+    const y0 = Math.min(...rs.map((r) => r.y)) - pad - 34, y1 = Math.max(...rs.map((r) => r.y + r.h)) + pad;
+    const x0 = Math.min(...rs.map((r) => r.x)) - pad, x1 = Math.max(...rs.map((r) => r.x + r.w)) + pad;
+    const el = document.createElement('div');
+    el.className = 'folder';
+    el.dataset.path = pre;
+    Object.assign(el.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+    const n = S.dirs?.[pre];
+    el.innerHTML = `<div class="fname">${esc(pre)}/${n ? `  · ${n} files` : ''}</div>`;
+    lanesEl.insertBefore(el, lanesEl.firstChild);
+  }
 }
 
 function nodeEl(id, cls) {
@@ -616,7 +716,7 @@ function contractHTML(m, d) {
   R += `<span class="port ret ${sel('ret')}" data-act="consumers" data-arg="" ${portsAttr(rets)} data-ports2="ret" title="Return value — click to find consumers">returns ${esc(d.returns.kinds.join('|') || 'nil')}<span class="dot"></span></span>`;
   const fields = [...d.returns.fields];
   if (S.pr && S.view === 'diff') { const a = pm(m.id, S.pr.base); for (const f of a?.returns.fields || []) if (!fields.includes(f)) fields.push(f); }
-  if (fields.length) R += `<span>${fields.map((f) => `<span class="port field ${sel('field:' + f)} ${portDiffClass(m, 'field', f)}" data-act="consumers" data-arg="${esc(f)}" title="Return field — click to reveal only the consumers of :${esc(f)}">:${esc(f)}<span class="dot"></span></span>`).join('')}</span>`;
+  if (fields.length) R += `<span>${fields.map((f) => `<span class="port field ${sel('field:' + f)} ${portDiffClass(m, 'field', f)}" data-act="consumers" data-arg="${esc(f)}" data-ports="field:${esc(f)}" title="Return field — click to reveal only the consumers of :${esc(f)}">:${esc(f)}<span class="dot"></span></span>`).join('')}</span>`;
   for (const [model, ops] of groupBy(p.writes, (o) => o.model || o.label)) {
     for (const [persist, ops2] of groupBy(ops, (o) => o.persist || (o.dirty ? 'attr=' : 'write'))) {
       const attrs = [...new Set(ops2.flatMap((o) => o.attrs || []))];
@@ -767,7 +867,7 @@ function anchor(nodeId, port, side) {
   if (!el || !port || port === 'in' || port === 'out') return fallback;
   let pel = null;
   if (port === 'ret') pel = el.querySelector('[data-ports2="ret"]');
-  else pel = el.querySelector(`[data-ports~="${port}"]`);
+  else for (const tok of port.split(' ')) { pel = el.querySelector(`[data-ports~="${CSS.escape(tok)}"]`); if (pel) break; }
   if (!pel) return fallback;
   const er = el.getBoundingClientRect(), pr = pel.getBoundingClientRect();
   const z = S.cam.z;
@@ -838,18 +938,102 @@ function drawEdges() {
   }
   for (const l of labels.filter((x) => !x.skip)) svg += `<text class="elabel" x="${l.x}" y="${l.y}" text-anchor="middle" style="font-size:${fsz}px">${esc(l.t.length > 48 ? l.t.slice(0, 47) + '…' : l.t)}</text>`;
   edgeG.innerHTML = svg;
+  edgeG.setAttribute('transform', 'translate(20000,20000)');
+}
+
+// ------------------------------------------------------------ exploded view
+// Experimental: tilt the canvas like a CAD exploded assembly. Application code
+// stays on the top plate; the framework behavior that the IR dialects model
+// (persistence lifecycle, generated association readers, job enqueueing) is drawn
+// on a plate *behind* it, pinned under the exact op that triggers it.
+const UNDER = 320;
+function explodeTilt() {
+  const c = S.explodeCenter || { x: 0, y: 0 };
+  return ` translate(${c.x}px, ${c.y}px) rotateX(40deg) rotateZ(-6deg) translate(${-c.x}px, ${-c.y}px)`;
+}
+function renderExplode() {
+  let under = $('#under');
+  if (!S.explode) { under?.remove(); world.classList.remove('exploded'); return; }
+  world.classList.add('exploded');
+  if (!under) { under = document.createElement('div'); under.id = 'under'; world.insertBefore(under, world.firstChild); }
+  let html = '';
+  for (const m of G.methods.values()) {
+    const d = mData(m.id);
+    if (!d || m.x == null) continue;
+    const el = nodesEl.querySelector(`[data-node="${CSS.escape(m.id)}"]`);
+    let k = 0;
+    for (const o of d.ops) {
+      let plate = null;
+      if (o.k === 'WRITE' && o.sem) {
+        const cbs = d.lifecycle?.[o.i] || [], skipped = d.skipped?.[o.i] || [];
+        const stages = o.sem.callbacks
+          ? [...(o.sem.validations ? ['validate'] : []), 'before_*', `SQL ${/destroy|delete/.test(o.persist) ? 'DELETE' : /create/.test(o.persist) ? 'INSERT' : 'UPDATE'} ${o.table || ''}`, 'after_*', ...(o.sem.transaction ? ['COMMIT'] : []), 'after_commit']
+          : [`SQL ${/delete/.test(o.persist) ? 'DELETE' : /insert|upsert/.test(o.persist) ? 'INSERT' : 'UPDATE'} ${o.table || ''} (bulk, no callbacks, no validations)`];
+        plate = `<div class="pt">ActiveRecord · ${esc(o.persist)}</div>${stages.map((st) => {
+          const hits = cbs.filter((c) => (st === 'validate' && /validat/.test(c.event)) || (st === 'before_*' && c.event.startsWith('before')) || (st === 'after_*' && /^after_(save|create|update|destroy|touch)$/.test(c.event)) || (st === 'after_commit' && /commit/.test(c.event)));
+          return `<div class="st">${esc(st)}${hits.map((c) => `<span class="cb">⟲ ${esc(c.method)}${c.declared_in && !c.target?.startsWith(d.owner) ? ` <i>(${esc(c.declared_in)})</i>` : ''}</span>`).join('')}</div>`;
+        }).join('')}${skipped.length ? `<div class="st sk">bypassed: ${esc(skipped.map((c) => c.method).join(', '))}</div>` : ''}`;
+      } else if (o.k === 'READ' && o.assoc) {
+        plate = `<div class="pt">generated reader · ${esc(o.assoc_kind)} :${esc(o.assoc)}</div><div class="st">lazy ${esc(o.assoc_kind === 'belongs_to' ? 'SELECT … WHERE id = fk' : 'SELECT … WHERE fk = id')} on ${esc(o.table || '?')}</div><div class="st">cached on the record after first load</div>`;
+      } else if (o.k === 'SPAWN') {
+        plate = `<div class="pt">${o.async === 'deliver_later' ? 'ActionMailer' : 'ActiveJob / Sidekiq'} · ${esc(o.async)}</div><div class="st">serialize payload (${esc((o.payload || []).join(', '))})</div><div class="st">enqueue → queue adapter</div><div class="st">worker process → ${esc(o.target ? shortId(o.target) : '?')}</div>`;
+      } else if (o.k === 'REGION' && o.region === 'transaction') {
+        plate = `<div class="pt">transaction</div><div class="st">BEGIN</div><div class="st">… ops inside run on one connection …</div><div class="st">COMMIT → after_commit callbacks fire</div>`;
+      }
+      if (!plate) continue;
+      let y = m.y + 20;
+      const pe = el?.querySelector(`[data-ports~="op:${o.i}"]`);
+      if (pe && el) y = Math.max(m.y, Math.min(m.y + m.h, m.y + (pe.getBoundingClientRect().top - el.getBoundingClientRect().top) / S.cam.z));
+      const x = m.x + m.w - 150 + (k++) * 290;
+      html += `<div class="plate" style="left:${x}px;top:${y}px">${plate}</div><div class="pin" style="left:${x + 10}px;top:${y + 4}px"></div>`;
+    }
+  }
+  under.innerHTML = html;
 }
 
 // ------------------------------------------------------------ camera input
 let lastLOD = '';
 function onCamera() {
   applyCamera();
+  updateCrumbs();
   scaleLaneLabels();
   // re-render only cards whose LOD or collapse state changed
   const sig = [...G.methods.values()].map((m) => pickLOD(m.w || 1, m.tier || 'stub', S.cam.z)[0]).join() + [...G.boxes.values()].map(boxCollapsed).join();
   if (sig !== lastLOD) { lastLOD = sig; renderAll(); scheduleEdges(); }
   else for (const m of G.methods.values()) { const el = nodesEl.querySelector(`[data-node="${CSS.escape(m.id)}"]`); if (el) el.style.fontSize = `${pickLOD(m.w, m.tier, S.cam.z)[1]}px`; }
   writeHashSoon();
+}
+
+// IDE-style breadcrumbs for whatever is at the center of the view, as deep as the
+// zoom level makes meaningful: folders far out, then file, class, method up close.
+function updateCrumbs() {
+  const el = $('#crumbs');
+  if (!G.boxes.size) { el.style.display = 'none'; return; }
+  const vw = stage.clientWidth - ($('#panel').hidden ? 0 : 380), vh = stage.clientHeight;
+  const cx = (vw / 2 - S.cam.x) / S.cam.z, cy = (vh / 2 - S.cam.y) / S.cam.z;
+  let best = null, bd = Infinity;
+  for (const b of G.boxes.values()) {
+    if (b.x == null || b.kind !== 'class') continue;
+    const dx = Math.max(b.x - cx, 0, cx - b.x - b.w), dy = Math.max(b.y - cy, 0, cy - b.y - b.h);
+    const d = Math.hypot(dx, dy);
+    if (d < bd) { bd = d; best = b; }
+  }
+  if (!best) { el.style.display = 'none'; return; }
+  const e = eData(best.id);
+  const file = e?.files?.[0] || '';
+  // breadcrumbs follow the active grouping lens
+  const parts = S.lens === 'folders' ? file.split('/') : [laneName(best.lane), file.split('/').pop()];
+  const crumbs = parts.map((p) => `<span>${esc(p)}</span>`);
+  let tail = '';
+  if (S.cam.z >= 0.2) tail += ` › <b>${esc(best.id)}</b>`;
+  if (S.cam.z >= 0.45) {
+    let mm = null, md = Infinity;
+    for (const mid of best.members) { const m = G.methods.get(mid); const d = Math.abs(m.y + m.h / 2 - cy); if (d < md) { md = d; mm = m; } }
+    if (mm) tail += ` › <b>${esc(shortName(mm.id))}</b>`;
+  }
+  const depth = S.cam.z >= 0.2 ? parts.length : S.cam.z >= 0.1 ? parts.length - 1 : Math.max(1, parts.length - 2);
+  el.innerHTML = crumbs.slice(0, depth).join(' / ') + tail;
+  el.style.display = 'block';
 }
 
 function zoomAt(sx, sy, factor) {
@@ -1054,6 +1238,7 @@ async function revealConsumers(mid, field, el) {
   for (const c of cons.slice(0, 8)) await revealMethod(c.from, { anchor: mid, dir: -1, silent: true });
   // highlight the exact field reads in each consumer
   const first = cons[0];
+  if (field) for (const c of cons.slice(0, 8)) { const cm = G.methods.get(c.from); if (cm && c.uses?.length) cm.bias = Math.max(cm.bias, 1); }
   if (field && first.uses?.length) {
     const d = mData(first.from);
     const ops = new Set([first.op]);
@@ -1273,6 +1458,21 @@ $('#projection').onclick = async (e) => {
   }
   relayout({ anchor: S.focus });
 };
+$('#lens').innerHTML = Object.entries(LENSES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
+$('#lens').onchange = () => { S.lens = $('#lens').value; relayout({ anchor: S.focus }); };
+$('#explode').onclick = () => {
+  S.explode = !S.explode;
+  $('#explode').classList.toggle('on', S.explode);
+  const f = S.focus && nodeRect(S.focus);
+  S.explodeCenter = f ? { x: f.x + f.w / 2, y: f.y + f.h / 2 } : { x: 0, y: 0 };
+  if (f && S.explode) { // bring the focus to the middle so its plate is in view
+    const vw = stage.clientWidth - ($('#panel').hidden ? 0 : 380), vh = stage.clientHeight;
+    S.cam.z = Math.min(S.cam.z, 0.9);
+    S.cam.x = vw / 2 - (f.x + f.w / 2) * S.cam.z; S.cam.y = vh * 0.38 - (f.y + f.h / 2) * S.cam.z;
+  }
+  world.classList.add('anim'); applyCamera(); renderExplode();
+  setTimeout(() => world.classList.remove('anim'), 400);
+};
 $('#fit').onclick = () => fitAll();
 $('#clear').onclick = () => { G.boxes.clear(); G.methods.clear(); S.focus = null; S.valueHL = null; relayout(); };
 window.addEventListener('keydown', (e) => {
@@ -1302,6 +1502,7 @@ function writeHash() {
   if (tb.length) h.set('boxes', tb.join(','));
   if (S.focus) h.set('focus', S.focus);
   h.set('proj', S.projection);
+  if (S.lens !== 'folders') h.set('lens', S.lens);
   h.set('cam', `${Math.round(S.cam.x)},${Math.round(S.cam.y)},${S.cam.z.toFixed(3)}`);
   history.replaceState(null, '', `#${h}`);
 }
@@ -1314,8 +1515,10 @@ async function boot() {
   $('#repo').innerHTML = repos.map((r) => `<option ${r.name === S.repo ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
   $('#repo').onchange = () => { location.hash = `repo=${$('#repo').value}`; location.reload(); };
   const info = await api('index', { rev: S.head });
+  S.dirs = info.dirs;
   $('#suggest').innerHTML = `<div class="muted">${esc(S.repo)} · ${info.stats.files} files · ${info.stats.entities} classes/modules · ${info.stats.methods} methods · ${info.stats.ops} IR ops · ${info.tables} tables (indexed in ${info.stats.ms} ms)</div>`;
   if (h.get('proj')) { S.projection = h.get('proj'); syncProjectionButtons(); }
+  if (h.get('lens')) { S.lens = h.get('lens'); $('#lens').value = S.lens; }
   if (h.get('pr')) {
     const [b, hd] = h.get('pr').split('..');
     S.view = h.get('view') || 'diff';
@@ -1331,6 +1534,7 @@ async function boot() {
     if (/[#.]/.test(o.replace(/::/g, ''))) await openMethod(o); else await openClass(o);
   }
   if (h.get('focus')) S.focus = h.get('focus');
+  if (h.get('explode')) setTimeout(() => $('#explode').click(), 500);
   if (h.get('cam')) { const [x, y, z] = h.get('cam').split(',').map(Number); S.cam = { x, y, z }; }
   await relayout({ fit: !h.get('cam') && G.boxes.size > 0 });
   if (h.get('follow')) { const [mid, p] = h.get('follow').split('|'); followValue(mid, p); }

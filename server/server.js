@@ -276,7 +276,9 @@ async function handle(req, res) {
       const idx = await getIndex(repo, rev);
       const lanes = {};
       for (const e of idx.data.entities) lanes[e.lane] = (lanes[e.lane] || 0) + 1;
-      return json(res, { repo, sha: idx.sha, stats: idx.data.stats, lanes, tables: Object.keys(idx.data.tables).length });
+      const dirs = {};
+      for (const f of Object.keys(idx.data.files)) { const parts = f.split('/'); for (let i = 1; i < parts.length; i++) { const d = parts.slice(0, i).join('/'); dirs[d] = (dirs[d] || 0) + 1; } }
+      return json(res, { repo, sha: idx.sha, stats: idx.data.stats, lanes, tables: Object.keys(idx.data.tables).length, dirs });
     }
     case '/api/search': {
       const idx = await getIndex(repo, rev);
