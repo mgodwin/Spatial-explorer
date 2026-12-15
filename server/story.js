@@ -130,7 +130,8 @@ function build(idx, m, ctx, viaOp = null) {
   for (const o of ops) {
     const s = stepFor(idx, m, o, ops, ctx);
     if (!s) continue;
-    if (viaOp != null) { s.via = m.id; s.op = viaOp; if (s.t === 'block') s.op = viaOp; }
+    if (viaOp != null) { s.src ||= `${m.id}:${o.i}`; s.via ||= m.id; s.op = viaOp; }
+    else s.src ||= `${m.id}:${o.i}`;
     const F = frameOf(o, ops);
     let k = 0;
     while (k < F.length && k + 1 < stack.length && stack[k + 1].id === F[k].id) k++;

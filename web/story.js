@@ -29,9 +29,11 @@ export function weight(n) {
   }
   return (n._w = w);
 }
-const isMinor = (n) => n.t === 'step' && (MINOR.has(n.kind) || (n.kind === 'call' && !n.fx));
+const isMinorBase = (n) => n.t === 'step' && (MINOR.has(n.kind) || (n.kind === 'call' && !n.fx));
 
 // lines a node occupies given open state and whether minor steps are shown
+let HIT = null;
+const isMinor = (n) => isMinorBase(n) && !(HIT && HIT(n));
 function lines(n, open, showMinor) {
   if (n.t !== 'block') return 1;
   if (!open.has(n)) return 1;
@@ -44,12 +46,13 @@ function childLines(xs, open, showMinor) {
 }
 
 // Choose which blocks are open for a line budget. Returns { open, showMinor, used, full }.
-export function plan(story, budget, forced = {}) {
+export function plan(story, budget, forced = {}, hit = null) {
   const open = new Set();
   const all = [];
   const walk = (xs, path) => xs.forEach((n, i) => { const p = path ? `${path}.${i}` : `${i}`; n._p = p; if (n.t === 'block') { all.push(n); walk(n.children, p); } });
   walk(story, '');
   for (const b of all) if (forced[b._p] === true) open.add(b);
+  if (hit) { const has = (n) => (n.t === 'block' ? n.children.some(has) : hit(n)); for (const b of all) if (forced[b._p] !== false && has(b)) open.add(b); }
   const parentOpen = (b) => { const p = b._p.split('.').slice(0, -1).join('.'); return !p || [...open].some((x) => x._p === p); };
   const full = (() => { const o = new Set(all); return childLines(story, o, true); })();
   let showMinor = false;
@@ -97,68 +100,94 @@ function stepAttrs(n, ctx) {
   return `data-ports="${esc(ports.join(' '))}"${act ? ` data-act="${act}" data-arg="${esc(String(arg))}"` : ''}`;
 }
 
+// ---- shapes ---------------------------------------------------------------
+// The story is drawn as rectangles, not rows of text: one shape per effect,
+// regions as enclosing boxes, sequence as left-to-right flow. A shape carries
+// at most one short name; everything else is in its tooltip.
+const lastSeg = (id) => (id || '').split(/::|#|\./).filter(Boolean).pop() || id;
+const owner = (id) => (id || '').replace(/[#.][^#.]+$/, '').split('::').pop();
+function shapeName(n) {
+  switch (n.kind) {
+    case 'write': return (n.text || '').split('.')[0];
+    case 'spawn': return owner(n.target) || n.text;
+    case 'ext': return n.text;
+    case 'call': return n.target ? lastSeg(n.target) : n.text;
+    case 'callback': return n.target ? lastSeg(n.target) : n.text;
+    case 'throw': return '';
+    default: return '';
+  }
+}
+function tip(n) {
+  const parts = [n.kind === 'guard' ? `${n.text} → ${n.sub}` : `${n.text}${n.sub ? `(${n.sub})` : ''}`];
+  if (n.cond) parts.push(n.cond);
+  if (n.more?.length) parts.push(`+ ${n.more.join(', ')}`);
+  if (n.fx) {
+    if (n.fx.writes.length) parts.push(`writes ${n.fx.writes.join(', ')}`);
+    if (n.fx.spawns.length) parts.push(`enqueues ${n.fx.spawns.join(', ')}`);
+    if (n.fx.ext.length) parts.push(`external ${n.fx.ext.join(', ')}`);
+    if (n.fx.throws.length) parts.push(`may raise ${n.fx.throws.join(', ')}`);
+    if (n.fx.cbs.length) parts.push(`fires ${n.fx.cbs.join(', ')}`);
+    if (n.fx.commit.length) parts.push(`after commit: ${n.fx.commit.map((c) => c.target || c.method).join(', ')}`);
+  }
+  if (n.inline?.length) parts.push(`fires ${n.inline.join(', ')}`);
+  if (n.commit?.length) parts.push(`after commit: ${n.commit.map((c) => c.target || c.method).join(', ')}`);
+  if (n.skipsCallbacks) parts.push(`skips ${n.skipsCallbacks} callbacks`);
+  if (n.warn) parts.push(`⚠ ${n.warn}`);
+  if (n.via) parts.push(`via ${n.via}`);
+  return parts.join('\n');
+}
+const dots = (fx) => !fx ? '' : `<span class="fxdots">${[
+  ...fx.writes.map(() => '<i class="d k-write"></i>'), ...fx.spawns.map(() => '<i class="d k-spawn"></i>'),
+  ...fx.ext.map(() => '<i class="d k-ext"></i>'), ...fx.throws.map(() => '<i class="d k-throw"></i>'),
+  ...(fx.cbs.length ? ['<i class="d k-callback"></i>'] : []), ...fx.commit.map(() => '<i class="d k-commit"></i>')].slice(0, 6).join('')}</span>`;
+
 function stepHTML(n, ctx) {
   const k = n.kind;
-  let main = esc(n.text);
-  if (k === 'return' && n.fields?.length) {
-    main = `{ ${n.fields.map((f) => `<span class="port field ${ctx.sel('field:' + f)}" data-act="consumers" data-arg="${esc(f)}" data-ports="field:${esc(f)}" title="Return field: click to reveal consumers of :${esc(f)}">${esc(f)}</span>`).join(', ')} }`;
-  }
-  const sub = n.sub ? `<span class="ss">${esc(n.sub)}</span>` : '';
-  const cond = n.cond ? `<span class="scond" title="${esc(n.cond)}">if<b>${esc(n.cond.replace(/^if /, ''))}</b></span>` : '';
-  const more = n.more?.length ? `<span class="ss">+${n.more.length}</span>` : '';
-  const via = n.via ? `<span class="svia" title="via ${esc(n.via)}">${esc(shortName(n.via))}</span>` : '';
-  const warn = n.warn ? `<span class="swarn" title="${esc(n.warn)}: it can run before the transaction commits, or after it rolls back.">⚠<b>${esc(n.warn)}</b></span>` : '';
-  let fx = '';
-  if (n.fx) {
-    const parts = [
-      ...n.fx.writes.slice(0, 2).map((w) => `<span class="sc k-write" title="writes ${esc(w)}">✎<b>${esc(w)}</b></span>`),
-      ...n.fx.spawns.slice(0, 2).map((w) => `<span class="sc k-spawn" title="enqueues ${esc(w)}">⇢<b>${esc(w)}</b></span>`),
-      ...n.fx.ext.map((w) => `<span class="sc k-ext" title="external: ${esc(w)}">⇄<b>${esc(w)}</b></span>`),
-      ...(n.fx.cbs.length ? [`<span class="sc k-callback" title="fires callbacks: ${esc(n.fx.cbs.join(', '))}">↺${n.fx.cbs.length > 1 ? n.fx.cbs.length : ''}</span>`] : []),
-      ...n.fx.commit.map((c) => `<span class="sc k-commit" title="after commit: ${esc(c.target || c.method)}">⤳<b>${esc(shortName(c.target || c.method))}</b></span>`),
-    ];
-    fx = parts.length ? `<span class="sfx">${parts.join('')}</span>` : '';
-  }
-  let cb = '';
-  if (n.inline?.length) cb += `<span class="sc k-callback" title="fires callbacks:\n${esc(n.inline.join('\n'))}">↺${n.inline.length > 1 ? n.inline.length : ''}</span>`;
-  if (n.commit?.length) cb += n.commit.map((c) => `<span class="sc k-commit" title="after commit: ${esc(c.target || c.method)}">⤳<b>${esc(shortName(c.target || c.method))}</b></span>`).join('');
-  if (n.skipsCallbacks) cb += `<span class="sc k-skip" title="skips ${n.skipsCallbacks} callbacks and validations">↺̸<b>skips ${n.skipsCallbacks}</b></span>`;
-  if (n.bulk) cb += '<span class="sc" title="bulk operation on a relation">∗</span>';
-  const st = n.st ? ` st-${n.st}` : '';
-  return `<div class="sl k-${k}${st}" ${stepAttrs(n, ctx)}><i class="sg">${GLYPH[k] || '·'}</i><span class="st">${main}</span>${sub}${more}${cond}${fx}${cb}${warn}${via}</div>`;
+  const st = (n.st ? ` st-${n.st}` : '') + (ctx.hit?.(n) ? ' on-trace' : '') + (n.cond ? ' cond' : '') + (n.warn ? ' warn' : '') + (n.exits === 'throw' ? ' raises' : '');
+  const name = shapeName(n);
+  let inner = name ? `<span class="nm">${esc(name)}</span>` : '';
+  if (k === 'return') inner = (n.fields || []).map((f) => `<span class="port field ${ctx.sel('field:' + f)}" data-act="consumers" data-arg="${esc(f)}" data-ports="field:${esc(f)}" title=":${esc(f)}: click to trace this value"></span>`).join('');
+  const extra = dots(n.fx) + (n.inline?.length || n.commit?.length ? `<span class="fxdots">${n.inline?.length ? '<i class="d k-callback"></i>' : ''}${(n.commit || []).map(() => '<i class="d k-commit"></i>').join('')}</span>` : '')
+    + (n.skipsCallbacks ? '<span class="skip"></span>' : '') + (n.more?.length ? `<span class="cnt">${n.more.length + 1}</span>` : '');
+  return `<div class="sh k-${k}${st}" ${stepAttrs(n, ctx)} title="${esc(tip(n))}">${inner}${extra}</div>`;
 }
 
-const BLOCK_LABEL = {
-  txn: (n) => `transaction <span class="ss">${esc(n.label.replace(/\.transaction$/, ''))}</span>`,
-  commit: () => 'after commit',
-  loop: (n) => `↻ ${esc(n.label)}`,
-  if: (n) => esc(n.label),
-  within: (n) => `within ${esc(n.label)}`,
-  rescue: (n) => `on ${esc(n.label)}`,
-  helper: (n) => esc(shortName(n.label)),
-};
+const BLOCK_TAG = { txn: 'txn', commit: 'after commit', loop: '↻', if: '◇', within: '', rescue: '!', helper: '' };
+function blockTip(n) {
+  if (n.kind === 'helper') return n.label;
+  if (n.kind === 'txn') return n.label;
+  return n.label || n.kind;
+}
 
 function nodesHTML(xs, P, ctx) {
   let h = '', hidden = [];
+  const items = [];
   for (const n of xs) {
     if (!P.showMinor && isMinor(n)) { hidden.push(n); continue; }
-    if (n.t !== 'block') { h += stepHTML(n, ctx); continue; }
+    if (n.t !== 'block') { items.push(stepHTML(n, ctx)); continue; }
     const isOpen = P.open.has(n);
-    const st = n.st ? ` st-${n.st}` : '';
-    const head = `<div class="sbh" data-act="sx" data-arg="${n._p}" data-ports="op:${n.op}${n.target ? ` sum:${esc(n.target)}` : ''}"><i class="sg">${isOpen ? '▾' : '▸'}</i><span class="st">${BLOCK_LABEL[n.kind]?.(n) ?? esc(n.label)}</span>${isOpen ? '' : `<span class="sfx">${chips(counts(n))}</span>`}</div>`;
-    h += `<div class="sb b-${n.kind}${isOpen ? ' open' : ''}${st}">${head}${isOpen ? `<div class="sbc">${nodesHTML(n.children, P, ctx)}</div>` : ''}</div>`;
+    const st = (n.st ? ` st-${n.st}` : '') + (ctx.hit && hasHit(n, ctx.hit) ? ' on-trace' : '');
+    const tag = BLOCK_TAG[n.kind];
+    const cap = n.kind === 'helper' ? `<span class="cap">${esc(lastSeg(n.label))}</span>` : tag ? `<span class="tag">${esc(tag)}</span>` : '';
+    const body = isOpen ? `<div class="flow">${nodesHTML(n.children, P, ctx)}</div>` : `<div class="flow closed">${counts2(n)}</div>`;
+    items.push(`<div class="sb b-${n.kind}${isOpen ? ' open' : ''}${st}" data-act="sx" data-arg="${n._p}" data-ports="op:${n.op}${n.target ? ` sum:${esc(n.target)}` : ''}" title="${esc(blockTip(n))}${isOpen ? '' : ' (click to open)'}">${cap}${body}</div>`);
   }
-  if (hidden.length) {
-    const acc = {}; hidden.forEach((n) => counts(n, acc));
-    h += `<div class="sl minor" data-act="sxminor" title="${esc(hidden.map((n) => n.text).join('\n'))}"><i class="sg">…</i><span class="ss">${hidden.length} minor step${hidden.length > 1 ? 's' : ''}</span><span class="sfx">${chips(acc)}</span></div>`;
-  }
-  return h;
+  if (hidden.length) items.push(`<div class="sh minor" data-act="sxminor" title="${esc(hidden.length + ' minor: ' + hidden.map((n) => n.text).join(', '))}"><span class="cnt">${hidden.length}</span></div>`);
+  return items.join('<i class="ar"></i>');
+}
+const hasHit = (n, hit) => (n.t === 'block' ? n.children.some((c) => hasHit(c, hit)) : hit(n));
+// a closed block shows its effects as colored squares, no text
+function counts2(n) {
+  const acc = counts(n);
+  return ['write', 'spawn', 'ext', 'callback', 'throw', 'call', 'unknown'].filter((k) => acc[k])
+    .map((k) => Array.from({ length: Math.min(acc[k], k === 'unknown' || k === 'call' ? 2 : 4) }, () => `<i class="d k-${k}"></i>`).join('')).join('');
 }
 
 export function storyHTML(story, budget, ctx) {
-  const P = plan(story, budget, ctx.forced || {});
+  HIT = ctx.hit || null;
+  const P = plan(story, budget, ctx.forced || {}, ctx.hit);
   if (ctx.forceMinor) P.showMinor = true;
-  return { html: `<div class="story">${nodesHTML(story, P, ctx)}</div>`, plan: P };
+  return { html: `<div class="story shapes"><div class="flow">${nodesHTML(story, P, ctx)}</div></div>`, plan: P };
 }
 
 // Line count when everything is open (used to size the card).

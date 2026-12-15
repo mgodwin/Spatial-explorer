@@ -247,6 +247,7 @@ function computeEdges() {
     else if (S.view === 'after') H.forEach((e) => pairs.push([e, 'same']));
     else { H.forEach((e) => pairs.push([e, bk.has(sk(e)) ? 'same' : 'added'])); B.forEach((e) => { if (!hk.has(sk(e))) pairs.push([e, 'removed']); }); }
   }
+  if (S.trace) for (const l of S.trace.links) if (G.methods.has(l.from) && G.methods.has(l.to)) pairs.push([{ ...l, trace: true }, 'same']);
   return dedupEdges(pairs);
 }
 
@@ -308,9 +309,9 @@ function methodSize(m) {
     case 'stub': return [240, 36];
     case 'contract': {
       const n = d ? fullLines(storyOf(m, d)) : 4;
-      return [380, Math.min(300, Math.max(96, 66 + 20.5 * Math.min(n, 12) + 8))];
+      return [340, Math.min(200, Math.max(78, 58 + 36 * Math.ceil(Math.min(n, 15) / 5)))];
     }
-    case 'flow': { const n = d ? fullLines(storyOf(m, d)) : 6; return [440, Math.min(620, Math.max(150, 70 + 21 * Math.max(n, nOps * 0.75) + 10))]; }
+    case 'flow': { const n = d ? fullLines(storyOf(m, d)) : 6; return [460, Math.min(420, Math.max(120, 66 + 40 * Math.ceil(n / 5)))]; }
     case 'source': return [620, Math.min(660, Math.max(150, 44 + 17 * (lines + (S.pr ? 6 : 0)) + 14))];
   }
 }
@@ -483,6 +484,7 @@ function pickLOD(w, tier, z) {
 
 function renderAll() {
   const z = S.cam.z;
+  stage.classList.toggle('tracing', !!S.trace);
   // lanes
   lanesEl.innerHTML = '';
   for (const r of S.laneRects || []) {
@@ -626,10 +628,10 @@ function renderCard(m) {
   const [lod, fs] = pickLOD(m.w, m.tier, S.cam.z);
   const st = diffStatus(m.id);
   const ghost = S.pr && ((S.view === 'after' && st === 'removed') || (S.view === 'before' && st === 'added'));
-  el.className = `card lod-${lod} ${S.focus === m.id ? 'focus' : ''} ${m.pinned ? 'pinned' : ''} ${st ? 'st-' + st : ''} ${ghost ? 'ghost' : ''}`;
+  el.className = `card lod-${lod} ${S.trace ? (onTrace(m.id) ? 'on-trace' : 'off-trace') : ''} ${S.focus === m.id ? 'focus' : ''} ${m.pinned ? 'pinned' : ''} ${st ? 'st-' + st : ''} ${ghost ? 'ghost' : ''}`;
   el.style.fontSize = `${fs}px`;
   const vh = S.valueHL && S.valueHL.method === m.id ? [...S.valueHL.ops].join(',') : '';
-  const key = `${lod}|${m.tier}|${S.view}|${S.projection}|${vh}|${S.selPort?.node === m.id ? S.selPort.port : ''}|${!!mData(m.id)}|${m.w}x${m.h}|${JSON.stringify(m.sx || {})}${m.sxMinor ? 'M' : ''}|${S.pr?.head || ''}`;
+  const key = `${lod}|${m.tier}|${S.view}|${S.projection}|${vh}|${S.selPort?.node === m.id ? S.selPort.port : ''}|${!!mData(m.id)}|${m.w}x${m.h}|${JSON.stringify(m.sx || {})}${m.sxMinor ? 'M' : ''}|${S.pr?.head || ''}|${S.trace?.key || ''}`;
   if (el.dataset.key === key) return;
   const scroll = $('.body', el)?.scrollTop || 0;
   el.dataset.key = key;
@@ -653,7 +655,7 @@ function cardHTML(m, d, lod, st) {
     d.ports.throws.length + sm.throws.length ? '<i class="fxd throw" title="raises"></i>' : '',
     d.ports.unknown ? `<i class="fxd unk" title="${d.ports.unknown} unresolved operations"></i>` : '',
   ].join('')}</span>`;
-  const lodLbl = { source: 'source', expr: 'operations', flow: 'behavior', contract: 'behavior', gist: '', name: '', block: '' }[lod];
+  const lodLbl = { source: 'source', expr: '', flow: '', contract: '', gist: '', name: '', block: '' }[lod];
   const tools = lod === 'name' || lod === 'block' || lod === 'gist' ? '' :
     `<span class="tools"><span class="tool" data-act="lodm" title="Less detail here ( [ )">−</span><span class="tool" data-act="lodp" title="More detail here ( ] )">+</span><span class="tool" data-act="pin" title="Pin (P)">⌖</span><span class="tool" data-act="close" title="Remove from canvas">×</span></span>`;
   const head = `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${d.visibility !== 'public' ? `<span class="vis">${d.visibility}</span>` : ''}${effects}${badge}${lodLbl ? `<span class="lod">${lodLbl}</span>` : ''}${tools}</div>`;
@@ -662,7 +664,8 @@ function cardHTML(m, d, lod, st) {
   if (lod === 'gist') return head + `<div class="body">${storyCardHTML(m, d, 'gist')}</div>`;
   if (lod === 'contract') return head + `<div class="body">${storyCardHTML(m, d, 'contract')}</div>`;
   if (lod === 'flow') return head + `<div class="body">${storyCardHTML(m, d, 'flow')}</div>`;
-  if (lod === 'expr') return head + `<div class="body">${flowHTML(m, d, true)}</div>`;
+  // no text listings above source: the operations level renders as shapes too
+  if (lod === 'expr') return head + `<div class="body">${storyCardHTML(m, d, 'flow')}</div>`;
   return head + `<div class="body"><div class="src">loading source…</div></div>`;
 }
 
@@ -737,10 +740,13 @@ function storyCardHTML(m, d, lod) {
     if (d.ports.unknown) top += `<span class="port unknown" data-act="unknown" title="Operations whose target could not be resolved. Shown, not assumed irrelevant.">? ${d.ports.unknown}</span>`;
     top = `<div class="sin">${top}</div>`;
   }
-  const lineH = fs * 1.5;
-  const avail = m.h - fs * 2.2 - (lod !== 'gist' ? fs * 2.1 : 0) - 8;
-  const budget = lod === 'gist' ? Math.max(2, Math.min(5, Math.floor(avail / lineH))) : Math.max(3, Math.floor(avail / lineH));
-  const { html } = storyHTML(story, budget, { sel, forced: m.sx || {}, forceMinor: !!m.sxMinor });
+  // capacity in shapes: rows of shapes that fit, times shapes per row
+  const rowH = fs * 2.6, perRow = Math.max(2, Math.floor((m.w - fs) / (fs * 6.5)));
+  const avail = m.h - fs * 2.2 - (lod !== 'gist' ? fs * 2 : 0) - 8;
+  const rows = Math.max(1, Math.floor(avail / rowH));
+  const budget = lod === 'gist' ? Math.max(3, Math.min(8, rows * perRow)) : Math.max(4, Math.round(rows * perRow * 0.8));
+  const hit = S.trace ? (n) => S.trace.hit.has(n.src || `${m.id}:${n.op}`) || (!n.via && n.t === 'step' && S.trace.hit.has(`${m.id}:${n.op}`)) : null;
+  const { html } = storyHTML(story, budget, { sel, hit, forced: m.sx || {}, forceMinor: !!m.sxMinor });
   return top + (story.length ? html : `<div class="story"><div class="sl k-return"><i class="sg">⟵</i><span class="st">${esc(d.returns.kinds.join('|') || 'nil')}</span></div></div>`);
 }
 
@@ -926,7 +932,7 @@ function anchor(nodeId, port, side) {
 function drawEdges() {
   const allow = PROJ[S.projection];
   const focusSet = S.focus ? new Set([S.focus, ...(G.boxes.get(S.focus)?.members || [])]) : null;
-  const vis = EDGES.filter((e) => allow.has(e.kind) || (e.st === 'added' || e.st === 'removed') && allow.has(e.kind));
+  const vis = EDGES.filter((e) => e.trace || (!S.trace && allow.has(e.kind)) || (S.trace && allow.has(e.kind)));
   // bundle edges whose endpoints are both inside collapsed classes
   const drawn = [];
   const bundles = new Map();
@@ -972,9 +978,9 @@ function drawEdges() {
     }
     const hl = focusSet && (focusSet.has(e.from) || focusSet.has(e.to));
     const dim = focusSet && !hl && G.methods.size > 6;
-    const cls = `e ${e.kind} ${e.st && e.st !== 'same' ? 'st-' + e.st : ''} ${bundle ? 'bundle' : ''} ${hl ? 'hl' : ''} ${dim ? 'dim' : ''}`;
+    const cls = `e ${e.kind} ${e.trace ? 'trace' : ''} ${e.st && e.st !== 'same' ? 'st-' + e.st : ''} ${bundle ? 'bundle' : ''} ${hl ? 'hl' : ''} ${dim ? 'dim' : ''}`;
     svg += `<path class="${cls}" d="${d}" marker-end="url(#arr)"><title>${esc(`${e.kind}: ${e.from} → ${e.to}${e.label ? ` (${e.label})` : ''}`)}</title></path>`;
-    if (e.label && (S.cam.z > 0.62 || (hl && drawn.length < 5)) && (e.kind === 'async' || e.kind === 'lifecycle' || e.kind === 'error' || (e.kind === 'write' && S.cam.z > 0.5) || (e.kind === 'data' && S.cam.z > 0.6)) && !bundle) {
+    if (e.label && (S.cam.z > 0.62 || (hl && drawn.length < 5)) && (e.kind === 'async' || e.kind === 'lifecycle' || e.kind === 'error' || (e.kind === 'write' && S.cam.z > 0.5) || (e.kind === 'data' && S.cam.z > 0.6) || e.trace) && !bundle) {
       labels.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, t: e.label, k: e.kind });
     }
   }
@@ -1188,7 +1194,7 @@ window.addEventListener('pointermove', (ev) => {
   S.cam.x = drag.cx + dx; S.cam.y = drag.cy + dy; onCamera();
 });
 window.addEventListener('pointerup', (ev) => {
-  if (drag && !drag.moved && !ev.target.closest('[data-node], #panel, .popover, #bar')) { S.focus = null; S.valueHL = null; relayout(); }
+  if (drag && !drag.moved && !ev.target.closest('[data-node], #panel, .popover, #bar')) { S.focus = null; S.valueHL = null; S.trace = null; relayout(); }
   if (drag?.moved) stage.dataset.justDragged = '1';
   drag = null; stage.classList.remove('panning');
   setTimeout(() => delete stage.dataset.justDragged, 0);
@@ -1234,7 +1240,7 @@ nodesEl.addEventListener('click', async (ev) => {
   switch (act) {
     case 'focus': case undefined:
       if (S.focus === id && act === 'focus') { fitAll(true, [id]); return; }
-      S.focus = id; S.valueHL = null; return relayout({ anchor: id });
+      S.focus = id; S.valueHL = null; if (S.trace && !S.trace.methods.includes(id)) S.trace = null; return relayout({ anchor: id });
     case 'focusbox': S.focus = id; return relayout({ anchor: id });
     case 'lodp': case 'lodm': { const m = G.methods.get(id); m.bias = Math.max(-2, Math.min(3, m.bias + (act === 'lodp' ? 1 : -1))); S.focus = S.focus || id; return relayout({ anchor: id }); }
     case 'sx': { // open/close one block of the story
@@ -1250,8 +1256,8 @@ nodesEl.addEventListener('click', async (ev) => {
     case 'callers': return revealCallers(id, t);
     case 'reveal': await revealMethod(arg, { anchor: id, dir: 1 }); return;
     case 'spawn': if (arg) { await revealMethod(arg, { anchor: id, dir: 1 }); toast('Async boundary: payload crosses into a separate execution context'); } return;
-    case 'consumers': return revealConsumers(id, arg, t);
-    case 'param': return followValue(id, arg);
+    case 'consumers': return arg ? traceFrom(id, { field: arg }) : revealConsumers(id, arg, t);
+    case 'param': return traceFrom(id, { param: arg });
     case 'write': return revealWrite(id, +arg);
     case 'reads': return revealReads(id, t);
     case 'throw': return revealThrow(id, +arg);
@@ -1283,6 +1289,27 @@ async function opClick(mid, i, el) {
 
 // Follow a value: transitive def→use within the method (data dependencies),
 // plus the guards that control its uses (supporting dependencies).
+// Cross-method value trace: reveal the methods a value passes through, light up
+// the steps that touch it, and fade everything else.
+async function traceFrom(mid, { param, field }) {
+  const t = await api('trace', { id: mid, ...(param ? { param } : { field }) });
+  t.hit = new Set(t.hops.map((h) => `${h.method}:${h.op}`).concat(t.origins.map((o) => `${o.method}:${o.op}`)));
+  t.links = t.links.concat(t.origins.filter((o) => o.kind === 'write').map((o) => ({ from: o.method, fp: `op:${o.op}`, to: mid, tp: 'in', kind: 'data', label: `sets ${t.seed.split('.').pop()}` })));
+  t.key = `${mid}|${param || ''}|${field || ''}`;
+  S.trace = t; S.valueHL = null;
+  S.selPort = { node: mid, port: param ? `param:${param}` : `field:${field}` };
+  const anchors = new Set(t.links.flatMap((l) => [l.from, l.to]).concat(t.origins.map((o) => o.method)));
+  for (const id of [...anchors].slice(0, 12)) if (!G.methods.has(id)) {
+    const up = t.links.some((l) => l.to === mid && l.from === id) || t.origins.some((o) => o.method === id);
+    await revealMethod(id, { anchor: mid, dir: up ? -1 : 1, silent: true });
+  }
+  S.focus = mid;
+  const n = new Set(t.hops.map((h) => h.method)).size;
+  toast(`${t.seed}: ${t.hops.length} step${t.hops.length === 1 ? '' : 's'} in ${n} method${n === 1 ? '' : 's'}${t.origins.length ? ` · set in ${t.origins.length} place${t.origins.length > 1 ? 's' : ''}` : ''}. Esc to clear.`);
+  return relayout({ anchor: mid });
+}
+const onTrace = (mid) => S.trace && (S.trace.methods.includes(mid) || S.trace.links.some((l) => l.from === mid || l.to === mid));
+
 function followValue(mid, param, fromOp = null) {
   const d = mData(mid);
   if (!d) return;
@@ -1579,13 +1606,13 @@ $('#explode').onclick = () => {
   setTimeout(() => world.classList.remove('anim'), 400);
 };
 $('#fit').onclick = () => fitAll();
-$('#clear').onclick = () => { G.boxes.clear(); G.methods.clear(); S.focus = null; S.valueHL = null; relayout(); };
+$('#clear').onclick = () => { G.boxes.clear(); G.methods.clear(); S.focus = null; S.valueHL = null; S.trace = null; relayout(); };
 window.addEventListener('keydown', (e) => {
   if (e.target.closest('input, dialog')) return;
   const m = S.focus && G.methods.get(S.focus);
   if (e.key === '/') { e.preventDefault(); sInput.focus(); sInput.select(); }
   else if (e.key === 'f') fitAll();
-  else if (e.key === 'Escape') { S.focus = null; S.valueHL = null; S.selPort = null; closePopover(); relayout(); }
+  else if (e.key === 'Escape') { S.focus = null; S.valueHL = null; S.selPort = null; S.trace = null; closePopover(); relayout(); }
   else if ((e.key === ']' || e.key === '[') && m) { m.bias = Math.max(-2, Math.min(3, m.bias + (e.key === ']' ? 1 : -1))); relayout({ anchor: m.id }); }
   else if (e.key === 'p' && m) { m.pinned = !m.pinned; relayout({ anchor: m.id }); }
   else if (e.key === 'z' && S.focus) fitAll(true, [S.focus]);
@@ -1648,4 +1675,4 @@ async function boot() {
   window.__ready = true;
 }
 boot().catch((e) => { console.error(e); toast(String(e.message || e)); });
-window.app = { S, G, fitAll, relayout, revealMethod, followValue, revealConsumers, zoomAt, onCamera, openClass, openMethod, revealWrite, revealBox }; // automation / debugging
+window.app = { traceFrom, S, G, fitAll, relayout, revealMethod, followValue, revealConsumers, zoomAt, onCamera, openClass, openMethod, revealWrite, revealBox }; // automation / debugging
