@@ -1675,7 +1675,31 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('resize', () => onCamera());
 
 $('#legend').innerHTML = [['invoke', 'var(--c-invoke)', 'solid'], ['async', 'var(--c-async)', 'dashed'], ['lifecycle', 'var(--c-lifecycle)', 'dotted'], ['data', 'var(--c-data)', 'solid'], ['write', 'var(--c-write)', 'solid'], ['error', 'var(--c-error)', 'dashed']]
-  .map(([n, c, s]) => `<span><i style="border-color:${c};border-top-style:${s}"></i>${n}</span>`).join('');
+  .map(([n, c, s]) => `<span><i style="border-color:${c};border-top-style:${s}"></i>${n}</span>`).join('')
+  + '<button id="shapekey" title="What the shapes mean">Shapes</button>';
+// Shape key, drawn with the same markup and styles the cards use.
+const SHAPE_KEY = [
+  ['<div class="sh k-write"><span class="nm">Order</span></div>', 'Database write (model name)'],
+  ['<div class="sh k-write"><span class="nm">Order</span><span class="fxdots"><i class="d k-callback"></i><i class="d k-commit"></i></span></div>', 'Write that fires callbacks / after-commit hooks'],
+  ['<div class="sh k-write"><span class="nm">Order</span><span class="skip"></span></div>', 'Write that skips callbacks and validations (update_all, update_column)'],
+  ['<div class="sh k-spawn"><span class="nm">SendReceiptJob</span></div>', 'Background job enqueued'],
+  ['<div class="sh k-ext"><span class="nm">Stripe</span></div>', 'External system: HTTP API, Redis, email'],
+  ['<div class="sh k-call"><span class="nm">charge</span><span class="fxdots"><i class="d k-ext"></i><i class="d k-throw"></i></span></div>', 'Call into another component; squares = what it causes'],
+  ['<div class="sh k-guard"></div>', 'Guard: returns early if a condition holds (hover for it)'],
+  ['<div class="sh k-guard raises"></div>', 'Guard that raises'],
+  ['<div class="sh k-throw"></div>', 'Raises an exception'],
+  ['<div class="sh k-callback"><span class="nm">award_points</span></div>', 'Lifecycle callback'],
+  ['<div class="sh k-return"><span class="port field"></span><span class="port field"></span></div>', 'Returns; each dot is a field (click to trace it)'],
+  ['<div class="sh k-unknown"></div>', 'Unresolved call: target unknown, shown not hidden'],
+  ['<div class="sb b-txn" style="min-width:5em"><span class="tag">txn</span><div class="flow closed"><i class="d k-write"></i></div></div>', 'Database transaction'],
+  ['<div class="sb b-commit" style="min-width:5em"><span class="tag">after commit</span><div class="flow closed"><i class="d k-callback"></i></div></div>', 'Runs after the transaction commits'],
+  ['<div class="sb b-loop" style="min-width:3em"><span class="tag">↻</span><div class="flow closed"><i class="d k-call"></i></div></div>', 'Repeated per item'],
+  ['<div class="sb b-if" style="min-width:3em"><span class="tag">◇</span><div class="flow closed"><i class="d k-call"></i></div></div>', 'Only under a condition'],
+  ['<div class="sb b-rescue" style="min-width:3em"><span class="tag">!</span><div class="flow closed"><i class="d k-throw"></i></div></div>', 'Error handler'],
+  ['<div class="sb b-helper"><span class="cap">helper</span><div class="flow closed"><i class="d k-write"></i></div></div>', "This object's own helper method, folded in"],
+];
+document.body.insertAdjacentHTML('beforeend', `<div id="shapekeyp" hidden><div class="story shapes">${SHAPE_KEY.map(([h, t]) => `<div class="kr"><div class="ks">${h}</div><span>${t}</span></div>`).join('')}</div></div>`);
+$('#shapekey').onclick = () => { $('#shapekeyp').hidden = !$('#shapekeyp').hidden; };
 
 // --------------------------------------------------------------- URL state
 // #repo=shop&open=CheckoutService&pr=HEAD~2..HEAD~1&view=diff&focus=..&z=..

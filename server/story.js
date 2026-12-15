@@ -93,10 +93,15 @@ function stepFor(idx, m, o, ops, ctx) {
       return { t: 'step', kind: 'emit', text: o.event || o.label, ...at };
     case 'THROW':
       return { t: 'step', kind: 'throw', text: shortModel(o.exc), ...at };
-    case 'RETURN':
+    case 'RETURN': {
+      // the implicit return of a tail expression that is itself an effect is that effect, not a second step
+      const prev = ops[o.i - 1];
+      if (!o.explicit && !o.fields?.length && prev && prev.k !== 'RETURN' && (prev.label === o.label || (o.loc && prev.loc && String(o.loc) === String(prev.loc)) || (prev.expr && o.label && prev.expr.startsWith(o.label.replace(/…$/, ''))))) return null;
+    }
       return { t: 'step', kind: 'return', text: o.fields?.length ? `{ ${o.fields.join(', ')} }` : clip(o.label, 40), fields: o.fields || [], ...at };
     case 'CALL': {
       if (o.external) return { t: 'step', kind: 'ext', text: o.external, sub: clip(o.label, 40), ...at };
+      if (o.mail) return { t: 'step', kind: 'ext', text: 'Email', sub: o.target ? short(o.target) : clip(o.label, 40), target: o.target, mail: true, ...at };
       if (o.target && o.target !== m.id) {
         const own = ctx.own.has(ownerOf(o.target));
         if (own && ctx.depth < 3 && !ctx.seen.has(o.target) && idx.methods.has(o.target)) {
@@ -137,7 +142,7 @@ function build(idx, m, ctx, viaOp = null) {
     while (k < F.length && k + 1 < stack.length && stack[k + 1].id === F[k].id) k++;
     stack.length = k + 1;
     for (const f of F.slice(k)) {
-      const b = { t: 'block', kind: f.kind, label: f.label, op: viaOp ?? f.op, children: [] };
+      const b = { t: 'block', kind: f.kind, label: f.label, op: viaOp ?? f.op, dec: f.kind === 'if' ? f.op : undefined, children: [] };
       stack[stack.length - 1].node.children.push(b);
       stack.push({ id: f.id, node: b });
     }
@@ -154,7 +159,9 @@ function compress(nodes) {
       if (!n.children.length) continue;
       // guard clause: a branch whose only behavior is to leave
       const leaves = n.children.every((c) => c.t === 'step' && (c.kind === 'return' || c.kind === 'throw'));
-      if (n.kind === 'if' && leaves && n.children.length <= 2) {
+      // ...but an if/else where both branches end is a decision between outcomes, not a guard
+      const otherBranch = nodes.some((x) => x !== n && x.t === 'block' && x.kind === 'if' && x.dec != null && x.dec === n.dec);
+      if (n.kind === 'if' && leaves && n.children.length <= 2 && !otherBranch) {
         const c = n.children[n.children.length - 1];
         n = { t: 'step', kind: 'guard', text: n.label, sub: c.kind === 'throw' ? `raises ${c.text}` : `returns ${c.text}`, op: c.op, exits: c.kind };
       }
@@ -173,6 +180,10 @@ function compress(nodes) {
       }
     }
     const prev = out[out.length - 1];
+    // Mailer.receipt(order).deliver_now: building the message and sending it are one effect
+    if (prev && n.t === 'step' && n.mail && prev.t === 'step' && (prev.kind === 'call' || prev.mail) && prev.target === n.target) { out[out.length - 1] = n; continue; }
+    // render(...) and the implicit tail return of the same render are one exit
+    if (prev && n.t === 'step' && n.kind === 'return' && prev.t === 'step' && prev.kind === 'return' && (n.cond || '') === (prev.cond || '')) continue;
     // merge runs of loads / unresolved calls
     if (prev && n.t === 'step' && prev.t === 'step' && n.kind === prev.kind && (n.kind === 'read' || n.kind === 'unknown')) {
       prev.more = (prev.more || []).concat(n.text);

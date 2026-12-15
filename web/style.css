@@ -389,3 +389,8 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .story.shapes .st-mov { box-shadow: 0 0 0 2px var(--chg); }
 .story.shapes .st-mov::after { content: '↔'; position: absolute; top: -.75em; right: -.4em; font-size: .75em; background: var(--chg); color: #fff; border-radius: 50%; width: 1.2em; height: 1.2em; display: grid; place-items: center; }
 .story.shapes .st-movfrom { box-shadow: 0 0 0 2px var(--chg); border-style: dashed; opacity: .45; }
+#legend button { padding: 1px 8px; font-size: 11px; }
+#shapekeyp { position: fixed; right: 12px; bottom: 50px; width: 420px; max-height: 70vh; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-lg); padding: 8px 12px; z-index: 30; font-size: 14px; }
+#shapekeyp .kr { display: flex; align-items: center; gap: 12px; padding: 5px 0; color: var(--ink-2); font-size: .9em; }
+#shapekeyp .ks { width: 150px; flex: none; display: flex; justify-content: center; }
+#shapekeyp .sh, #shapekeyp .sb { cursor: default; }

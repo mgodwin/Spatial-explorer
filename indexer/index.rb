@@ -490,10 +490,21 @@ module Spatial
     # ivar types across the class body: @order = Order.find(...) anywhere => @order : Order
     def scan_ivars(node)
       types = {}
+      # constructor injection: `def initialize(gateway: PaymentGateway.new)` + `@gateway = gateway`
+      defaults = {}
+      stack = [node]
+      while (n = stack.pop)
+        if n.is_a?(Prism::OptionalKeywordParameterNode) || n.is_a?(Prism::OptionalParameterNode)
+          t = static_type(n.value)
+          defaults[n.name.to_s] = t.merge(conf: "default") if t
+        end
+        stack.concat(n.compact_child_nodes)
+      end
       stack = [node]
       while (n = stack.pop)
         if n.is_a?(Prism::InstanceVariableWriteNode) || n.is_a?(Prism::InstanceVariableOrWriteNode)
           t = static_type(n.value)
+          t ||= defaults[n.value.name.to_s] if n.value.is_a?(Prism::LocalVariableReadNode)
           types[n.name.to_s] ||= t if t
         end
         stack.concat(n.compact_child_nodes)
@@ -1129,6 +1140,12 @@ module Spatial
         end
       end
       if ent[:ar] || ent[:table]
+        if rt[:coll] && %w[<< push concat].include?(name)
+          # appending to a has_many association saves the record (when the owner is persisted)
+          sem = ActiveRecordDialect::PERSIST["save"] || {}
+          return add(base.merge(k: "WRITE", label: "#{ent[:name]}.#{name}", model: cls, table: ent[:table], persist: "append", sem: sem,
+                                attrs: [], conf: conf, lifecycle_events: ActiveRecordDialect.callback_events(%w[validation save create])))
+        end
         if (sem = ActiveRecordDialect::PERSIST[name])
           attrs = sem[:attrs] == :positional ? (args.first.is_a?(Prism::SymbolNode) ? [args.first.unescaped] : []) : kw_keys(args)
           kv = sem[:attrs] == :positional ? (attrs.any? && args[1] ? { attrs[0] => text(args[1], 80) } : {}) : kw_vals(args)
