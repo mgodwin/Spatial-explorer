@@ -308,3 +308,15 @@ on `Order` and marks `Order#mark_paid!` as affected (it persists an Order).
 10. **Value-level flow across methods**: connect parameter ports to the argument
     producers at call sites (the IR already has `uses` per call op), giving true
     interprocedural "follow this value".
+
+## Diff correctness: review blind spots (regression tests in test/unit/diff.test.mjs)
+
+| Blind spot | Fix |
+|---|---|
+| Changed arguments to the same call were invisible (method `sig` and call matching ignored args) | IR ops carry `args`; `sig` includes args; LCS-paired CALL/SPAWN with different args → `changed arguments` |
+| Changed value written to the same attribute | WRITE ops carry `kv` (attr → value expr); same model/op/attrs with different values → `changed written value` (sev 4) |
+| Edge dedup collapsed distinct port relationships | `web/core.js` `edgeKey` includes from/to ports and label |
+| PR canvas capped at 10 methods | `prSeed`: every method with a sev≥3 change, added or removed is seeded (limit 60, rest listed as overflow in the panel) |
+| Cyclic helper summaries depended on traversal order | `Idx.summary` is a BFS over the whole helper graph; only complete results are cached |
+
+`npm test` runs the unit tests and the noise stress test. Stress still PASSes; the three real Mastodon diffs show no new noise from argument comparison.

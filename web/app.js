@@ -10,6 +10,7 @@
 //   rendered LOD    ← projected screen size of that footprint (camera zoom)
 // so the focal method can show source while its neighbors show contracts and
 // the periphery shows names — foveated, not a scaled bitmap.
+import { dedupEdges, prSeed } from './core.js';
 import { highlightLine, esc } from './highlight.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -230,21 +231,21 @@ function edgesFor(d, rev) {
 }
 
 function computeEdges() {
-  const ekey = (e) => `${e.from}|${e.fp}|${e.to}|${e.tp}|${e.kind}`;
-  const byKey = new Map();
-  const add = (e, st) => { const k = `${e.from}|${e.to}|${e.kind}|${e.label || ''}`; if (!byKey.has(k)) byKey.set(k, { ...e, st }); else if (byKey.get(k).st !== st) byKey.get(k).st = 'same'; };
+  const pairs = [];
   if (!S.pr) {
-    for (const id of G.methods.keys()) for (const e of edgesFor(pm(id, S.head), S.head)) add(e, 'same');
+    for (const id of G.methods.keys()) for (const e of edgesFor(pm(id, S.head), S.head)) pairs.push([e, 'same']);
   } else {
     const H = [], B = [];
     for (const id of G.methods.keys()) { H.push(...edgesFor(pm(id, S.pr.head), S.pr.head)); B.push(...edgesFor(pm(id, S.pr.base), S.pr.base)); }
-    const sk = (e) => `${e.from}|${e.to}|${e.kind}`;
+    // op indexes shift between revisions, so before/after matching ignores ports
+    // but keeps the label (field names, call labels) to tell relationships apart
+    const sk = (e) => `${e.from}|${e.to}|${e.kind}|${e.label || ''}`;
     const hk = new Set(H.map(sk)), bk = new Set(B.map(sk));
-    if (S.view === 'before') B.forEach((e) => add(e, 'same'));
-    else if (S.view === 'after') H.forEach((e) => add(e, 'same'));
-    else { H.forEach((e) => add(e, bk.has(sk(e)) ? 'same' : 'added')); B.forEach((e) => { if (!hk.has(sk(e))) add(e, 'removed'); }); }
+    if (S.view === 'before') B.forEach((e) => pairs.push([e, 'same']));
+    else if (S.view === 'after') H.forEach((e) => pairs.push([e, 'same']));
+    else { H.forEach((e) => pairs.push([e, bk.has(sk(e)) ? 'same' : 'added'])); B.forEach((e) => { if (!hk.has(sk(e))) pairs.push([e, 'removed']); }); }
   }
-  return [...byKey.values()];
+  return dedupEdges(pairs);
 }
 
 // ----------------------------------------------------------- tiers & layout
@@ -1485,7 +1486,9 @@ async function openPR(base, head, { keep = false } = {}) {
   S.order = 0;
   $('#prview').hidden = false;
   // materialize: significant changes, their spawn/moved targets, affected consumers; nothing else
-  const ranked = Object.values(diff.methods).filter((d) => d.status !== 'moved').sort((a, b) => b.significance - a.significance).slice(0, 10);
+  const seed = prSeed(diff);
+  S.pr.overflow = seed.overflow;
+  const ranked = seed.methods.map((id) => diff.methods[id]);
   for (const d of ranked) {
     await revealMethod(d.id, { silent: true });
     // follow each change's new/removed execution path one hop, so it lands downstream of its cause

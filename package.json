@@ -1,1 +1,13 @@
-{"name":"spatial-explorer","version":"0.1.0","type":"module","private":true,"scripts":{"start":"node server/server.js"},"devDependencies":{"puppeteer-core":"^23.11.1"}}
+{
+  "name": "spatial-explorer",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test test/unit/ && node test/stress.mjs"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^23.11.1"
+  }
+}

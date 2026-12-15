@@ -565,7 +565,7 @@ module Spatial
 
     def op_sig(o)
       [o[:k], o[:label], o[:target], o[:field], (o[:guard] || []).map { |g| "#{@ops[g[0]][:label]}:#{g[1]}" }.join(","),
-       (o[:ctx] || []).join(",")].join("~")
+       (o[:ctx] || []).join(","), (o[:args] || []).join(","), (o[:kv] || {}).to_a.join(","), (o[:attrs] || []).join(","), o[:persist]].join("~")
     end
 
     def add(h)
@@ -974,11 +974,19 @@ module Spatial
       end
     end
 
+    def kw_vals(args)
+      args.each_with_object({}) do |a, h|
+        next unless a.is_a?(Prism::KeywordHashNode) || a.is_a?(Prism::HashNode)
+        a.elements.each { |e| h[e.key.unescaped] = text(e.value, 80) if e.is_a?(Prism::AssocNode) && e.key.is_a?(Prism::SymbolNode) }
+      end
+    end
+
     def classify_call(n, name, recv, args)
       loc = Spatial.loc(n)
       uses = (uses_of(recv) + args.flat_map { |a| uses_of(a) }).uniq
       expr = text(n, 160)
       base = { loc: loc, uses: uses, expr: expr, recv: recv ? text(recv, 50) : nil }
+      base[:args] = args.map { |a| text(a, 80) } unless args.empty?
 
       # raise / fail
       if !recv && %w[raise fail].include?(name)
@@ -1123,13 +1131,14 @@ module Spatial
       if ent[:ar] || ent[:table]
         if (sem = ActiveRecordDialect::PERSIST[name])
           attrs = sem[:attrs] == :positional ? (args.first.is_a?(Prism::SymbolNode) ? [args.first.unescaped] : []) : kw_keys(args)
+          kv = sem[:attrs] == :positional ? (attrs.any? && args[1] ? { attrs[0] => text(args[1], 80) } : {}) : kw_vals(args)
           return add(base.merge(k: "WRITE", label: "#{ent[:name]}#{rt[:cls] || rt[:coll] ? '.' : '#'}#{name}", model: cls, table: ent[:table],
-                                persist: name, sem: sem, attrs: attrs, conf: conf, bulk: !!sem[:bulk] || !!rt[:coll],
+                                persist: name, sem: sem, attrs: attrs, kv: kv, conf: conf, bulk: !!sem[:bulk] || !!rt[:coll],
                                 lifecycle_events: ActiveRecordDialect.callback_events(sem[:lifecycle])))
         end
         if name.end_with?("=") && !name.end_with?("==") && column?(cls, name)
           return add(base.merge(k: "WRITE", label: "#{ent[:name]}##{name}", model: cls, table: ent[:table], attrs: [name.delete_suffix("=")],
-                                dirty: true, conf: conf))
+                                kv: args.first ? { name.delete_suffix("=") => text(args.first, 80) } : {}, dirty: true, conf: conf))
         end
         if rt[:cls] || rt[:coll]
           q = ActiveRecordDialect::QUERY_ONE + ActiveRecordDialect::QUERY_MANY + ActiveRecordDialect::QUERY_SCALAR

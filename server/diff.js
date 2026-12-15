@@ -72,6 +72,14 @@ export function diffMethod(ma, mb, ia, ib) {
     changes.push({ cat: 'path', what: o.k === 'SPAWN' ? 'removed async path' : 'removed call', opBefore: o.i, before: o.label, target: o.target, sev: o.k === 'SPAWN' ? 4 : 2 });
   }
 
+  // same call, different arguments (LCS pairs ignore args, so compare them here)
+  for (const [x, y] of pairs) {
+    const a = A[x], b = B[y];
+    if (a.k !== 'CALL' && a.k !== 'SPAWN') continue;
+    const aa = (a.args || []).join(', '), ab = (b.args || []).join(', ');
+    if (aa !== ab) changes.push({ cat: a.k === 'SPAWN' ? 'async' : 'path', what: 'changed arguments', op: y, opBefore: x, label: b.label, target: b.target, before: aa, after: ab, sev: a.k === 'SPAWN' ? 3 : (b.unknown ? 2 : 3) });
+  }
+
   // guards
   const dA = A.filter((o) => o.k === 'DECIDE').map((o) => o.cond || o.label), dB = B.filter((o) => o.k === 'DECIDE').map((o) => o.cond || o.label);
   for (const o of B.filter((o) => o.k === 'DECIDE')) if (!dA.includes(o.cond || o.label)) changes.push({ cat: 'guard', what: 'new/changed condition', op: o.i, after: o.label, sev: 3 });
@@ -88,7 +96,13 @@ export function diffMethod(ma, mb, ia, ib) {
   const wA = A.filter((o) => o.k === 'WRITE' && o.state !== 'ivar'), wB = B.filter((o) => o.k === 'WRITE' && o.state !== 'ivar');
   for (const o of wB) {
     const same = wA.find((x) => x.model === o.model && x.persist === o.persist && (x.attrs || []).join() === (o.attrs || []).join());
-    if (same) continue;
+    if (same) {
+      const va = same.kv || {}, vb = o.kv || {};
+      const diffs = Object.keys({ ...va, ...vb }).filter((k) => va[k] !== vb[k]);
+      if (diffs.length) changes.push({ cat: 'db', what: 'changed written value', op: o.i, opBefore: same.i, label: o.label, model: o.model, attrs: diffs,
+        before: diffs.map((k) => `${k}: ${va[k] ?? '∅'}`).join(', '), after: diffs.map((k) => `${k}: ${vb[k] ?? '∅'}`).join(', '), sev: 4 });
+      continue;
+    }
     const prev = wA.find((x) => x.model === o.model && !wB.some((y) => y.persist === x.persist && y.model === x.model && (y.attrs || []).join() === (x.attrs || []).join()));
     const ch = { cat: 'db', what: prev ? 'changed write' : 'new write', op: o.i, opBefore: prev?.i, before: prev?.label, after: o.label, model: o.model, attrs: o.attrs, sev: 4 };
     if (prev?.sem && o.sem) {

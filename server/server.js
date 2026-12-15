@@ -157,39 +157,38 @@ class Idx {
   // Cached semantic summary: effects reached through this class's own helpers
   // (self-calls), so a public method's contract tells the truth about what it does
   // without expanding its private implementation. Calls to other classes stop the walk.
-  summary(mid, seen = new Set()) {
-    if (this._sum?.has(mid)) return this._sum.get(mid);
+  // Effects reached through same-class helpers, folded into the caller's contract.
+  // Computed as a full BFS over the helper graph (no partial results are cached
+  // mid-traversal), so cycles give complete, order-independent summaries.
+  summary(mid) {
     this._sum ||= new Map();
-    const m = this.methods.get(mid);
+    if (this._sum.has(mid)) return this._sum.get(mid);
     const out = { calls: [], writes: [], spawns: [], external: [], throws: [], emits: [], unknown: 0, helpers: [] };
-    if (!m || seen.has(mid)) return out;
-    seen.add(mid);
+    const m = this.methods.get(mid);
+    if (!m) return out;
     const own = new Set([m.owner, ...this.ancestors(m.owner)]);
-    for (const o of m.ops) {
-      if (o.k !== 'CALL' || !o.target || o.target === mid) continue;
-      const tOwner = o.target.replace(/[#.][^#.]+$/, '');
-      if (!own.has(tOwner)) continue;
-      const h = this.methods.get(o.target);
-      if (!h) continue;
-      out.helpers.push(o.target);
-      const via = `${o.target}`;
-      const add = (key, x) => out[key].push({ ...slimOp(x), via, viaOp: o.i });
+    const ownerOf = (t) => t.replace(/[#.][^#.]+$/, '');
+    const helperCalls = (x) => x.ops.filter((o) => o.k === 'CALL' && o.target && own.has(ownerOf(o.target)) && this.methods.has(o.target));
+    const seen = new Set([mid]);
+    const queue = [];
+    for (const o of helperCalls(m)) if (!seen.has(o.target)) { seen.add(o.target); queue.push([o.target, o.target, o.i]); }
+    while (queue.length) {
+      const [hid, via, viaOp] = queue.shift();
+      const h = this.methods.get(hid);
+      out.helpers.push(hid);
+      const add = (key, x) => out[key].push({ ...slimOp(x), via, viaOp, ...(hid !== via ? { through: hid } : {}) });
       for (const x of h.ops) {
         if (x.k === 'WRITE' && x.state !== 'ivar') add('writes', x);
         else if (x.k === 'SPAWN') add('spawns', x);
         else if (x.k === 'THROW') add('throws', x);
         else if (x.k === 'EMIT') add('emits', x);
         else if (x.k === 'CALL' && x.external) add('external', x);
-        else if (x.k === 'CALL' && x.target && !own.has(x.target.replace(/[#.][^#.]+$/, ''))) add('calls', x);
+        else if (x.k === 'CALL' && x.target && !own.has(ownerOf(x.target))) add('calls', x);
         else if (x.unknown) out.unknown++;
       }
-      const deeper = this.summary(o.target, seen);
-      for (const k of ['calls', 'writes', 'spawns', 'external', 'throws', 'emits']) for (const x of deeper[k]) out[k].push({ ...x, via, viaOp: o.i });
-      out.unknown += deeper.unknown;
-      out.helpers.push(...deeper.helpers);
+      for (const o of helperCalls(h)) if (!seen.has(o.target)) { seen.add(o.target); queue.push([o.target, via, viaOp]); }
     }
-    out.helpers = [...new Set(out.helpers)];
-    if (seen.size === 1 || true) this._sum.set(mid, out);
+    this._sum.set(mid, out);
     return out;
   }
 
@@ -383,7 +382,7 @@ function serveStatic(p, res) {
   fs.createReadStream(f).pipe(res);
 }
 
-export { getIndex, REPOS };
+export { getIndex, REPOS, Idx };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = +(process.env.PORT || 4173);
