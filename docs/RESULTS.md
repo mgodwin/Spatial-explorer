@@ -451,3 +451,8 @@ limits (constants), save-time lifecycle, named scopes, and IR usage counts. For
 AccountMigration it recovers all of Mark's hand-written rules (exists, alias required,
 not self, not again, 30-day cooldown). Missing: the "why it exists" paragraph (needs docs
 or an LLM grounded on these facts), and processes that use the concept.
+- Plain-language layer (server/explain.js, `/api/explain`): Claude Haiku 5.5 (`EXPLAIN_MODEL` to
+  override) reads the facts card + the concept's source + README head and returns
+  {summary, terms, example} via structured output, effort low. Lazy (on panel open), cached
+  per commit in .cache/explain/<repo>/<sha>/. It cannot add links or rules; the deterministic
+  card stays beneath it. Without credentials the panel says how to turn it on.

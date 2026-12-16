@@ -1690,7 +1690,19 @@ async function openMeaning(id) {
   S.meaning = { id, data: null };
   renderPanel();
   try { S.meaning.data = await api('meaning', { id }); } catch { S.meaning.data = { error: true }; }
+  if (S.meaning?.id !== id) return;
+  renderPanel();
+  if (!S.meaning.data?.id) return;
+  S.meaning.plain = 'loading';
+  try { S.meaning.plain = await api('explain', { id }); } catch { S.meaning.plain = { error: 'request failed' }; }
   if (S.meaning?.id === id) renderPanel();
+}
+function plainHTML(x) {
+  if (!x) return '';
+  if (x === 'loading') return `<div class="mplain muted">Writing a plain-language summary…</div>`;
+  if (x.error === 'no-credentials' || x.error === 'no-sdk') return `<div class="mplain muted">Plain-language summary is off: run <code>ant auth login</code> or set <code>ANTHROPIC_API_KEY</code>, then restart the server.</div>`;
+  if (x.error) return `<div class="mplain muted">No summary (${esc(x.error)}).</div>`;
+  return `<div class="mplain"><p>${esc(x.summary)}</p>${x.example ? `<p class="muted">e.g. ${esc(x.example)}</p>` : ''}${x.terms?.length ? `<div class="mterms">${x.terms.map((t) => `<div><b>${esc(t.term)}</b> ${esc(t.means)}</div>`).join('')}</div>` : ''}<div class="mby">Written by ${esc(String(x.model || 'Haiku'))} from the facts below${x.cached ? '' : ` · ${x.usage?.in || 0}+${x.usage?.out || 0} tokens`}</div></div>`;
 }
 function meaningPanel(p) {
   const { id, data: d } = S.meaning;
@@ -1706,6 +1718,7 @@ function meaningPanel(p) {
       <h3>${esc(d.id.split('::').pop())}</h3>
       <div class="muted">${d.kind === 'record' ? `stored record · <code>${esc(d.table)}</code>` : esc(d.kind || '')} · ${esc(d.file)}</div>
       ${d.about ? `<p class="mabout">${esc(d.about)}</p>` : ''}
+      ${plainHTML(S.meaning.plain)}
       ${sec('Connects', d.fields.filter((f) => f.link).map((f) => `<div class="mrow"><b>${esc(f.name)}</b> → ${ty(f.type)}</div>`).join('') + d.links.slice(0, 6).map((l) => `<div class="mrow"><span class="muted">${esc(l.kind.replace(/_/g, ' '))}</span> <b>${esc(l.name)}</b>${l.type ? ` → ${ty(l.type)}` : ''}</div>`).join(''))}
       ${sec('Holds', d.fields.filter((f) => !f.link).map((f) => `<span class="mchip">${esc(f.name)}${f.type ? ` <i>${esc(f.type)}</i>` : ''}</span>`).join(''))}
       ${sec('Rules', d.rules.map((r) => `<div class="mrule">${ln(r)}<div><div>${esc(r.text)}</div>${r.cond ? `<div class="muted">${esc(r.cond)}</div>` : ''}</div></div>`).join(''))}

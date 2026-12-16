@@ -9,5 +9,8 @@
   },
   "devDependencies": {
     "puppeteer-core": "^23.11.1"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0"
   }
 }

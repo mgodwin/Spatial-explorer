@@ -451,3 +451,7 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .meaning .mrule { display: grid; grid-template-columns: 2.2em 1fr; gap: 4px; margin: 0 0 7px; }
 .meaning .mline { font: 11px var(--mono, monospace); color: var(--ink-4); text-align: right; padding-top: 2px; }
 .meaning .msrc { margin-top: 16px; font-size: 11px; }
+.meaning .mplain { margin: 10px 0 4px; padding: 10px 12px; border-radius: 8px; background: var(--region); line-height: 1.45; }
+.meaning .mplain p { margin: 0 0 6px; }
+.meaning .mterms div { margin: 3px 0; font-size: 12.5px; }
+.meaning .mby { margin-top: 6px; font-size: 10.5px; color: var(--ink-4); }
