@@ -3,6 +3,7 @@
 // neighborhood queries, serves source text, and computes semantic diffs.
 import { buildStory } from './story.js';
 import { traceValue } from './trace.js';
+import { computeDomains } from './domains.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -320,6 +321,11 @@ async function handle(req, res) {
         (o.k === 'WRITE' ? writers : readers).push({ from: m.id, op: o.i, label: o.label, attrs: o.attrs });
       }
       return json(res, { name: t, columns: idx.data.tables[t] || [], models, writers, readers });
+    }
+    case '/api/domains': {
+      const idx = await getIndex(repo, rev);
+      idx._domains ||= computeDomains(idx);
+      return json(res, idx._domains);
     }
     case '/api/trace': {
       const idx = await getIndex(repo, rev);

@@ -325,6 +325,11 @@ function contractRows(d) {
 // changes which region a component sits in; it never adds or removes edges.
 const LENSES = {
   folders: null,
+  domain: {
+    label: 'Domain (coupling clusters)',
+    // deterministic groups from shared records, calls and jobs (server/domains.js)
+    of: (b) => (S.domains?.of[b.id] || [])[0] || (b.kind === 'table' ? 'db' : '(ungrouped)'),
+  },
   context: { label: 'Execution context', of: (b, e) => e?.lane || 'other' },
   namespace: { label: 'Namespace', of: (b) => (b.id.includes('::') ? b.id.split('::')[0] : '(top level)') },
   folders2: { label: 'Folders (nested)', of: (b, e) => (e?.files?.[0] || '').split('/').slice(0, -1).join('/') || '.' },
@@ -1629,8 +1634,14 @@ $('#lens').innerHTML = Object.entries(LENSES).map(([k, v]) => `<option value="${
 const savedTheme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 document.documentElement.dataset.theme = savedTheme;
 $('#theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('theme', t); };
+async function ensureDomains() {
+  if (S.lens !== 'domain' || S.domainsRepo === S.repo) return;
+  S.domains = await (await fetch(`/api/domains?repo=${encodeURIComponent(S.repo)}`)).json();
+  S.domainsRepo = S.repo;
+}
 $('#lens').onchange = async () => {
   S.lens = $('#lens').value;
+  await ensureDomains();
   if (S.lens === 'transaction') { // bring in after-commit callbacks so that region has its members
     const R = txnRoles(); let n = 0;
     for (const [id, r] of R) if (r.k === 'commit' && !G.methods.has(id) && n++ < 4) await revealMethod(id, { anchor: S.focus, dir: 1, silent: true });
@@ -1694,7 +1705,7 @@ async function boot() {
   S.dirs = info.dirs;
   $('#suggest').innerHTML = `<div class="muted">${esc(S.repo)} · ${info.stats.files} files · ${info.stats.entities} classes/modules · ${info.stats.methods} methods · ${info.stats.ops} IR ops · ${info.tables} tables (indexed in ${info.stats.ms} ms)</div>`;
   if (h.get('proj')) { S.projection = h.get('proj'); syncProjectionButtons(); }
-  if (h.get('lens')) { S.lens = h.get('lens'); $('#lens').value = S.lens; }
+  if (h.get('lens')) { S.lens = h.get('lens'); $('#lens').value = S.lens; await ensureDomains(); }
   if (h.get('pr')) {
     const [b, hd] = h.get('pr').split('..');
     S.view = h.get('view') || 'diff';
