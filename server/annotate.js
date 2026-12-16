@@ -21,7 +21,7 @@ import { meaning } from './meaning.js';
 import { cachedPrimerText } from './primer.js';
 
 const MODEL = process.env.EXPLAIN_MODEL || 'claude-opus-5-5'; // EXPLAIN_MODEL=claude-haiku-5-5 for the cheap tier
-const VERSION = 'a4';
+const VERSION = 'a5';
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
 let client = null, lastErr = '';
@@ -38,11 +38,11 @@ const str = (description) => ({ type: 'string', description });
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['headline', 'plain', 'explanation', 'inputs', 'outputs', 'conditions', 'async', 'concepts', 'evidence', 'unsure'],
+  required: ['headline', 'summary', 'detail', 'inputs', 'outputs', 'conditions', 'async', 'concepts', 'evidence', 'unsure'],
   properties: {
     headline: str('What this accomplishes for users of the product, 3 to 7 words, sentence case, in product language, never a paraphrase of the method name. E.g. "Move a user\'s followers to their new account".'),
-    plain: str('One sentence, at most 22 words, a non-technical person understands, using the primer\'s everyday words (e.g. "account", "server"). What happens, not how.'),
-    explanation: str('One short sentence, at most 20 words, for someone who has never seen this product: what changes in the world and why. No identifiers, no hedging.'),
+    summary: str('One sentence, at most 20 words, in the product\'s own words (use domain terms like "account" as plain words; do not define them). What happens, not how.'),
+    detail: str('Two to five short sentences for someone new to the product: what happens step by step in product terms, why it matters, and notable conditions or side effects. No code identifiers.'),
     inputs: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'role'], properties: { name: str('Parameter name as in code'), role: str('Its role in the domain, under 12 words') } } },
     outputs: { type: 'array', description: 'State changes, records written, return values, in plain words.', items: { type: 'object', additionalProperties: false, required: ['text', 'kind', 'line'], properties: { text: str('Under 14 words'), kind: { type: 'string', enum: ['state', 'record', 'return', 'job', 'external'] }, line: { type: 'integer', description: 'Source line number that shows it, 0 if none' } } } },
     conditions: { type: 'array', description: 'Important decisions, as "if X, then Y" in plain words.', items: { type: 'object', additionalProperties: false, required: ['text', 'line'], properties: { text: str('Under 18 words'), line: { type: 'integer' } } } },

@@ -1137,7 +1137,7 @@ function purposeHTML(d, lod) {
     ? `<div class="phead ann">${gloss(A.headline)}${annMark(A)}</div>`
     : `<div class="phead">${esc(P.headline.split(' · ')[0])}${P.inputs[0] ? ` <span class="pin">${esc(P.inputs[0].name)}</span>${ty(P.inputs[0])}` : ''}</div>`;
   if (lod === 'gist' && A) {
-    return `<div class="purpose gist">${head}<div class="pexpl">${gloss(A.plain || A.explanation)}</div></div>`; // purpose: headline + one plain sentence
+    return `<div class="purpose gist">${head}<div class="pexpl">${gloss(A.summary || A.plain || '')}</div></div>`; // tier 1: one sentence
   }
   if (lod === 'gist') {
     const names = P.steps.filter((x) => x.name).map((x) => esc(x.name));
@@ -1154,7 +1154,7 @@ function purposeHTML(d, lod) {
     const decs = P.steps.filter((x) => x.question).length;
     const ins = P.inputs.filter((x) => x.name !== 'options' || P.inputs.length === 1);
     const sec = (label, cls, items) => items.length ? `<div class="csec"><span class="clbl ${cls}">${label}</span><div>${items.slice(0, 4).map((e) => `<div class="pfx">${esc(e.text.replace(/^later: /, ''))}</div>`).join('')}${items.length > 4 ? `<div class="pfx more">+${items.length - 4}</div>` : ''}</div></div>` : '';
-    return `<div class="purpose contract">${head}${A ? `<div class="pexpl">${gloss(A.plain || '')}</div>` : ''}
+    return `<div class="purpose contract">${head}${A ? `<div class="pexpl">${gloss(A.summary || A.plain || '')}</div>` : ''}
       ${ins.length ? `<div class="csec"><span class="clbl in">takes</span><div>${ins.map((x) => `<div class="pfx">${esc(x.name)}${ty(x)}${role(x.name) ? `<span class="prole"> ${esc(role(x.name))}</span>` : ''}</div>`).join('')}</div></div>` : ''}
       ${sec('changes', 'write', now)}${sec('later', 'spawn', later)}${sec('calls out', 'ext', ext)}
       ${decs ? `<div class="pfx more">${decs} decision${decs > 1 ? 's' : ''} inside</div>` : ''}</div>`;
@@ -1175,9 +1175,8 @@ function purposeHTML(d, lod) {
     const fx = x.effects.slice(0, cap).map(fxRow).join('') + (x.effects.length > cap ? `<div class="pfx more">+${x.effects.length - cap} more</div>` : '');
     return `<div class="pstep"><span class="pn">${i + 1}</span><div><div class="pname">${esc(x.name || 'then')}${async ? '<span class="pasync">later</span>' : ''}</div>${fx}</div></div>`;
   }).join('');
-  const conds = A && full ? (A.conditions || []).slice(0, 4).map((c) => `<div class="pcond"><span class="pn dec">◇</span>${gloss(c.text)}</div>`).join('') : '';
-  const words = A && full && A.concepts?.length ? `<div class="pwords">${A.concepts.slice(0, 4).map((c) => `<div><b>${esc(c.name)}</b> ${gloss(c.means)}</div>`).join('')}</div>` : '';
-  return `<div class="purpose">${head}${A ? `<div class="pexpl">${gloss(A.plain || '')}</div><div class="pexpl tech">${gloss(A.explanation)}</div>${words}` : ''}${al ? `<div class="paliases">${al}</div>` : ''}${conds}${rows}${P.steps.length > 5 || P.more ? `<div class="pfx more">+${P.steps.length - 5 + P.more} more steps</div>` : ''}</div>`;
+  const conds = '';
+  return `<div class="purpose">${head}${A ? `<div class="pexpl">${gloss(A.detail || A.explanation || '')}</div>` : ''}${al ? `<div class="paliases">${al}</div>` : ''}${conds}${rows}${P.steps.length > 5 || P.more ? `<div class="pfx more">+${P.steps.length - 5 + P.more} more steps</div>` : ''}</div>`;
 }
 
 // Gist: the contract compressed to its few most consequential facts, in large type,
@@ -2107,16 +2106,26 @@ function glossary() {
   GLOSS = PRIMER.glossary.flatMap((g) => [g.term, ...(g.aka || [])].filter((w) => w && w.length > 2).map((w) => ({ w: w.toLowerCase(), g }))).sort((a, b) => b.w.length - a.w.length);
   return GLOSS;
 }
-// underline glossary words in summary text; hover gives the plain definition
+// underline glossary words in summary text; hover gives the plain definition. A term
+// you have hovered is "known" and is no longer underlined (remembered per repo).
+const knownKey = () => `spatial.known.${S.repo}`;
+const KNOWN = { set: null };
+const known = () => (KNOWN.set ||= new Set(JSON.parse(localStorage.getItem(knownKey()) || '[]')));
+document.addEventListener('mouseover', (ev) => {
+  const t = ev.target.closest?.('.gterm[data-term]');
+  if (!t || known().has(t.dataset.term)) return;
+  known().add(t.dataset.term);
+  localStorage.setItem(knownKey(), JSON.stringify([...known()]));
+});
 function gloss(text) {
   let h = esc(text);
   const G2 = glossary();
   if (!G2.length) return h;
-  const done = new Set();
+  const done = new Set(known());
   for (const { w, g } of G2) {
     if (done.has(g.term)) continue;
     const re = new RegExp(`\\b(${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}s?)\\b(?![^<]*>)`, 'i');
-    if (re.test(h)) { h = h.replace(re, `<span class="gterm" title="${esc(g.term)}: ${esc(g.plain)}"${g.model ? ` data-meaning="${esc(g.model)}"` : ''}>$1</span>`); done.add(g.term); }
+    if (re.test(h)) { h = h.replace(re, `<span class="gterm" data-term="${esc(g.term)}" title="${esc(g.term)}: ${esc(g.plain)}"${g.model ? ` data-meaning="${esc(g.model)}"` : ''}>$1</span>`); done.add(g.term); }
   }
   return h;
 }

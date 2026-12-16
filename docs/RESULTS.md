@@ -561,3 +561,9 @@ sentence; contract keeps that plus the static takes/changes/later; behavior adds
 domain explanation, conditions and the concepts it touches. Concept cards: name →
 glossary definition → plus the concept summary → plus an example. Zooming only reads
 caches; summaries are written when a card is opened or focused.
+Simplified (Mark: not "800 levels"): annotations are a headline (label at far zoom),
+a one-sentence **summary** in the product's own words (purpose and contract levels)
+and a 2–5 sentence **detail** (behavior level). No familiarity mode: domain words stay
+short and undefined in the text but are underlined; hovering one shows its plain
+definition and marks it known (per repo, in localStorage), after which it is no longer
+underlined anywhere.
