@@ -30,7 +30,11 @@ function loadRepos() {
     const [k, v] = pair.split('=');
     repos[k] = path.resolve(v);
   }
-  for (const [k, v] of Object.entries(repos)) repos[k] = path.resolve(ROOT, v);
+  for (const [k, v] of Object.entries(repos)) {
+    repos[k] = path.resolve(ROOT, v);
+    if (!fs.existsSync(repos[k])) { console.warn(`skipping repo ${k}: ${repos[k]} not found`); delete repos[k]; }
+  }
+  if (!Object.keys(repos).length) console.warn('no repos found: edit repos.json (see README)');
   return repos;
 }
 const REPOS = loadRepos();
