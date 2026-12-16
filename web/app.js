@@ -1212,7 +1212,7 @@ function renderMapLabels() {
     const [sx, sy] = toS(b.x + b.w / 2, b.y + b.h / 2);
     const st = S.pr ? (S.pr.entities[b.id] === 'added' ? 'st-added' : S.pr.classChanges[b.id] || b.members.some((m) => diffStatus(m)) ? 'st-changed' : '') : '';
     const pri = (S.focus === b.id || b.members.includes(S.focus)) ? 0 : st ? 1 : 2;
-    items.push({ id: b.id, sx, sy, t: b.id.split('::').pop(), k: 'c', pri, st });
+    items.push({ id: b.id, sx, sy, t: b.id.split('::').pop(), k: 'c', pri, st, bw: b.w * z, bh: b.h * z });
   }
   for (const m of G.methods.values()) {
     const b = G.boxes.get(m.cls);
@@ -1220,18 +1220,23 @@ function renderMapLabels() {
     if (pickLOD(m.w, m.tier, lodZ())[0] !== 'block') continue;
     const [sx, sy] = toS(m.x + m.w / 2, m.y + m.h / 2);
     const st = diffStatus(m.id);
-    items.push({ id: m.id, sx, sy, t: shortName(m.id), k: 'm', pri: S.focus === m.id ? 0 : st ? 1 : 3, st: st ? `st-${st}` : '' });
+    items.push({ id: m.id, sx, sy, t: shortName(m.id), k: 'm', pri: S.focus === m.id ? 0 : st ? 1 : 3, st: st ? `st-${st}` : '', bw: m.w * z, bh: m.h * z });
   }
   items.sort((a, b) => a.pri - b.pri);
   const placed = [], shown = new Set();
   let html = '';
   for (const it of items) {
     if (it.sx < -50 || it.sy < -20 || it.sx > vw + 50 || it.sy > vh + 20) continue;
-    const w = it.t.length * (it.k === 'c' ? 6.6 : 6.4) + 18, h = 20;
+    // a label stays inside its box: shrink to fit, and drop it when the box is too small
+    const natural = it.t.length * (it.k === 'c' ? 6.6 : 6.4);
+    const fs = Math.min(it.k === 'c' ? 11 : 10.5, ((it.bw - 10) / natural) * 11, it.bh * 0.6);
+    if (fs < 7 && it.pri > 0) continue;
+    it.fs = Math.max(fs, 7);
+    const w = Math.min(natural * it.fs / 11 + 8, it.bw), h = it.fs + 6;
     const r = { x0: it.sx - w / 2 - 3, x1: it.sx + w / 2 + 3, y0: it.sy - h / 2 - 2, y1: it.sy + h / 2 + 2 };
     if (placed.some((p) => p.x0 < r.x1 && r.x0 < p.x1 && p.y0 < r.y1 && r.y0 < p.y1)) continue;
     placed.push(r); shown.add(it.id);
-    html += `<div class="ml ${it.k === 'm' ? 'm' : ''} ${S.focus === it.id ? 'sel' : ''} ${it.st}" style="left:${it.sx}px;top:${it.sy}px">${esc(it.t)}</div>`;
+    html += `<div class="ml ${it.k === 'm' ? 'm' : ''} ${S.focus === it.id ? 'sel' : ''} ${it.st}" style="left:${it.sx}px;top:${it.sy}px;font-size:${it.fs}px;max-width:${Math.max(40, it.bw - 4)}px">${esc(it.t)}</div>`;
   }
   L.innerHTML = html;
   for (const b of G.boxes.values()) nodesEl.querySelector(`[data-node="${CSS.escape(b.id)}"]`)?.classList.toggle('labelled', shown.has(b.id));

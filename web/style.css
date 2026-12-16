@@ -66,10 +66,10 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 #world.anim { transition: transform .34s cubic-bezier(.2,.7,.2,1); }
 #labels { position: absolute; inset: 0; pointer-events: none; z-index: 4; transition: opacity .15s; }
-#labels .ml { position: absolute; transform: translate(-50%, -50%); font: 600 11px var(--sans); color: var(--ink); background: var(--surface); border: 1px solid var(--border-strong); padding: 2px 7px; border-radius: 5px; white-space: nowrap; box-shadow: var(--shadow); display: inline-flex; align-items: center; gap: 4px; }
+#labels .ml { position: absolute; transform: translate(-50%, -50%); font: 600 11px var(--sans); color: var(--ink); padding: 1px 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 #labels .ml.m { font: 500 10.5px var(--mono); color: var(--ink-2); border-color: var(--border); }
-#labels .ml.sel { border-color: var(--select); color: var(--select); }
-#labels .ml.st-changed { border-color: var(--chg); } #labels .ml.st-added { border-color: var(--add); } #labels .ml.st-removed { border-color: var(--rem); }
+#labels .ml.sel { color: var(--select); }
+#labels .ml.st-changed { color: var(--chg); } #labels .ml.st-added { color: var(--add); } #labels .ml.st-removed { color: var(--rem); }
 
 /* edges: constant on-screen weight regardless of zoom */
 #edges { position: absolute; left: -20000px; top: -20000px; width: 40000px; height: 40000px; overflow: visible; pointer-events: none; }
