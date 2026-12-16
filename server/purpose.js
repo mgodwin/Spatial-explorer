@@ -111,12 +111,19 @@ export function purpose(idx, mid) {
       const name = o.field.replace(/^@/, '');
       if (!rhs || seen.has(name) || rhs === name || /[{}]/.test(rhs) || rhs.length > 40) continue;
       seen.add(name);
-      aliases.push({ name: words(name), from: phrase(rhs), ...(guessType(idx, name) || {}) });
+      let t = null;
+      const am = /^(\w+)\.(\w+)$/.exec(rhs);
+      const pp = am && (meth.params || []).find((x) => x.name === am[1] && x.type);
+      if (pp) {
+        const a = (idx.entities.get(pp.type)?.rails?.associations || []).find((x) => x.name === am[2]);
+        if (a) t = { type: a.class_name || a.name.replace(/(^|_)(\w)/g, (_, __, c) => c.toUpperCase()), guess: 'callers' };
+      }
+      aliases.push({ name: words(name), from: phrase(rhs), ...(t || guessType(idx, name) || {}) });
     }
   };
   scan(m);
   if (/#call$|#perform$/.test(mid)) scan(idx.methods.get(mid.replace(/#\w+$/, '#initialize')));
-  const inputs = (m.params || []).map((p) => ({ name: words(p.name), ...(guessType(idx, p.name) || {}) }));
+  const inputs = (m.params || []).map((p) => ({ name: words(p.name), ...(p.type ? { type: p.type, guess: 'callers', from: p.type_from } : guessType(idx, p.name) || {}) }));
 
   // steps: each top-level helper block becomes a named step with its effects;
   // direct effects in the method body are steps of their own.

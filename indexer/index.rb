@@ -338,7 +338,7 @@ module Spatial
         add_def(node)
       when Prism::CallNode
         macro(node)
-        node.block&.body&.compact_child_nodes&.each { |c| visit(c) } if node.name == :included || node.name == :class_methods || node.name == :concerning
+        node.block&.body&.compact_child_nodes&.each { |c| visit(c) } if %i[included class_methods concerning with_options].include?(node.name)
       when Prism::StatementsNode
         node.body.each { |c| visit(c) }
       else
@@ -477,7 +477,7 @@ module Spatial
         m = @index.methods[id]
         MethodCompiler.new(@index, m, self, singleton).compile(node) if m && m[:loc][0] == node.location.start_line
       when Prism::CallNode
-        if node.block && %i[included class_methods concerning].include?(node.name)
+        if node.block && %i[included class_methods concerning with_options].include?(node.name)
           node.block.body&.compact_child_nodes&.each { |c| walk_decl(c) }
         end
       else

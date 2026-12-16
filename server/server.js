@@ -5,6 +5,7 @@ import { buildStory } from './story.js';
 import { purpose } from './purpose.js';
 import { meaning } from './meaning.js';
 import { explain } from './explain.js';
+import { inferArgTypes } from './argtypes.js';
 import { traceValue } from './trace.js';
 import { computeDomains } from './domains.js';
 import { entryPoints } from './entry.js';
@@ -94,6 +95,7 @@ class Idx {
     this.repo = repo; this.sha = sha; this.data = data;
     this.entities = new Map(data.entities.map((e) => [e.id, e]));
     this.methods = new Map(data.methods.map((m) => [m.id, m]));
+    this.argTypes = inferArgTypes(this);
     this.callers = new Map(); // target id -> [{from, op}]
     for (const m of data.methods) {
       for (const o of m.ops) {

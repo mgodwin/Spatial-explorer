@@ -188,6 +188,8 @@ async function openMethod(mid, { neighbors = true } = {}) {
     let n = 0;
     // own-class helpers are inlined in the story; reveal the components it reaches
     for (const t of storyTargets(d.story || [])) if (n++ < 8) await revealMethod(t, { anchor: mid, dir: 1, silent: true });
+    // the records it is handed (input types proven from what callers pass)
+    for (const t of new Set((d.ops || []).filter((o) => o.k === 'READ' && o.inferred === 'callers' && o.table).map((o) => o.table))) await revealBox('table', `table:${t}`, { anchor: mid });
     await showEntries(mid);
   }
   await relayout({ fit: true });
@@ -728,7 +730,7 @@ function renderLeafBox(b) {
   el.style.zIndex = 2;
   const [lod, fs] = pickLOD(b.w, 'stub', lodZ());
   el.style.fontSize = `${fs}px`;
-  m._fs = fs;
+  b._fs = fs;
   el.className = `card ${b.kind === 'table' ? 'table' : 'external'} lod-${lod} ${S.focus === b.id ? 'focus' : ''}`;
   const written = new Set(), read = new Set();
   for (const m of G.methods.keys()) for (const o of mData(m)?.ops || []) if (`table:${o.table}` === b.id) (o.k === 'WRITE' ? written : read).add(...(o.attrs?.length ? o.attrs : [o.attr || '*']));
@@ -809,13 +811,13 @@ function cardHTML(m, d, lod, st) {
 function purposeHTML(d, lod) {
   const P = d.purpose;
   if (!P) return '';
-  const ty = (x) => x.type ? `<span class="pty" data-meaning="${esc(x.type)}" title="What is this? (type guessed from the name)">${esc(x.type.split('::').pop())}${x.many ? 's' : ''}?</span>` : '';
+  const ty = (x) => x.type ? `<span class="pty${x.guess === 'callers' ? ' known' : ''}" data-meaning="${esc(x.type)}" title="${x.guess === 'callers' ? `What is this? (type from what callers pass: ${esc((x.from || []).join(', '))})` : 'What is this? (type guessed from the name)'}">${esc(x.type.split('::').pop())}${x.many ? 's' : ''}${x.guess === 'callers' ? '' : '?'}</span>` : '';
   const head = `<div class="phead">${esc(P.headline.split(' · ')[0])}${P.inputs[0] ? ` <span class="pin">${esc(P.inputs[0].name)}</span>${ty(P.inputs[0])}` : ''}</div>`;
   if (lod === 'gist') {
     const names = P.steps.filter((x) => x.name).map((x) => esc(x.name));
     return head + (names.length ? `<div class="psteps-g">${names.slice(0, 4).join(' <span class="parr">›</span> ')}${names.length > 4 ? ' …' : ''}</div>` : '');
   }
-  const al = P.aliases.slice(0, 3).map((a) => `<span class="pal"><b>${esc(a.name)}</b> = ${esc(a.from)}</span>`).join('');
+  const al = P.aliases.slice(0, 3).map((a) => `<span class="pal"><b>${esc(a.name)}</b>${ty(a)} = ${esc(a.from)}</span>`).join('');
   const fxRow = (e) => {
     const down = e.target && mData(e.target)?.purpose;
     const why = down ? down.steps.filter((x) => x.name).slice(0, 3).map((x) => x.name).join(', ') : '';

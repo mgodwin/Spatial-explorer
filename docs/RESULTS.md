@@ -456,3 +456,9 @@ or an LLM grounded on these facts), and processes that use the concept.
   {summary, terms, example} via structured output, effort low. Lazy (on panel open), cached
   per commit in .cache/explain/<repo>/<sha>/. It cannot add links or rules; the deterministic
   card stays beneath it. Without credentials the panel says how to turn it on.
+- Parameter types from callers (server/argtypes.js): when every readable caller builds an
+  argument the same way (`x.migrations.build`, `Model.find`, a variable assigned from one),
+  the parameter gets that model (`type_conf: 'callers'`) and its `param.assoc` reads become
+  READs of that table. Mastodon: 16 parameters typed, 15 reads resolved; MoveService#call
+  `migration` → AccountMigration from both callers. Also fixed: associations inside
+  `with_options` blocks (most of Account's) were not indexed.
