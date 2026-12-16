@@ -20,6 +20,7 @@ const stage = $('#stage'), world = $('#world'), nodesEl = $('#nodes'), lanesEl =
 
 // ------------------------------------------------------------------ state
 const S = {
+  detailZ: 0.55, // detail level: zooming in only magnifies; zooming out below it compresses. Alt/Option+scroll zooms semantically.
   repo: null, head: 'WORKTREE', base: null,
   pr: null,               // semantic diff payload
   view: 'diff',           // before | diff | after (PR mode)
@@ -521,6 +522,10 @@ const LODS = [['source', 82], ['expr', 64], ['flow', 46], ['contract', 34], ['gi
 const TIERCAP = { stub: 3, contract: 2, flow: 0, source: 0 };
 const NATIVE = { stub: 5, contract: 3, flow: 2, source: 0 };
 const BASEFS = 14, MINPX = 7.5, UPGRADEPX = 11.5;
+// Level of detail follows the camera only when zooming out (things too small to read
+// compress). Zooming in magnifies what is there; more detail is asked for explicitly
+// (Alt/Option+scroll, double-click, [ and ]).
+function lodZ() { return Math.min(S.cam.z, S.detailZ); }
 function pickLOD(w, tier, z) {
   for (let i = TIERCAP[tier]; i < LODS.length; i++) {
     const [lod, chars] = LODS[i];
@@ -640,7 +645,7 @@ function renderLeafBox(b) {
   const el = nodeEl(b.id, 'card');
   place(el, b);
   el.style.zIndex = 2;
-  const [lod, fs] = pickLOD(b.w, 'stub', S.cam.z);
+  const [lod, fs] = pickLOD(b.w, 'stub', lodZ());
   el.style.fontSize = `${fs}px`;
   m._fs = fs;
   el.className = `card ${b.kind === 'table' ? 'table' : 'external'} lod-${lod} ${S.focus === b.id ? 'focus' : ''}`;
@@ -673,7 +678,7 @@ function renderCard(m) {
   if (hide) return;
   place(el, m);
   el.style.zIndex = 3;
-  const [lod, fs] = pickLOD(m.w, m.tier, S.cam.z);
+  const [lod, fs] = pickLOD(m.w, m.tier, lodZ());
   const st = diffStatus(m.id);
   const ghost = S.pr && ((S.view === 'after' && st === 'removed') || (S.view === 'before' && st === 'added'));
   el.className = `card lod-${lod} ${S.trace ? (onTrace(m.id) ? 'on-trace' : 'off-trace') : ''} ${S.focus === m.id ? 'focus' : ''} ${m.pinned ? 'pinned' : ''} ${st ? 'st-' + st : ''} ${ghost ? 'ghost' : ''}`;
@@ -1023,7 +1028,7 @@ function drawEdges() {
     const dim = focusSet && !hl && G.methods.size > 6;
     const cls = `e ${e.kind} ${e.trace ? 'trace' : ''} ${e.st && e.st !== 'same' ? 'st-' + e.st : ''} ${bundle ? 'bundle' : ''} ${hl ? 'hl' : ''} ${dim ? 'dim' : ''}`;
     svg += `<path class="${cls}" d="${d}" marker-end="url(#arr)"><title>${esc(`${e.kind}: ${e.from} → ${e.to}${e.label ? ` (${e.label})` : ''}`)}</title></path>`;
-    if (e.label && (S.cam.z > 0.62 || (hl && drawn.length < 5)) && (e.kind === 'async' || e.kind === 'lifecycle' || e.kind === 'error' || (e.kind === 'write' && S.cam.z > 0.5) || (e.kind === 'data' && S.cam.z > 0.6) || e.trace) && !bundle) {
+    if (e.label && (lodZ() > 0.62 || (hl && drawn.length < 5)) && (e.kind === 'async' || e.kind === 'lifecycle' || e.kind === 'error' || (e.kind === 'write' && lodZ() > 0.5) || (e.kind === 'data' && lodZ() > 0.6) || e.trace) && !bundle) {
       labels.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, t: e.label, k: e.kind });
     }
   }
@@ -1101,9 +1106,9 @@ function onCamera() {
   renderMapLabels();
   scaleLaneLabels();
   // re-render only cards whose LOD or collapse state changed
-  const sig = [...G.methods.values()].map((m) => pickLOD(m.w || 1, m.tier || 'stub', S.cam.z)[0]).join() + [...G.boxes.values()].map(boxCollapsed).join();
+  const sig = [...G.methods.values()].map((m) => pickLOD(m.w || 1, m.tier || 'stub', lodZ())[0]).join() + [...G.boxes.values()].map(boxCollapsed).join();
   if (sig !== lastLOD) { lastLOD = sig; renderAll(); scheduleEdges(); }
-  else for (const m of G.methods.values()) { const el = nodesEl.querySelector(`[data-node="${CSS.escape(m.id)}"]`); if (el) el.style.fontSize = `${pickLOD(m.w, m.tier, S.cam.z)[1]}px`; }
+  else for (const m of G.methods.values()) { const el = nodesEl.querySelector(`[data-node="${CSS.escape(m.id)}"]`); if (el) el.style.fontSize = `${pickLOD(m.w, m.tier, lodZ())[1]}px`; }
   writeHashSoon();
 }
 
@@ -1126,7 +1131,7 @@ function renderMapLabels() {
   for (const m of G.methods.values()) {
     const b = G.boxes.get(m.cls);
     if (m.x == null || !b || boxCollapsed(b)) continue;
-    if (pickLOD(m.w, m.tier, z)[0] !== 'block') continue;
+    if (pickLOD(m.w, m.tier, lodZ())[0] !== 'block') continue;
     const [sx, sy] = toS(m.x + m.w / 2, m.y + m.h / 2);
     const st = diffStatus(m.id);
     items.push({ id: m.id, sx, sy, t: shortName(m.id), k: 'm', pri: S.focus === m.id ? 0 : st ? 1 : 3, st: st ? `st-${st}` : '' });
@@ -1198,12 +1203,17 @@ stage.addEventListener('wheel', (ev) => {
     if (!atTop && !atBot) return;
   }
   ev.preventDefault();
+  if (ev.altKey) { // semantic zoom: camera and detail move together
+    zoomAt(sx, sy, Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.012 : 0.0022)));
+    S.detailZ = S.cam.z;
+    return onCamera();
+  }
   if (ev.ctrlKey || ev.metaKey || !ev.deltaX && Math.abs(ev.deltaY) >= 50 && ev.deltaMode === 0 && !ev.shiftKey && Number.isInteger(ev.deltaY)) {
     // pinch (ctrlKey) or mouse wheel → zoom
     const f = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.012 : 0.0022));
     zoomAt(sx, sy, f);
     clearTimeout(zoomIdle);
-    zoomIdle = setTimeout(() => autoFocusUnderPointer(f > 1), 280);
+
   } else {
     S.cam.x -= ev.deltaX; S.cam.y -= ev.deltaY; onCamera();
   }
@@ -1690,6 +1700,7 @@ function writeHash() {
   if (S.focus) h.set('focus', S.focus);
   h.set('proj', S.projection);
   if (S.lens !== 'folders') h.set('lens', S.lens);
+  if (S.detailZ !== 0.55) h.set('d', S.detailZ.toFixed(2));
   h.set('cam', `${Math.round(S.cam.x)},${Math.round(S.cam.y)},${S.cam.z.toFixed(3)}`);
   history.replaceState(null, '', `#${h}`);
 }
@@ -1705,6 +1716,7 @@ async function boot() {
   S.dirs = info.dirs;
   $('#suggest').innerHTML = `<div class="muted">${esc(S.repo)} · ${info.stats.files} files · ${info.stats.entities} classes/modules · ${info.stats.methods} methods · ${info.stats.ops} IR ops · ${info.tables} tables (indexed in ${info.stats.ms} ms)</div>`;
   if (h.get('proj')) { S.projection = h.get('proj'); syncProjectionButtons(); }
+  if (h.get('d')) S.detailZ = +h.get('d');
   if (h.get('lens')) { S.lens = h.get('lens'); $('#lens').value = S.lens; await ensureDomains(); }
   if (h.get('pr')) {
     const [b, hd] = h.get('pr').split('..');

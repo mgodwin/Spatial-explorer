@@ -370,3 +370,17 @@ few borderline moves need judgment. That matches the hybrid plan: an LLM only na
 and moves borderline members, with results cached per commit. The names in
 `experiments/out/mastodon-groups.png` panel B were written by hand as a stand-in for that
 step.
+
+## Zoom: magnify vs. semantic zoom (Dec 16)
+
+Mark, after using the app: "I don't necessarily want to zoom and see more information
+always, sometimes want to zoom just to see an area of the chart more directly."
+
+The two are now separate:
+- Plain scroll or pinch only magnifies. Zooming out still compresses whatever becomes
+  too small to read.
+- Alt/Option+scroll is semantic zoom: the camera and the level of detail move together.
+- Double-click or `[` and `]` change the detail of one card.
+- Zooming no longer moves the focus by itself.
+
+The level of detail is `min(camera zoom, S.detailZ)`. Edge labels follow the same level.
