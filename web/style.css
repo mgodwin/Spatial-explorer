@@ -412,3 +412,5 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .tracing .fxb:not(.on-trace) { opacity: .35; }
 .lod-gist .fxb .nm { display: none; } .lod-gist .fxb { width: 1.4em; padding: 0; height: 1.4em; }
 .card .hd .fx { display: none; }
+.card .hd .entry { margin-left: .5em; padding: 0 .45em; border-radius: 4px; font-size: .78em; font-weight: 600; white-space: nowrap; background: var(--surface-2, #f1f1ee); color: var(--ink-2, #555); border: 1px solid var(--border, #ddd); }
+.card .hd .entry.k-http { font-family: var(--mono, ui-monospace, monospace); }

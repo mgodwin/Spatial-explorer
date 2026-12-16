@@ -161,6 +161,7 @@ async function openClass(cid, opts = {}) {
     }
     let n = 0;
     for (const [t, from] of callees) { if (n++ >= 8) break; await revealMethod(t, { anchor: from, dir: 1, silent: true }); }
+    if (pick[0]) await showEntries(pick[0]);
   }
   await relayout({ fit: !opts.keepCamera });
 }
@@ -170,6 +171,15 @@ function weight(c) {
   return p.writes.length * 3 + p.spawns.length * 4 + p.emits.length * 2 + p.external.length * 2 + p.calls.length + p.throws.length + (c.callers || 0) * 0.5 + Math.min(c.lines, 40) / 20 + (c.name === 'call' || c.name === 'perform' ? 5 : 0);
 }
 
+// Entry points: what reaches this code from outside (server/entry.js). Revealed
+// to the left of the target; long chains are summarized as one "via N" edge.
+async function showEntries(mid) {
+  const list = await (await fetch(`/api/entrypoints?repo=${encodeURIComponent(S.repo)}&id=${encodeURIComponent(mid)}`)).json().catch(() => []);
+  S.entries = { target: mid, list: list.slice(0, 5) };
+  for (const e of S.entries.list) if (!e.entry.endsWith('::lifecycle')) await revealMethod(e.entry, { anchor: mid, dir: -1, silent: true });
+}
+function entryLabel(id) { return S.entries?.list.find((e) => e.entry === id); }
+
 async function openMethod(mid, { neighbors = true } = {}) {
   await revealMethod(mid, { focus: true, silent: true });
   const d = pm(mid, headRev());
@@ -177,7 +187,7 @@ async function openMethod(mid, { neighbors = true } = {}) {
     let n = 0;
     // own-class helpers are inlined in the story; reveal the components it reaches
     for (const t of storyTargets(d.story || [])) if (n++ < 8) await revealMethod(t, { anchor: mid, dir: 1, silent: true });
-    for (const c of (d.callers || []).slice(0, 4)) if (!c.from.endsWith('::lifecycle')) await revealMethod(c.from, { anchor: mid, dir: -1, silent: true });
+    await showEntries(mid);
   }
   await relayout({ fit: true });
 }
@@ -247,6 +257,10 @@ function computeEdges() {
     if (S.view === 'before') B.forEach((e) => pairs.push([e, 'same']));
     else if (S.view === 'after') H.forEach((e) => pairs.push([e, 'same']));
     else { H.forEach((e) => pairs.push([e, bk.has(sk(e)) ? 'same' : 'added'])); B.forEach((e) => { if (!hk.has(sk(e))) pairs.push([e, 'removed']); }); }
+  }
+  if (S.entries && G.methods.has(S.entries.target)) for (const e of S.entries.list) {
+    if (!e.via.length || !G.methods.has(e.entry)) continue; // direct calls already have their edge
+    pairs.push([{ from: e.entry, fp: 'out', to: S.entries.target, tp: 'in', kind: e.async ? 'async' : 'invoke', label: `via ${e.via.map((v) => v.split(/[#.]/)[0].split('::').pop()).filter((v, i, a) => a.indexOf(v) === i).join(' › ')}` }, 'same']);
   }
   if (S.trace) for (const l of S.trace.links) if (G.methods.has(l.from) && G.methods.has(l.to)) pairs.push([{ ...l, trace: true }, 'same']);
   return dedupEdges(pairs);
@@ -711,8 +725,10 @@ function cardHTML(m, d, lod, st) {
   const lodLbl = { source: 'source', expr: '', flow: '', contract: '', gist: '', name: '', block: '' }[lod];
   const tools = lod === 'name' || lod === 'block' || lod === 'gist' ? '' :
     `<span class="tools"><span class="tool" data-act="lodm" title="Less detail here ( [ )">−</span><span class="tool" data-act="lodp" title="More detail here ( ] )">+</span><span class="tool" data-act="pin" title="Pin (P)">⌖</span><span class="tool" data-act="close" title="Remove from canvas">×</span></span>`;
-  const head = `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${d.visibility !== 'public' ? `<span class="vis">${d.visibility}</span>` : ''}${effects}${badge}${lodLbl ? `<span class="lod">${lodLbl}</span>` : ''}${tools}</div>`;
-  if (lod === 'block') return `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${effects}</div>`;
+  const ent = entryLabel(m.id)?.label;
+  const entChip = ent ? `<span class="entry k-${ent.kind}" title="${ent.convention ? 'route by Rails convention' : ''}">${esc(ent.text)}</span>` : '';
+  const head = `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${entChip}${d.visibility !== 'public' ? `<span class="vis">${d.visibility}</span>` : ''}${effects}${badge}${lodLbl ? `<span class="lod">${lodLbl}</span>` : ''}${tools}</div>`;
+  if (lod === 'block') return `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${entChip}</div>`;
   if (lod === 'name') return head;
   if (lod === 'gist') return head + `<div class="body">${storyCardHTML(m, d, 'gist')}</div>`;
   if (lod === 'contract') return head + `<div class="body">${storyCardHTML(m, d, 'contract')}</div>`;

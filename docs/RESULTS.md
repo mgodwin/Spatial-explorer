@@ -384,3 +384,22 @@ The two are now separate:
 - Zooming no longer moves the focus by itself.
 
 The level of detail is `min(camera zoom, S.detailZ)`. Edge labels follow the same level.
+
+## Entry points (Dec 16)
+
+Opening a method or a class now reveals what reaches it from outside, on its left.
+`server/entry.js` has a core that needs only the IR call graph. It walks callers backwards
+to roots: code nothing in the index calls, or a framework hook (a lifecycle callback).
+SPAWN edges are walked through, and entries reached across one are marked async (dashed).
+A chain longer than one call is drawn as a single "via A › B" edge.
+
+Framework adapters only label roots; they never change the walk. The Rails adapter maps
+controller actions to routes by resource convention (not read from routes.rb) and marks
+jobs. On Mastodon:
+- PostStatusService#call is reached from POST /api/v1/statuses, and from the scheduled
+  statuses scheduler through PublishScheduledStatusWorker (async).
+- RemoveStatusService#call is reached from DELETE /api/v1/statuses/:id and the reblog
+  route (both async through RemovalWorker), from the statuses cleanup scheduler, and from
+  inbound ActivityPub Delete and Undo.
+- Some roots (ActivityPub::Activity::*#perform) have no static caller because they are
+  reached by dynamic dispatch. They are shown as roots, not hidden.

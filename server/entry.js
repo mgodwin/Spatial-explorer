@@ -1,0 +1,57 @@
+// Entry points, language-agnostic core + framework adapters.
+//
+// Core (needs only the IR call graph): walk callers backwards from a method until
+// reaching a ROOT: code that nothing in the index calls (so it is invoked from
+// outside: a router, a CLI, a test, dynamic dispatch), or a hand-off edge the IR
+// already marks (lifecycle CALLBACK = framework hook). SPAWN edges are walked
+// through, and entries reached across one are marked async.
+// Adapters never change the walk; they only LABEL roots (e.g. an HTTP route).
+
+const owner = (mid) => mid.split(/[#.]/)[0];
+
+// ---- adapters -------------------------------------------------------------
+const snake = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase();
+const VERB = { index: 'GET', show: 'GET', new: 'GET', edit: 'GET', create: 'POST', update: 'PATCH', destroy: 'DELETE' };
+export const ADAPTERS = [
+  { // Rails: controller actions are routed by resource convention (not read from routes.rb)
+    name: 'rails',
+    label(idx, id) {
+      const e = idx.entities.get(owner(id));
+      const [cls, act] = id.split('#');
+      if (e?.lane === 'http' && cls.endsWith('Controller') && act) {
+        const base = '/' + cls.replace(/Controller$/, '').split('::').map(snake).join('/');
+        const member = ['show', 'edit', 'update', 'destroy'].includes(act);
+        const path = VERB[act] ? base + (member ? '/:id' : '') + (act === 'new' || act === 'edit' ? `/${act}` : '') : `${base}/${act}`;
+        return { kind: 'http', text: `${VERB[act] || ''} ${path}`.trim(), convention: true };
+      }
+      if (e?.lane === 'job' && /#perform$/.test(id)) return { kind: 'job', text: 'background job' };
+      if (e?.lane === 'mail') return { kind: 'mail', text: 'mailer' };
+      return null;
+    },
+  },
+];
+
+// ---- core -----------------------------------------------------------------
+export function entryPoints(idx, mid, { maxDepth = 8, max = 8 } = {}) {
+  const label = (id) => { for (const a of ADAPTERS) { const l = a.label(idx, id); if (l) return { ...l, adapter: a.name }; } return null; };
+  const out = [], seen = new Set([mid]);
+  let frontier = [{ id: mid, via: [], async: false }];
+  for (let d = 0; d < maxDepth && frontier.length && out.length < max; d++) {
+    const next = [];
+    for (const { id, via, async } of frontier) {
+      const cs = idx.callers.get(id) || [];
+      if (!cs.length) { if (d > 0) out.push({ entry: id, how: 'root', async, via: via.slice(1), label: label(id) }); continue; }
+      for (const c of cs) {
+        if (out.length >= max) break;
+        if (c.from.endsWith('::lifecycle')) { out.push({ entry: c.from, how: 'callback', async, event: c.event, via: [...via, id].slice(1), label: { kind: 'callback', text: `on ${c.event} of ${owner(c.from)}` } }); continue; }
+        if (seen.has(c.from)) continue;
+        seen.add(c.from);
+        // SPAWN is an async hand-off: keep walking to the origin, but remember it
+        next.push({ id: c.from, via: [...via, id], async: async || c.k === 'SPAWN' });
+      }
+    }
+    frontier = next;
+  }
+  // nearest first: direct entry points before long chains
+  return out.sort((a, b) => a.via.length - b.via.length);
+}
