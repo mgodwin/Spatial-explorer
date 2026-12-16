@@ -1,0 +1,23 @@
+import puppeteer from 'puppeteer-core';
+const q = process.argv[2] || 'MoveService'; const start = process.argv[3] || 'repo=mastodon&open=PostStatusService';
+const browser = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox'] });
+const page = await browser.newPage(); await page.setViewport({ width: 1400, height: 900 });
+const errs = []; page.on('pageerror', (e) => errs.push('pageerror ' + e.message)); page.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+await page.goto('http://localhost:4173/#' + start, { waitUntil: 'networkidle0' });
+await new Promise((r) => setTimeout(r, 1500));
+await page.click('#search'); await page.keyboard.type(q, { delay: 30 });
+await new Promise((r) => setTimeout(r, 800));
+const opts = await page.evaluate(() => [...document.querySelectorAll('#results *[data-i], #results li, #results .r')].slice(0, 5).map((e) => e.textContent.slice(0, 60)));
+console.log('results', JSON.stringify(opts));
+await page.keyboard.press('Enter');
+await new Promise((r) => setTimeout(r, 3000));
+const info = await page.evaluate((q) => {
+  const S = window.app.S, G = window.app.G;
+  const b = G.boxes.get(q); const el = document.querySelector(`[data-node="${q}"]`);
+  const r = el?.getBoundingClientRect();
+  return { cam: S.cam, focus: S.focus, box: b && { x: b.x, y: b.y, w: b.w, h: b.h, lane: b.lane, members: b.members }, rect: r && [r.x, r.y, r.width, r.height].map(Math.round), disp: el && getComputedStyle(el).display, boxes: G.boxes.size, edges: document.querySelectorAll('#edges path.e').length, svg: document.querySelector('#edges').getAttribute('style') };
+}, q);
+console.log(JSON.stringify(info));
+await page.screenshot({ path: '/tmp/search_' + start.replace(/[^a-z]/g, '').slice(-20) + '.png' });
+console.log(errs.join('\n') || 'no errors');
+await browser.close();

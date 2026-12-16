@@ -175,7 +175,7 @@ function weight(c) {
 // Entry points: what reaches this code from outside (server/entry.js). Revealed
 // to the left of the target; long chains are summarized as one "via N" edge.
 async function showEntries(mid) {
-  const list = await (await fetch(`/api/entrypoints?repo=${encodeURIComponent(S.repo)}&id=${encodeURIComponent(mid)}`)).json().catch(() => []);
+  const list = await fetch(`/api/entrypoints?repo=${encodeURIComponent(S.repo)}&id=${encodeURIComponent(mid)}`).then((r) => (r.ok ? r.json() : [])).catch(() => []);
   S.entries = { target: mid, list: list.slice(0, 6) };
   for (const e of S.entries.list) if (!e.entry.endsWith('::lifecycle')) await revealMethod(e.entry, { anchor: mid, dir: -1, silent: true });
 }
@@ -1772,7 +1772,8 @@ document.documentElement.dataset.theme = savedTheme;
 $('#theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('theme', t); };
 async function ensureDomains() {
   if (S.lens !== 'domain' || S.domainsRepo === S.repo) return;
-  S.domains = await (await fetch(`/api/domains?repo=${encodeURIComponent(S.repo)}`)).json();
+  S.domains = await fetch(`/api/domains?repo=${encodeURIComponent(S.repo)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!S.domains) { toast('Domain grouping needs a server restart (node server/server.js)'); S.domains = { of: {} }; }
   S.domainsRepo = S.repo;
 }
 $('#lens').onchange = async () => {

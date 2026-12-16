@@ -87,7 +87,7 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 #edges .e.st-added { stroke: var(--add) !important; stroke-width: 2.2; opacity: 1; }
 #edges .e.st-removed { stroke: var(--rem) !important; stroke-dasharray: 4 4; opacity: .85; }
 #edges .e.hl { stroke-width: 2; opacity: 1; }
-#edges .e.dim { opacity: .14; }
+#edges .e.dim { opacity: .4; }
 #edges .elabel { font-family: var(--sans); font-weight: 600; fill: var(--ink-2); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
 #edges .elabel.async { fill: var(--c-async); } #edges .elabel.lifecycle { fill: var(--c-lifecycle); } #edges .elabel.data { fill: var(--c-data); } #edges .elabel.error { fill: var(--c-error); }
 @keyframes flow { to { stroke-dashoffset: -20; } }
