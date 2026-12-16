@@ -1258,32 +1258,42 @@ function renderMapLabels() {
 // IDE-style breadcrumbs for whatever is at the center of the view, as deep as the
 // zoom level makes meaningful: folders far out, then file, class, method up close.
 function updateCrumbs() {
+  // A level is added only once you are "inside" it: its region covers most of the
+  // screen. Zooming a little does not change the breadcrumb.
   const el = $('#crumbs');
   if (!G.boxes.size) { el.style.display = 'none'; return; }
-  const vw = stage.clientWidth - ($('#panel').hidden ? 0 : 380), vh = stage.clientHeight;
-  const cx = (vw / 2 - S.cam.x) / S.cam.z, cy = (vh / 2 - S.cam.y) / S.cam.z;
-  let best = null, bd = Infinity;
-  for (const b of G.boxes.values()) {
-    if (b.x == null || b.kind !== 'class') continue;
-    const dx = Math.max(b.x - cx, 0, cx - b.x - b.w), dy = Math.max(b.y - cy, 0, cy - b.y - b.h);
-    const d = Math.hypot(dx, dy);
-    if (d < bd) { bd = d; best = b; }
+  const z = S.cam.z, vw = stage.clientWidth - ($('#panel').hidden ? 0 : 380), vh = stage.clientHeight;
+  const V = { x0: -S.cam.x / z, y0: -S.cam.y / z, x1: (vw - S.cam.x) / z, y1: (vh - S.cam.y) / z };
+  const va = (V.x1 - V.x0) * (V.y1 - V.y0);
+  const cov = (r) => Math.max(0, Math.min(V.x1, r.x + r.w) - Math.max(V.x0, r.x)) * Math.max(0, Math.min(V.y1, r.y + r.h) - Math.max(V.y0, r.y)) / va;
+  const IN = 0.6;
+  const parts = [S.repo];
+  const lanes = (S.laneRects || []).filter((r) => r.lane !== 'db' && r.lane !== 'external');
+  if (S.lens === 'folders') {
+    const pre = new Map(); // every folder prefix -> union of its lanes
+    for (const r of lanes) {
+      const ps = r.lane.split('/');
+      for (let i = 1; i <= ps.length; i++) {
+        const k = ps.slice(0, i).join('/'); const u = pre.get(k);
+        pre.set(k, u ? { x: Math.min(u.x, r.x), y: Math.min(u.y, r.y), w: Math.max(u.x + u.w, r.x + r.w) - Math.min(u.x, r.x), h: Math.max(u.y + u.h, r.y + r.h) - Math.min(u.y, r.y) } : { x: r.x, y: r.y, w: r.w, h: r.h });
+      }
+    }
+    let deep = '';
+    for (const [k, r] of pre) if (cov(r) >= IN && k.length > deep.length) deep = k;
+    if (deep) parts.push(...deep.split('/'));
+  } else {
+    const l = lanes.find((r) => cov(r) >= IN);
+    if (l) parts.push(laneName(l.lane));
   }
-  if (!best) { el.style.display = 'none'; return; }
-  const e = eData(best.id);
-  const file = e?.files?.[0] || '';
-  // breadcrumbs follow the active grouping lens
-  const parts = S.lens === 'folders' ? file.split('/') : [laneName(best.lane), file.split('/').pop()];
   const crumbs = parts.map((p) => `<span>${esc(p)}</span>`);
   let tail = '';
-  if (S.cam.z >= 0.2) tail += ` › <b>${esc(best.id)}</b>`;
-  if (S.cam.z >= 0.45) {
-    let mm = null, md = Infinity;
-    for (const mid of best.members) { const m = G.methods.get(mid); const d = Math.abs(m.y + m.h / 2 - cy); if (d < md) { md = d; mm = m; } }
-    if (mm) tail += ` › <b>${esc(shortName(mm.id))}</b>`;
+  const cls = [...G.boxes.values()].find((b) => b.kind === 'class' && b.x != null && cov(b) >= IN * 0.8);
+  if (cls) {
+    tail += ` › <b>${esc(cls.id)}</b>`;
+    const m = cls.members.map((id) => G.methods.get(id)).find((m) => m && cov(m) >= IN * 0.8);
+    if (m) tail += ` › <b>${esc(shortName(m.id))}</b>`;
   }
-  const depth = S.cam.z >= 0.2 ? parts.length : S.cam.z >= 0.1 ? parts.length - 1 : Math.max(1, parts.length - 2);
-  el.innerHTML = crumbs.slice(0, depth).join(' / ') + tail;
+  el.innerHTML = crumbs.join(' / ') + tail;
   el.style.display = 'block';
 }
 
