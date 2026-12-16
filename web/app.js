@@ -431,7 +431,8 @@ const ROWGAP = 90, BANDGAP = 40, BANDPAD = 24, CELLGAP = 24;
 // Lenses whose groups are peers (domains) use vertical bands under top-down layers;
 // lenses with a natural top-to-bottom order (execution context, folders as a tree,
 // transaction boundary) stack their groups as rows.
-function isVertical() { return S.lens === 'domain'; }
+function isVertical() { return S.orient ? S.orient === 'v' : S.lens === 'domain'; }
+function syncOrient() { const b = $('#orient'); if (b) { b.textContent = isVertical() ? '↓ Top-down' : '→ Left-right'; b.title = 'Layout direction (O)'; } }
 function layoutVertical(boxes, cols) {
   const lanes = [...new Set(boxes.map((b) => b.lane))].sort(laneOrder);
   const cell = groupBy(boxes, (b) => `${b.lane}|${b.col}`);
@@ -1753,6 +1754,8 @@ lanesEl.addEventListener('pointerdown', (ev) => {
   if (S.folded.has(p)) S.folded.delete(p); else S.folded.add(p);
   relayout({ anchor: S.focus });
 });
+$('#orient').onclick = () => { S.orient = isVertical() ? 'h' : 'v'; syncOrient(); relayout({ anchor: S.focus }); };
+document.addEventListener('keydown', (e) => { if ((e.key === 'o' || e.key === 'O') && !e.target.closest('input,select,textarea')) $('#orient').click(); });
 $('#lens').innerHTML = Object.entries(LENSES).map(([k, v]) => `<option value="${k}">Group: ${v.label}</option>`).join('');
 const savedTheme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 document.documentElement.dataset.theme = savedTheme;
@@ -1763,7 +1766,7 @@ async function ensureDomains() {
   S.domainsRepo = S.repo;
 }
 $('#lens').onchange = async () => {
-  S.lens = $('#lens').value;
+  S.lens = $('#lens').value; syncOrient();
   await ensureDomains();
   if (S.lens === 'transaction') { // bring in after-commit callbacks so that region has its members
     const R = txnRoles(); let n = 0;
@@ -1813,6 +1816,7 @@ function writeHash() {
   if (S.focus) h.set('focus', S.focus);
   h.set('proj', S.projection);
   if (S.lens !== 'folders') h.set('lens', S.lens);
+  if (S.orient) h.set('orient', S.orient);
   if (S.detailZ !== 0.55) h.set('d', S.detailZ.toFixed(2));
   h.set('cam', `${Math.round(S.cam.x)},${Math.round(S.cam.y)},${S.cam.z.toFixed(3)}`);
   history.replaceState(null, '', `#${h}`);
@@ -1830,7 +1834,9 @@ async function boot() {
   $('#suggest').innerHTML = `<div class="muted">${esc(S.repo)} · ${info.stats.files} files · ${info.stats.entities} classes/modules · ${info.stats.methods} methods · ${info.stats.ops} IR ops · ${info.tables} tables (indexed in ${info.stats.ms} ms)</div>`;
   if (h.get('proj')) { S.projection = h.get('proj'); syncProjectionButtons(); }
   if (h.get('d')) S.detailZ = +h.get('d');
+  if (h.get('orient')) S.orient = h.get('orient');
   if (h.get('lens')) { S.lens = h.get('lens'); $('#lens').value = S.lens; await ensureDomains(); }
+  syncOrient();
   if (h.get('pr')) {
     const [b, hd] = h.get('pr').split('..');
     S.view = h.get('view') || 'diff';
