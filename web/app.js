@@ -978,9 +978,11 @@ function anchor(nodeId, port, side) {
 }
 
 function drawEdges() {
-  const allow = PROJ[S.projection];
+  const allow = PROJ.execution;
   const focusSet = S.focus ? new Set([S.focus, ...(G.boxes.get(S.focus)?.members || [])]) : null;
-  const vis = EDGES.filter((e) => e.trace || (!S.trace && allow.has(e.kind)) || (S.trace && allow.has(e.kind)));
+  // execution arrows always; data, state and error arrows only for the focused card
+  const near = (e) => focusSet && (focusSet.has(e.from) || focusSet.has(e.to));
+  const vis = EDGES.filter((e) => e.trace || allow.has(e.kind) || (near(e) && PROJ.all.has(e.kind)));
   // bundle edges whose endpoints are both inside collapsed classes
   const drawn = [];
   const bundles = new Map();
