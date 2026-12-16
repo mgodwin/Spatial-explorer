@@ -417,3 +417,13 @@ what they call, down to models and external systems. The active lens's groups ar
 vertical bands across those rows. Depth comes from the call graph, so this is not
 Rails-specific. Edges leave a card from the bottom and enter the next card from the top.
 `S.vertical = false` restores the old left-to-right layout.
+- Follow-up from Mark: background jobs belong at the bottom of the stack and HTTP at the
+  top, and folders should stack like a file tree. Now each lens picks its orientation.
+  Execution context, folders and transaction stack their groups as rows. Execution
+  context runs from HTTP at the top down to background jobs at the bottom. The domain
+  lens keeps vertical bands. Clicking a folder name collapses that folder into one
+  compact row of class chips; edges still attach to the chips.
+- Rendering fixes: the dot grid no longer turns into a gray wash when zoomed far out,
+  and route chips no longer squeeze out the method name.
+- `test/interact.mjs` drives the app with real wheel, drag and click events, and reports
+  page errors and average frame time (about 16 ms per frame while zooming on Mastodon).

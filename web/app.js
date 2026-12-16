@@ -20,7 +20,6 @@ const stage = $('#stage'), world = $('#world'), nodesEl = $('#nodes'), lanesEl =
 
 // ------------------------------------------------------------------ state
 const S = {
-  vertical: true, // top-down layers by call depth; groups are vertical bands
   detailZ: 0.55, // detail level: zooming in only magnifies; zooming out below it compresses. Alt/Option+scroll zooms semantically.
   repo: null, head: 'WORKTREE', base: null,
   pr: null,               // semantic diff payload
@@ -84,9 +83,10 @@ async function loadMethodAllRevs(id) { await Promise.all(revs().map((r) => load(
 async function loadEntityAllRevs(id) { await Promise.all(revs().map((r) => load('e', id, r))); }
 
 // ------------------------------------------------------------- graph model
-const LANES = [
-  ['http', 'HTTP requests'], ['job', 'Background jobs'], ['mail', 'Mailers'], ['service', 'Services'], ['model', 'Domain models'],
-  ['view', 'Presentation'], ['lib', 'Library'], ['app', 'Application'], ['other', 'Other'], ['config', 'Config'], ['db', 'Database'], ['external', 'External systems'],
+const LANES = [ // top to bottom: the request on top, background work at the bottom
+  ['http', 'HTTP requests'], ['view', 'Presentation'], ['service', 'Services'], ['model', 'Domain models'],
+  ['app', 'Supporting code (app/lib)'], ['lib', 'Library'], ['other', 'Other'], ['config', 'Config'], ['mail', 'Mailers'],
+  ['db', 'Database'], ['external', 'External systems'], ['job', 'Background jobs'],
 ];
 const laneIndex = (l) => { const i = LANES.findIndex((x) => x[0] === l); return i < 0 ? LANES.findIndex((x) => x[0] === 'other') : i; };
 
@@ -428,6 +428,10 @@ const COLGAP = 150, LANEGAP = 46, LANEPAD = 44, STACKGAP = 26, CLSPAD = 10, CLSH
 // call, down to data and external systems); groups of the active lens are
 // vertical bands across those rows. Generic: depth comes from the call graph.
 const ROWGAP = 90, BANDGAP = 40, BANDPAD = 24, CELLGAP = 24;
+// Lenses whose groups are peers (domains) use vertical bands under top-down layers;
+// lenses with a natural top-to-bottom order (execution context, folders as a tree,
+// transaction boundary) stack their groups as rows.
+function isVertical() { return S.lens === 'domain'; }
 function layoutVertical(boxes, cols) {
   const lanes = [...new Set(boxes.map((b) => b.lane))].sort(laneOrder);
   const cell = groupBy(boxes, (b) => `${b.lane}|${b.col}`);
@@ -483,8 +487,19 @@ function layout(edges) {
   // columns and lanes, in stable order
   const boxes = [...G.boxes.values()].sort((a, b) => a.order - b.order);
   for (const b of boxes) b.lane = laneOf(b);
+  // folder tree: a collapsed folder becomes one compact row of class chips
+  for (const b of boxes) {
+    b.folded = false;
+    if (S.lens !== 'folders' || !S.folded?.size) continue;
+    const parts = b.lane.split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const pre = parts.slice(0, i).join('/');
+      if (S.folded.has(pre)) { b.lane = pre; b.folded = true; break; }
+    }
+    if (b.folded && b.kind === 'class') { b.w = 170; b.h = 34; }
+  }
   const cols = [...new Set(boxes.map((b) => b.col))].sort((a, b) => a - b);
-  if (S.vertical) return layoutVertical(boxes, cols);
+  if (isVertical()) return layoutVertical(boxes, cols);
   // a tall (lane, column) stack wraps into sub-columns so fan-outs stay compact
   const cell = groupBy(boxes, (b) => `${b.lane}|${b.col}`);
   const colW = new Map(cols.map((c) => [c, 0]));
@@ -564,7 +579,8 @@ function applyCamera() {
   if (mk) { const s = 7 / S.cam.z; mk.setAttribute('markerWidth', s); mk.setAttribute('markerHeight', s); }
   world.style.transform = `translate(${S.cam.x}px, ${S.cam.y}px) scale(${S.cam.z})` + (S.explode ? explodeTilt() : '');
   $('#zoomlbl').textContent = `${Math.round(S.cam.z * 100)}%`;
-  stage.style.backgroundSize = `${24 * S.cam.z}px ${24 * S.cam.z}px`;
+  let g = 24 * S.cam.z; while (g < 14) g *= 4; // keep grid dots apart when zoomed out
+  stage.style.backgroundSize = `${g}px ${g}px`;
   stage.style.backgroundPosition = `${S.cam.x}px ${S.cam.y}px`;
 }
 
@@ -598,7 +614,8 @@ function renderAll() {
     el.className = `lane ${S.lens === 'context' || r.lane === 'db' || r.lane === 'external' ? r.lane : 'other'}`;
     el.dataset.path = r.lane;
     Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
-    el.innerHTML = `<div class="lname">${esc(laneName(r.lane))}</div>`;
+    const fold = S.lens === 'folders' ? `<span class="fold">${S.folded?.has(r.lane) ? '▸' : '▾'}</span>` : '';
+    el.innerHTML = `<div class="lname" data-fold="${esc(r.lane)}">${fold}${esc(laneName(r.lane))}</div>`;
     lanesEl.appendChild(el);
   }
   if (S.lens === 'folders') renderFolderFrames();
@@ -610,7 +627,7 @@ function renderAll() {
 }
 function scaleLaneLabels() {
   const s = Math.max(1, Math.min(6, 1 / S.cam.z));
-  for (const el of $$('.lane .lname', lanesEl)) { el.style.transform = `scale(${s})`; if (S.vertical) { el.style.maxWidth = `${el.parentElement.offsetWidth / s - 24}px`; el.style.overflow = 'hidden'; el.style.textOverflow = 'ellipsis'; el.style.whiteSpace = 'nowrap'; el.style.display = 'block'; } }
+  for (const el of $$('.lane .lname', lanesEl)) { el.style.transform = `scale(${s})`; if (isVertical()) { el.style.maxWidth = `${el.parentElement.offsetWidth / s - 24}px`; el.style.overflow = 'hidden'; el.style.textOverflow = 'ellipsis'; el.style.whiteSpace = 'nowrap'; el.style.display = 'block'; } }
   // folder lens: deep folder names fade out as you zoom out, enclosing folders fade in
   // label the smallest folder regions that are still big enough to read on screen;
   // as you zoom out, children get too small and their enclosing folder takes over
@@ -618,7 +635,7 @@ function scaleLaneLabels() {
     const MIN = 110;
     const labeled = [];
     for (const el of $$('.lane', lanesEl)) {
-      const on = el.offsetHeight * S.cam.z >= MIN;
+      const on = el.offsetHeight * S.cam.z >= MIN || S.folded?.has(el.dataset.path);
       el.querySelector('.lname').style.opacity = on ? 1 : 0;
       if (on) labeled.push(el.dataset.path);
     }
@@ -659,7 +676,7 @@ function renderFolderFrames() {
     el.dataset.path = pre;
     Object.assign(el.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
     const n = S.dirs?.[pre];
-    el.innerHTML = `<div class="fname">${esc(pre)}/${n ? `  · ${n} files` : ''}</div>`;
+    el.innerHTML = `<div class="fname" data-fold="${esc(pre)}"><span class="fold">▾</span>${esc(pre)}/${n ? `  · ${n} files` : ''}</div>`;
     lanesEl.insertBefore(el, lanesEl.firstChild);
   }
 }
@@ -671,7 +688,7 @@ function nodeEl(id, cls) {
 }
 function place(el, n) { Object.assign(el.style, { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }); }
 
-function boxCollapsed(b) { return b.kind === 'class' && (b.w * S.cam.z < 95 || S.cam.z < 0.2); }
+function boxCollapsed(b) { return b.kind === 'class' && (b.folded || b.w * S.cam.z < 95 || S.cam.z < 0.2); }
 
 function renderBox(b) {
   if (b.kind !== 'class') return renderLeafBox(b);
@@ -1066,7 +1083,7 @@ function drawEdges() {
       const by = b.y, bulge = 26 + Math.min(60, Math.abs(by - a.y) / 6);
       d = `M${a.x},${a.y} C${a.x + bulge},${a.y} ${bx + bulge},${by} ${bx + 2},${by}`;
     }
-    else if (S.vertical) {
+    else if (isVertical()) {
       // top-down: leave the bottom of the caller, enter the top of the callee
       const ra = (a.collapsed && G.boxes.get(a.collapsed)) || nodeRect(e.from), rb = (b.collapsed && G.boxes.get(b.collapsed)) || nodeRect(e.to);
       const ax = ra.x + ra.w / 2, ay = ra.y + ra.h, bx = rb.x + rb.w / 2, by = rb.y;
@@ -1709,6 +1726,16 @@ $('#projection').onclick = async (e) => {
   }
   relayout({ anchor: S.focus });
 };
+// click a folder name to collapse or expand it, like a file tree
+lanesEl.addEventListener('pointerdown', (ev) => {
+  const t = ev.target.closest('[data-fold]');
+  if (!t || S.lens !== 'folders') return;
+  ev.stopPropagation(); ev.preventDefault();
+  S.folded ||= new Set();
+  const p = t.dataset.fold;
+  if (S.folded.has(p)) S.folded.delete(p); else S.folded.add(p);
+  relayout({ anchor: S.focus });
+});
 $('#lens').innerHTML = Object.entries(LENSES).map(([k, v]) => `<option value="${k}">Group: ${v.label}</option>`).join('');
 const savedTheme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 document.documentElement.dataset.theme = savedTheme;
