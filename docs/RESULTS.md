@@ -383,7 +383,7 @@ The two are now separate:
 - Double-click or `[` and `]` change the detail of one card.
 - Zooming no longer moves the focus by itself.
 
-The level of detail is `min(camera zoom, S.detailZ)`. Edge labels follow the same level.
+The level of detail is `min(camera zoom, max(S.detailZ, camera zoom / 3))`. Detail may lag magnification, but by no more than 3x, because far past that a card is just a big empty shape (Mark: "if you zoom in too far the box goes empty"). Edge labels follow the same level.
 
 ## Entry points (Dec 16)
 

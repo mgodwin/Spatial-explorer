@@ -594,7 +594,9 @@ const BASEFS = 14, MINPX = 7.5, UPGRADEPX = 11.5;
 // Level of detail follows the camera only when zooming out (things too small to read
 // compress). Zooming in magnifies what is there; more detail is asked for explicitly
 // (Alt/Option+scroll, double-click, [ and ]).
-function lodZ() { return Math.min(S.cam.z, S.detailZ); }
+// Detail may lag the camera, but never by more than 3x: past that, magnified
+// shapes with nothing readable in them are just empty boxes.
+function lodZ() { return Math.min(S.cam.z, Math.max(S.detailZ, S.cam.z / 3)); }
 function pickLOD(w, tier, z) {
   for (let i = TIERCAP[tier]; i < LODS.length; i++) {
     const [lod, chars] = LODS[i];
