@@ -355,7 +355,7 @@ async function handle(req, res) {
     }
     case '/api/explain': {
       const idx = await getIndex(repo, rev);
-      return json(res, await explain(idx, repo, REPOS[repo], meaning(idx, REPOS[repo], q.id)));
+      return json(res, await explain(idx, repo, REPOS[repo], meaning(idx, REPOS[repo], q.id), { generate: q.mode !== 'cached' }));
     }
     case '/api/domains': {
       const idx = await getIndex(repo, rev);

@@ -8,6 +8,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { cachedPrimerText } from './primer.js';
 
 const MODEL = process.env.EXPLAIN_MODEL || 'claude-opus-5-5'; // EXPLAIN_MODEL=claude-haiku-5-5 for the cheap tier
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -46,18 +47,20 @@ function readHead(file, lines) {
   try { return fs.readFileSync(file, 'utf8').split('\n').slice(0, lines).join('\n'); } catch { return ''; }
 }
 
-export async function explain(idx, repo, repoRoot, facts) {
+export async function explain(idx, repo, repoRoot, facts, { generate = true } = {}) {
   if (!facts?.id) return { error: 'unknown concept' };
   const dir = path.join(ROOT, '.cache', 'explain', repo, String(idx.sha || 'worktree'));
   const file = path.join(dir, facts.id.replace(/[^\w]+/g, '_') + '.json');
   if (fs.existsSync(file)) return { ...JSON.parse(fs.readFileSync(file, 'utf8')), cached: true };
+  if (!generate) return { missing: true };
 
   const c = await getClient();
   if (!c) return { error: /Cannot find (package|module)/.test(lastErr) ? 'no-sdk' : 'no-credentials', detail: lastErr.slice(0, 300) };
   const source = readHead(path.join(repoRoot, facts.file), 220);
   const readme = readHead(path.join(repoRoot, 'README.md'), 60);
   const { about, fields, links, rules, constants, lifecycle, scopes } = facts;
-  const material = `<readme>\n${readme}\n</readme>\n<facts>\n${JSON.stringify({ id: facts.id, kind: facts.kind, table: facts.table, about, fields, links, rules, constants, lifecycle, scopes })}\n</facts>\n<source file="${facts.file}">\n${source}\n</source>`;
+  const material = `${cachedPrimerText(idx, repo, repoRoot)}
+<readme>\n${readme}\n</readme>\n<facts>\n${JSON.stringify({ id: facts.id, kind: facts.kind, table: facts.table, about, fields, links, rules, constants, lifecycle, scopes })}\n</facts>\n<source file="${facts.file}">\n${source}\n</source>`;
 
   let res;
   try {

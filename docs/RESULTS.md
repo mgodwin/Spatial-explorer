@@ -555,3 +555,9 @@ plain definition and clicking opens that concept. Concept cards use the glossary
 definition as their "what it is" line. The full page is behind an "About" button,
 optional. Untested live here (no credentials); rendering verified with a temporary
 local fixture that was deleted.
+Summary length follows fidelity (Mark: "the summary gets shorter as you zoom out"):
+name level shows the domain headline under the method name; purpose adds one plain
+sentence; contract keeps that plus the static takes/changes/later; behavior adds the
+domain explanation, conditions and the concepts it touches. Concept cards: name →
+glossary definition → plus the concept summary → plus an example. Zooming only reads
+caches; summaries are written when a card is opened or focused.
