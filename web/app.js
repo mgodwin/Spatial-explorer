@@ -637,7 +637,7 @@ function scaleLaneLabels() {
   // label the smallest folder regions that are still big enough to read on screen;
   // as you zoom out, children get too small and their enclosing folder takes over
   if (S.lens === 'folders') {
-    const MIN = 110;
+    const MIN = 56;
     const labeled = [];
     for (const el of $$('.lane', lanesEl)) {
       const on = el.offsetHeight * S.cam.z >= MIN || S.folded?.has(el.dataset.path);
