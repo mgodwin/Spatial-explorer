@@ -438,3 +438,16 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .pwhen { font: 600 .78em var(--mono, monospace); text-transform: uppercase; color: var(--ink-3); min-width: 2.2em; }
 .pasync { margin-left: .5em; font: 600 .7em var(--sans); text-transform: uppercase; letter-spacing: .04em; color: var(--c-async); border: 1px solid currentColor; border-radius: 3px; padding: 0 .3em; vertical-align: 1px; }
 .pwhy { color: var(--ink-3); }
+/* go to meaning */
+.pty[data-meaning] { cursor: pointer; }
+.pty[data-meaning]:hover { color: var(--ink); border-color: var(--ink-3); }
+.meaning h3 { font-size: 20px; margin: 0 0 2px; }
+.meaning h4 { margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3); }
+.meaning .mabout { margin: 8px 0; line-height: 1.45; }
+.meaning .mrow { margin: 3px 0; }
+.meaning .mlink { color: var(--c-write); cursor: pointer; text-decoration: underline dotted; }
+.meaning .mchip { display: inline-block; margin: 0 6px 6px 0; padding: 2px 7px; border: 1px solid var(--border); border-radius: 5px; }
+.meaning .mchip i { color: var(--ink-3); font-style: normal; font-size: .85em; }
+.meaning .mrule { display: grid; grid-template-columns: 2.2em 1fr; gap: 4px; margin: 0 0 7px; }
+.meaning .mline { font: 11px var(--mono, monospace); color: var(--ink-4); text-align: right; padding-top: 2px; }
+.meaning .msrc { margin-top: 16px; font-size: 11px; }

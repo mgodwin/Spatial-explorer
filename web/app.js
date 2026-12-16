@@ -809,7 +809,7 @@ function cardHTML(m, d, lod, st) {
 function purposeHTML(d, lod) {
   const P = d.purpose;
   if (!P) return '';
-  const ty = (x) => x.type ? `<span class="pty" title="type guessed from the name">${esc(x.type.split('::').pop())}${x.many ? 's' : ''}?</span>` : '';
+  const ty = (x) => x.type ? `<span class="pty" data-meaning="${esc(x.type)}" title="What is this? (type guessed from the name)">${esc(x.type.split('::').pop())}${x.many ? 's' : ''}?</span>` : '';
   const head = `<div class="phead">${esc(P.headline.split(' · ')[0])}${P.inputs[0] ? ` <span class="pin">${esc(P.inputs[0].name)}</span>${ty(P.inputs[0])}` : ''}</div>`;
   if (lod === 'gist') {
     const names = P.steps.filter((x) => x.name).map((x) => esc(x.name));
@@ -1428,6 +1428,12 @@ function fitAll(apply = true, ids = null) {
 }
 
 // ------------------------------------------------------------ interactions
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('[data-meaning]');
+  if (!t) return;
+  ev.stopPropagation(); ev.preventDefault();
+  openMeaning(t.dataset.meaning);
+}, true);
 nodesEl.addEventListener('click', async (ev) => {
   if (stage.dataset.justDragged) return;
   const t = ev.target.closest('[data-act]');
@@ -1679,8 +1685,42 @@ async function openResult(r) {
 }
 
 // ------------------------------------------------------------------ panel
+// Go to meaning: what a domain concept is, read from its definition (server/meaning.js).
+async function openMeaning(id) {
+  S.meaning = { id, data: null };
+  renderPanel();
+  try { S.meaning.data = await api('meaning', { id }); } catch { S.meaning.data = { error: true }; }
+  if (S.meaning?.id === id) renderPanel();
+}
+function meaningPanel(p) {
+  const { id, data: d } = S.meaning;
+  p.hidden = false;
+  const close = `<button class="x" data-x>×</button>`;
+  if (!d) { p.innerHTML = `${close}<h3>${esc(id)}</h3><div class="muted">reading…</div>`; }
+  else if (d.error || !d.id) { p.innerHTML = `${close}<h3>${esc(id)}</h3><div class="muted">No definition found in this repo.</div>`; }
+  else {
+    const ty = (t) => t && /^[A-Z]/.test(t) ? `<span class="mlink" data-meaning="${esc(t)}">${esc(t)}</span>` : `<span class="muted">${esc(t || '')}</span>`;
+    const ln = (x) => `<span class="mline" title="${esc(x.file)}:${x.line}">${x.line}</span>`;
+    const sec = (title, body) => body ? `<h4>${title}</h4>${body}` : '';
+    p.innerHTML = `${close}<div class="meaning">
+      <h3>${esc(d.id.split('::').pop())}</h3>
+      <div class="muted">${d.kind === 'record' ? `stored record · <code>${esc(d.table)}</code>` : esc(d.kind || '')} · ${esc(d.file)}</div>
+      ${d.about ? `<p class="mabout">${esc(d.about)}</p>` : ''}
+      ${sec('Connects', d.fields.filter((f) => f.link).map((f) => `<div class="mrow"><b>${esc(f.name)}</b> → ${ty(f.type)}</div>`).join('') + d.links.slice(0, 6).map((l) => `<div class="mrow"><span class="muted">${esc(l.kind.replace(/_/g, ' '))}</span> <b>${esc(l.name)}</b>${l.type ? ` → ${ty(l.type)}` : ''}</div>`).join(''))}
+      ${sec('Holds', d.fields.filter((f) => !f.link).map((f) => `<span class="mchip">${esc(f.name)}${f.type ? ` <i>${esc(f.type)}</i>` : ''}</span>`).join(''))}
+      ${sec('Rules', d.rules.map((r) => `<div class="mrule">${ln(r)}<div><div>${esc(r.text)}</div>${r.cond ? `<div class="muted">${esc(r.cond)}</div>` : ''}</div></div>`).join(''))}
+      ${sec('Limits', d.constants.map((c) => `<div class="mrow"><code>${esc(c.text)}</code></div>`).join(''))}
+      ${sec('When saved', d.lifecycle.map((c) => `<div class="mrow"><span class="muted">${esc(c.event)}</span> ${esc(c.what)}</div>`).join(''))}
+      ${sec('Named sets', d.scopes.map((x) => `<span class="mchip">${esc(x.name)}</span>`).join(''))}
+      <div class="muted msrc">Read from the model, its validators and the app's English messages. ${d.usage.writes} places write it, ${d.usage.reads} read it.</div>
+    </div>`;
+  }
+  $('[data-x]', p).onclick = () => { S.meaning = null; p.hidden = true; renderPanel(); };
+}
+
 function renderPanel() {
   const p = $('#panel');
+  if (S.meaning) return meaningPanel(p);
   if (S.pr) return renderPRPanel(p);
   const id = S.focus;
   if (!id || !G.methods.has(id)) { p.hidden = true; return; }

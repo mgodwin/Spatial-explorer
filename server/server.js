@@ -3,6 +3,7 @@
 // neighborhood queries, serves source text, and computes semantic diffs.
 import { buildStory } from './story.js';
 import { purpose } from './purpose.js';
+import { meaning } from './meaning.js';
 import { traceValue } from './trace.js';
 import { computeDomains } from './domains.js';
 import { entryPoints } from './entry.js';
@@ -334,6 +335,10 @@ async function handle(req, res) {
     case '/api/entrypoints': {
       const idx = await getIndex(repo, rev);
       return json(res, entryPoints(idx, q.id));
+    }
+    case '/api/meaning': {
+      const idx = await getIndex(repo, rev);
+      return json(res, meaning(idx, REPOS[repo], q.id));
     }
     case '/api/domains': {
       const idx = await getIndex(repo, rev);

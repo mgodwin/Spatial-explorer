@@ -440,3 +440,14 @@ Mark's hand-written MoveService/MoveWorker target is the fixture to aim at. Gaps
 labels are helper names, not intent ("transfer relationships"); no direct-vs-downstream
 split in header badges yet; edges still start at the card, not the producing step (ports).
 An optional LLM pass could rewrite step labels from this structure, cached per commit.
+
+## Go to meaning (Dec 16)
+Clicking a type chip (e.g. `AccountMigration?`) opens a concept panel (server/meaning.js,
+`/api/meaning`). Deterministic, each fact with its line: what it connects (belongs_to as
+source → destination), what it holds (columns + annotated types), business rules (from
+`validates` options and custom validators read line by line: each `errors.add` with its
+guard, using the app's own English from config/locales via a one-shot Ruby YAML flatten),
+limits (constants), save-time lifecycle, named scopes, and IR usage counts. For
+AccountMigration it recovers all of Mark's hand-written rules (exists, alias required,
+not self, not again, 30-day cooldown). Missing: the "why it exists" paragraph (needs docs
+or an LLM grounded on these facts), and processes that use the concept.
