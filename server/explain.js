@@ -29,7 +29,7 @@ const SCHEMA = {
   additionalProperties: false,
   required: ['summary', 'terms', 'example'],
   properties: {
-    summary: { type: 'string', description: 'Two or three plain sentences: what this thing is in the product, and why it exists. For a reader new to this codebase and domain.' },
+    summary: { type: 'string', description: 'Two or three plain sentences: what this thing is in the product, and why it exists. For a reader new to this codebase and domain. When a category could be misread (notifications, permissions, settings), name two or three concrete examples in parentheses.' },
     terms: {
       type: 'array',
       description: 'Up to 5 field or rule names that are jargon, each with a short plain meaning.',
@@ -49,7 +49,7 @@ function readHead(file, lines) {
 
 export async function explain(idx, repo, repoRoot, facts, { generate = true } = {}) {
   if (!facts?.id) return { error: 'unknown concept' };
-  const dir = path.join(ROOT, '.cache', 'explain', repo, String(idx.sha || 'worktree'));
+  const dir = path.join(ROOT, '.cache', 'explain', repo, String(idx.sha || 'worktree'), 'e2'); // bump to rewrite summaries after a prompt change
   const file = path.join(dir, facts.id.replace(/[^\w]+/g, '_') + '.json');
   if (fs.existsSync(file)) return { ...JSON.parse(fs.readFileSync(file, 'utf8')), cached: true };
   if (!generate) return { missing: true };

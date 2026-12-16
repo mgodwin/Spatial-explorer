@@ -21,7 +21,7 @@ import { meaning } from './meaning.js';
 import { cachedPrimerText } from './primer.js';
 
 const MODEL = process.env.EXPLAIN_MODEL || 'claude-opus-5-5'; // EXPLAIN_MODEL=claude-haiku-5-5 for the cheap tier
-const VERSION = 'a5';
+const VERSION = 'a6';
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
 let client = null, lastErr = '';
@@ -41,7 +41,7 @@ const SCHEMA = {
   required: ['headline', 'summary', 'detail', 'inputs', 'outputs', 'conditions', 'async', 'concepts', 'evidence', 'unsure'],
   properties: {
     headline: str('What this accomplishes for users of the product, 3 to 7 words, sentence case, in product language, never a paraphrase of the method name. E.g. "Move a user\'s followers to their new account".'),
-    summary: str('One sentence, at most 20 words, in the product\'s own words (use domain terms like "account" as plain words; do not define them). What happens, not how.'),
+    summary: str('One sentence, at most 20 words, in the product\'s own words (use domain terms like "account" as plain words; do not define them). What happens, not how. When a category could be misread (notifications, permissions, settings), name two or three concrete examples in parentheses.'),
     detail: str('Two to five short sentences for someone new to the product: what happens step by step in product terms, why it matters, and notable conditions or side effects. No code identifiers.'),
     inputs: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'role'], properties: { name: str('Parameter name as in code'), role: str('Its role in the domain, under 12 words') } } },
     outputs: { type: 'array', description: 'State changes, records written, return values, in plain words.', items: { type: 'object', additionalProperties: false, required: ['text', 'kind', 'line'], properties: { text: str('Under 14 words'), kind: { type: 'string', enum: ['state', 'record', 'return', 'job', 'external'] }, line: { type: 'integer', description: 'Source line number that shows it, 0 if none' } } } },
