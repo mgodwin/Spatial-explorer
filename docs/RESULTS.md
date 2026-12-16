@@ -403,3 +403,8 @@ jobs. On Mastodon:
   inbound ActivityPub Delete and Undo.
 - Some roots (ActivityPub::Activity::*#perform) have no static caller because they are
   reached by dynamic dispatch. They are shown as roots, not hidden.
+- Noise fix: some roots looked like entry points only because their real caller is not
+  indexed. View helpers (ApplicationHelper#…) are called from templates, and private
+  controller filters (ApplicationController#require_functional!) are run by the
+  framework. The Rails adapter now labels these as weak, and they are shown only when
+  nothing stronger reaches the code.

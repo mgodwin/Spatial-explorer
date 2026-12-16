@@ -18,13 +18,16 @@ export const ADAPTERS = [
     label(idx, id) {
       const e = idx.entities.get(owner(id));
       const [cls, act] = id.split('#');
+      if (e?.lane === 'http' && idx.methods.get(id)?.visibility !== 'public') return { kind: 'filter', text: 'request filter', weak: true };
       if (e?.lane === 'http' && cls.endsWith('Controller') && act) {
         const base = '/' + cls.replace(/Controller$/, '').split('::').map(snake).join('/');
         const member = ['show', 'edit', 'update', 'destroy'].includes(act);
         const path = VERB[act] ? base + (member ? '/:id' : '') + (act === 'new' || act === 'edit' ? `/${act}` : '') : `${base}/${act}`;
         return { kind: 'http', text: `${VERB[act] || ''} ${path}`.trim(), convention: true };
       }
-      if (e?.lane === 'job' && /#perform$/.test(id)) return { kind: 'job', text: 'background job' };
+      if (e?.lane === 'view') return { kind: 'view', text: 'from templates', weak: true };
+      if (e?.lane === 'job' && /#perform$/.test(id)) return { kind: 'job', text: /^Scheduler::/.test(cls) ? 'scheduled' : 'background job' };
+      if (/CLI/.test(cls)) return { kind: 'cli', text: 'command line' };
       if (e?.lane === 'mail') return { kind: 'mail', text: 'mailer' };
       return null;
     },
@@ -32,7 +35,7 @@ export const ADAPTERS = [
 ];
 
 // ---- core -----------------------------------------------------------------
-export function entryPoints(idx, mid, { maxDepth = 8, max = 8 } = {}) {
+export function entryPoints(idx, mid, { maxDepth = 8, max = 16 } = {}) {
   const label = (id) => { for (const a of ADAPTERS) { const l = a.label(idx, id); if (l) return { ...l, adapter: a.name }; } return null; };
   const out = [], seen = new Set([mid]);
   let frontier = [{ id: mid, via: [], async: false }];
@@ -52,6 +55,11 @@ export function entryPoints(idx, mid, { maxDepth = 8, max = 8 } = {}) {
     }
     frontier = next;
   }
-  // nearest first: direct entry points before long chains
-  return out.sort((a, b) => a.via.length - b.via.length);
+  // Strong entries first (routes, jobs, CLI), then unlabeled roots and callbacks.
+  // Weak roots exist only because their real caller is not indexed (templates call
+  // view helpers; the framework runs controller filters); they are kept only when
+  // nothing stronger reaches this code.
+  const rank = (e) => (e.label?.weak ? 3 : e.label?.kind === 'http' && !e.label.weak ? 0 : e.label ? 1 : 2);
+  out.sort((a, b) => rank(a) - rank(b) || a.via.length - b.via.length);
+  return out.some((e) => rank(e) < 3) ? out.filter((e) => rank(e) < 3) : out;
 }

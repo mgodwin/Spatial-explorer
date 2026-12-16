@@ -175,7 +175,7 @@ function weight(c) {
 // to the left of the target; long chains are summarized as one "via N" edge.
 async function showEntries(mid) {
   const list = await (await fetch(`/api/entrypoints?repo=${encodeURIComponent(S.repo)}&id=${encodeURIComponent(mid)}`)).json().catch(() => []);
-  S.entries = { target: mid, list: list.slice(0, 5) };
+  S.entries = { target: mid, list: list.slice(0, 6) };
   for (const e of S.entries.list) if (!e.entry.endsWith('::lifecycle')) await revealMethod(e.entry, { anchor: mid, dir: -1, silent: true });
 }
 function entryLabel(id) { return S.entries?.list.find((e) => e.entry === id); }
