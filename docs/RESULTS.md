@@ -337,3 +337,36 @@ declared in ("misplaced code").
 - **Shapes, not text, above source** (Mark: "more rectangles, less text"; "no lines of things until the actual lines of code"). Effects are rectangles, regions are boxes, order is arrows. A shape budget from the card's on-screen size opens blocks by importance, so zoom unfolds the story. The IR-operations listing was removed; zoom goes from shapes to source.
 - **Value trace** (server/trace.js, `/api/trace`): param or return field → callees (arg→param by position/keyword), jobs (payload→param), instance variables into same-object helpers, return fields into reading callers, and upstream to every write of a model attribute. ~0.4 s on Mastodon PostStatusService (80-hop cap). Limitation: value matching inside an op uses the op's captured expression texts.
 - **Transaction-boundary lens**: regions = inside a transaction (opens one, or called inside one) / after commit / background jobs / outside. Switching to it brings in after-commit callbacks of visible writes.
+
+## Experiment: deterministic domain grouping (Dec 16)
+
+`experiments/clusters.mjs` builds an entity graph from the IR alone: calls, spawned jobs,
+records written (1.5) and read (0.5), and model callbacks. Edge weight is
+log1p(count)/sqrt(deg_a·deg_b), which damps hubs. Plumbing is excluded: any base class or
+mixin shared by 8 or more entities (ApplicationController, Redisable, ApplicationRecord…).
+The graph is clustered with Louvain, then each large group is clustered again with its two
+hubs removed. Source: `app/` only.
+
+Results on Mastodon (1,374 entities, 2,618 relations), run in about 1 s after indexing:
+- 37 groups of 3 or more entities. 365 entities land in groups of 1–2, mostly errors and DTOs.
+- The top-level groups read as domains: social graph, posts, accounts, read API and
+  timelines, tags/collections/pins, sign-in, trends, notifications, moderation (account,
+  domain, reports), outbound HTTP, announcements, media.
+- Groups cut across folders. Each mixes controllers, models, workers and services, which
+  the folder lens cannot show.
+- The second level is crisp. Posts splits into polls, incoming remote posts, quotes,
+  mentions, posting and edits.
+
+Failures:
+- Borderline members: RemoveStatusService lands in the social graph via FeedManager;
+  Server checks lands in Trends; Annual report lands in Tags.
+- Names taken from the strongest member are poor ("Pagination", "ErrorResponses").
+- Louvain depends on input order and is sensitive to small graph changes. Groups moved
+  when the plumbing filter changed. A persistent layout will need seeded or incremental
+  clustering keyed to the previous commit.
+
+Conclusion: membership and nesting can be deterministic. Names need a naming pass, and a
+few borderline moves need judgment. That matches the hybrid plan: an LLM only names groups
+and moves borderline members, with results cached per commit. The names in
+`experiments/out/mastodon-groups.png` panel B were written by hand as a stand-in for that
+step.

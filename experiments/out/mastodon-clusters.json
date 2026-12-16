@@ -1,0 +1,3302 @@
+[
+ {
+  "c": 25,
+  "size": 105,
+  "core": [
+   "Api::Pagination",
+   "Account::Interactions",
+   "ActivityPub::DeliveryWorker",
+   "Follow",
+   "List",
+   "Form::AccountBatch",
+   "FollowRequest",
+   "Relay",
+   "FeedManager",
+   "FollowService"
+  ],
+  "roles": {
+   "http": 30,
+   "model": 25,
+   "job": 12,
+   "app": 13,
+   "service": 18,
+   "view": 7
+  },
+  "folders": [
+   [
+    "app/controllers/api",
+    22
+   ],
+   [
+    "app/models/concerns",
+    7
+   ],
+   [
+    "app/lib/activitypub",
+    5
+   ]
+  ],
+  "members": [
+   "Api::Pagination",
+   "Account::Interactions",
+   "ActivityPub::DeliveryWorker",
+   "Follow",
+   "List",
+   "Form::AccountBatch",
+   "FollowRequest",
+   "Relay",
+   "FeedManager",
+   "FollowService",
+   "Account::Counters",
+   "MoveWorker",
+   "ListAccount",
+   "UnfollowService",
+   "BlockService",
+   "StatusCacheHydrator",
+   "Account::Mappings",
+   "Form::RelayPreferencesBatch",
+   "RemoveStatusService",
+   "Account::Silences",
+   "CustomFilterStatus",
+   "MuteService",
+   "StatusFilter",
+   "RelayPreference",
+   "AccountStat",
+   "FollowMigrationService",
+   "StatusPolicy",
+   "Api::V2::Filters::StatusesController",
+   "AccountRelationshipsPresenter",
+   "RelationshipFilter",
+   "Mute",
+   "BulkImportService",
+   "Admin::RelaysController",
+   "Api::V1::AccountsController",
+   "Block",
+   "AuthorizeFollowService",
+   "BlockWorker",
+   "UnblockService",
+   "ActivityPub::Activity::Undo",
+   "ActivityPub::Activity::Follow",
+   "RelationshipCacheable",
+   "MergeWorker",
+   "AccountDomainBlock",
+   "Api::V1::FollowRequestsController",
+   "ActivityPub::Activity::Block",
+   "UnmuteService",
+   "REST::BaseQuoteSerializer",
+   "Api::V1::Lists::AccountsController",
+   "Api::V1::Accounts::EndorsementsController",
+   "RemoveAccountsFromListService",
+   "AccountPin",
+   "Settings::RelayPreferencesController",
+   "ActivityPub::PrepareFollowersSynchronizationService",
+   "ActivityPub::FollowersSynchronizationWorker",
+   "Api::V1::Statuses::QuotesController",
+   "ActivityPub::FetchRelayService",
+   "DeleteMuteWorker",
+   "RelationshipsController",
+   "AccountNote",
+   "Api::V1::ListsController",
+   "PushUpdateWorker",
+   "RejectFollowService",
+   "Status::ThreadingConcern",
+   "FollowRecommendationSuppression",
+   "AddAccountsToListService",
+   "ActivityPub::SynchronizeFollowersService",
+   "FamiliarFollowersPresenter",
+   "Admin::RelationshipsController",
+   "ActivityPub::MigratedFollowDeliveryWorker",
+   "REST::ShallowQuoteSerializer",
+   "Api::V1::MutesController",
+   "ActivityPub::Activity::Move",
+   "Api::V1::BlocksController",
+   "Api::V1::Admin::TagsController",
+   "RemoveFromFollowersService",
+   "Status::InteractionPolicyConcern",
+   "Admin::FollowRecommendations::SuppressionsController",
+   "Api::V1::Accounts::FollowerAccountsController",
+   "Api::V1::Accounts::FollowingAccountsController",
+   "ActivityPub::Activity::Reject",
+   "MuteWorker",
+   "Api::V1::Accounts::FamiliarFollowersController",
+   "Api::V1::ScheduledStatusesController",
+   "Api::V2::Notifications::AccountsController",
+   "ConversationMute",
+   "RemoveDomainsFromFollowersService",
+   "UnmergeWorker",
+   "Api::V1::Statuses::FavouritedByAccountsController",
+   "AuthorizeFollowWorker",
+   "PollPolicy",
+   "MediaAttachmentPolicy",
+   "Api::V1::Statuses::RebloggedByAccountsController",
+   "Api::V1::EndorsementsController",
+   "UnfollowFollowWorker",
+   "Api::V1::Accounts::NotesController",
+   "Api::V1::Accounts::RelationshipsController",
+   "FeatureUsageTracker",
+   "Api::V1::InCollectionsController",
+   "Api::V1::Accounts::ListsController",
+   "FollowerAccountsController",
+   "FollowingAccountsController",
+   "ActivityPub::BlockSerializer",
+   "Vacuum::FeedsVacuum",
+   "REST::ListSerializer",
+   "ActivityPub::FollowSerializer"
+  ],
+  "hubs": [
+   "Api::Pagination",
+   "Account::Interactions"
+  ],
+  "subs": [
+   [
+    "ActivityPub::DeliveryWorker",
+    "FollowRequest",
+    "Account::Silences",
+    "AuthorizeFollowService",
+    "ActivityPub::Activity::Follow",
+    "Api::V1::FollowRequestsController",
+    "RejectFollowService",
+    "AuthorizeFollowWorker"
+   ],
+   [
+    "Follow",
+    "Api::V1::Accounts::FollowerAccountsController",
+    "Api::V1::Accounts::FollowingAccountsController",
+    "FollowerAccountsController",
+    "FollowingAccountsController",
+    "ActivityPub::FollowSerializer"
+   ],
+   [
+    "List",
+    "Api::V1::ListsController",
+    "Api::V1::Accounts::ListsController",
+    "Vacuum::FeedsVacuum",
+    "REST::ListSerializer"
+   ],
+   [
+    "Form::AccountBatch",
+    "FollowRecommendationSuppression",
+    "Admin::FollowRecommendations::SuppressionsController",
+    "RemoveDomainsFromFollowersService"
+   ],
+   [
+    "FeedManager",
+    "StatusCacheHydrator",
+    "PushUpdateWorker",
+    "ConversationMute"
+   ],
+   [
+    "ListAccount",
+    "Api::V1::Lists::AccountsController",
+    "RemoveAccountsFromListService",
+    "AddAccountsToListService"
+   ],
+   [
+    "BlockService",
+    "Form::RelayPreferencesBatch",
+    "RelayPreference",
+    "Settings::RelayPreferencesController"
+   ],
+   [
+    "Account::Mappings",
+    "StatusFilter",
+    "Api::V1::Statuses::QuotesController",
+    "Status::ThreadingConcern"
+   ],
+   [
+    "StatusPolicy",
+    "Status::InteractionPolicyConcern",
+    "PollPolicy",
+    "MediaAttachmentPolicy"
+   ],
+   [
+    "Relay",
+    "Admin::RelaysController",
+    "ActivityPub::FetchRelayService"
+   ],
+   [
+    "UnfollowService",
+    "ActivityPub::Activity::Reject",
+    "UnmergeWorker"
+   ],
+   [
+    "RemoveStatusService",
+    "UnblockService",
+    "ActivityPub::Activity::Undo"
+   ],
+   [
+    "MuteService",
+    "DeleteMuteWorker",
+    "MuteWorker"
+   ],
+   [
+    "FollowMigrationService",
+    "ActivityPub::MigratedFollowDeliveryWorker",
+    "UnfollowFollowWorker"
+   ],
+   [
+    "AccountRelationshipsPresenter",
+    "Api::V1::Accounts::NotesController",
+    "Api::V1::Accounts::RelationshipsController"
+   ],
+   [
+    "RelationshipFilter",
+    "RelationshipsController",
+    "Admin::RelationshipsController"
+   ],
+   [
+    "Block",
+    "Api::V1::BlocksController",
+    "ActivityPub::BlockSerializer"
+   ],
+   [
+    "ActivityPub::PrepareFollowersSynchronizationService",
+    "ActivityPub::FollowersSynchronizationWorker",
+    "ActivityPub::SynchronizeFollowersService"
+   ],
+   [
+    "FollowService",
+    "FeatureUsageTracker"
+   ],
+   [
+    "Account::Counters",
+    "AccountStat"
+   ],
+   [
+    "MoveWorker",
+    "ActivityPub::Activity::Move"
+   ],
+   [
+    "CustomFilterStatus",
+    "Api::V2::Filters::StatusesController"
+   ],
+   [
+    "Mute",
+    "Api::V1::MutesController"
+   ],
+   [
+    "BulkImportService",
+    "AccountDomainBlock"
+   ],
+   [
+    "Api::V1::AccountsController",
+    "RemoveFromFollowersService"
+   ],
+   [
+    "BlockWorker",
+    "ActivityPub::Activity::Block"
+   ],
+   [
+    "RelationshipCacheable",
+    "AccountNote"
+   ],
+   [
+    "MergeWorker",
+    "UnmuteService"
+   ],
+   [
+    "REST::BaseQuoteSerializer",
+    "REST::ShallowQuoteSerializer"
+   ],
+   [
+    "Api::V1::Accounts::EndorsementsController",
+    "AccountPin"
+   ],
+   [
+    "FamiliarFollowersPresenter",
+    "Api::V1::Accounts::FamiliarFollowersController"
+   ],
+   [
+    "Api::V1::Admin::TagsController"
+   ],
+   [
+    "Api::V1::ScheduledStatusesController"
+   ],
+   [
+    "Api::V2::Notifications::AccountsController"
+   ],
+   [
+    "Api::V1::Statuses::FavouritedByAccountsController"
+   ],
+   [
+    "Api::V1::Statuses::RebloggedByAccountsController"
+   ],
+   [
+    "Api::V1::EndorsementsController"
+   ],
+   [
+    "Api::V1::InCollectionsController"
+   ]
+  ]
+ },
+ {
+  "c": 38,
+  "size": 89,
+  "core": [
+   "Status",
+   "ActivityPub::ProcessStatusUpdateService",
+   "ActivityPub::Activity::Create",
+   "Poll",
+   "Quote",
+   "PostStatusService",
+   "User::HasSettings",
+   "TextFormatter",
+   "Mention",
+   "UpdateStatusService"
+  ],
+  "roles": {
+   "model": 13,
+   "service": 17,
+   "app": 23,
+   "job": 16,
+   "view": 11,
+   "http": 9
+  },
+  "folders": [
+   [
+    "app/lib/activitypub",
+    11
+   ],
+   [
+    "app/workers/activitypub",
+    6
+   ],
+   [
+    "app/controllers/api",
+    6
+   ]
+  ],
+  "members": [
+   "Status",
+   "ActivityPub::ProcessStatusUpdateService",
+   "ActivityPub::Activity::Create",
+   "Poll",
+   "Quote",
+   "PostStatusService",
+   "User::HasSettings",
+   "TextFormatter",
+   "Mention",
+   "UpdateStatusService",
+   "ActivityPub::DistributionWorker",
+   "NotificationFallbackConcern",
+   "DistributionWorker",
+   "VoteService",
+   "RemovalWorker",
+   "Scheduler::AccountsStatusesCleanupScheduler",
+   "TaggedObject",
+   "FetchRemoteStatusService",
+   "ActivityPub::Activity::Delete",
+   "Api::V1::StatusesController",
+   "ActivityPub::Parser::StatusParser",
+   "ActivityPub::FetchRemoteAccountService",
+   "PollExpirationNotifyWorker",
+   "ActivityPub::Activity::Accept",
+   "ActivityPub::FetchRemoteStatusService",
+   "AccountStatusesCleanupService",
+   "ThemeHelper",
+   "ActivityPub::VerifyQuoteService",
+   "AccountStatusesCleanupPolicy",
+   "StatusReachFinder",
+   "Api::V1::Statuses::InteractionPoliciesController",
+   "Admin::StatusesController",
+   "HtmlAwareFormatter",
+   "StatusEdit",
+   "ReblogService",
+   "ProcessLinksService",
+   "PollVote",
+   "ActivityPub::StatusUpdateDistributionWorker",
+   "ActivityPub::Activity::QuoteRequest",
+   "Api::InteractionPoliciesConcern",
+   "ActivityPub::Parser::CustomEmojiParser",
+   "RevokeQuoteService",
+   "REST::StatusSerializer",
+   "Api::V1::Statuses::ReblogsController",
+   "ActivityPub::DistributePollUpdateWorker",
+   "ActivityPub::Parser::MediaAttachmentParser",
+   "TaggedCollectionResolveWorker",
+   "ActivityPub::Parser::PollParser",
+   "ActivityPub::Forwarder",
+   "Settings::Preferences::PostingDefaultsController",
+   "ThreadResolveWorker",
+   "ActivityPub::Activity::Announce",
+   "EntityCache",
+   "ProcessMentionsService",
+   "ActivityPub::RefetchAndVerifyQuoteWorker",
+   "LinkCrawlWorker",
+   "Status::SnapshotConcern",
+   "Admin::StatusFilter",
+   "StatusesHelper",
+   "ActivityPub::QuoteRefreshWorker",
+   "RedownloadMediaWorker",
+   "MentionResolveWorker",
+   "Api::V1::Statuses::HistoriesController",
+   "Api::V1::PollsController",
+   "PollOptionsValidator",
+   "RemoteAccountRefreshWorker",
+   "ActivityPub::Parser::PreviewCardParser",
+   "FetchResourceService",
+   "Antispam",
+   "REST::PollSerializer",
+   "Account::FinderConcern",
+   "ActivityPub::FetchRemotePollService",
+   "ActivityPub::QuoteRequestWorker",
+   "PollExpirationValidator",
+   "ProcessHashtagsService",
+   "REST::StatusEditSerializer",
+   "Api::V1::Polls::VotesController",
+   "Antispam::SilentlyDrop",
+   "DisallowedHashtagsValidator",
+   "PostStatusService::UnexpectedMentionsError",
+   "Poll::Option",
+   "REST::TranslationSerializer::PollSerializer",
+   "StatusLengthValidator",
+   "REST::StatusSerializer::MentionSerializer",
+   "Admin::Trends::StatusesHelper",
+   "QuotePolicy",
+   "Antispam::DummyStatus",
+   "MediaPlayerHelper",
+   "REST::Admin::Trends::StatusSerializer"
+  ],
+  "hubs": [
+   "Status",
+   "ActivityPub::ProcessStatusUpdateService"
+  ],
+  "subs": [
+   [
+    "Poll",
+    "VoteService",
+    "PollExpirationNotifyWorker",
+    "PollVote",
+    "ActivityPub::DistributePollUpdateWorker",
+    "PollOptionsValidator",
+    "REST::PollSerializer",
+    "PollExpirationValidator",
+    "Api::V1::Polls::VotesController",
+    "Poll::Option",
+    "REST::TranslationSerializer::PollSerializer"
+   ],
+   [
+    "ActivityPub::Activity::Create",
+    "ActivityPub::Parser::StatusParser",
+    "ActivityPub::Parser::CustomEmojiParser",
+    "ActivityPub::Parser::MediaAttachmentParser",
+    "ActivityPub::Parser::PollParser",
+    "RedownloadMediaWorker",
+    "ActivityPub::Parser::PreviewCardParser"
+   ],
+   [
+    "Quote",
+    "ActivityPub::VerifyQuoteService",
+    "ActivityPub::RefetchAndVerifyQuoteWorker",
+    "ActivityPub::QuoteRefreshWorker",
+    "QuotePolicy"
+   ],
+   [
+    "Mention",
+    "ProcessMentionsService",
+    "MentionResolveWorker",
+    "REST::StatusSerializer::MentionSerializer",
+    "Antispam::DummyStatus"
+   ],
+   [
+    "PostStatusService",
+    "Antispam",
+    "ActivityPub::QuoteRequestWorker",
+    "PostStatusService::UnexpectedMentionsError"
+   ],
+   [
+    "User::HasSettings",
+    "ThemeHelper",
+    "Settings::Preferences::PostingDefaultsController",
+    "StatusesHelper"
+   ],
+   [
+    "TaggedObject",
+    "ProcessLinksService",
+    "REST::StatusSerializer",
+    "TaggedCollectionResolveWorker"
+   ],
+   [
+    "StatusEdit",
+    "Status::SnapshotConcern",
+    "Api::V1::Statuses::HistoriesController",
+    "REST::StatusEditSerializer"
+   ],
+   [
+    "TextFormatter",
+    "NotificationFallbackConcern",
+    "HtmlAwareFormatter"
+   ],
+   [
+    "UpdateStatusService",
+    "LinkCrawlWorker",
+    "ProcessHashtagsService"
+   ],
+   [
+    "DistributionWorker",
+    "ReblogService",
+    "ThreadResolveWorker"
+   ],
+   [
+    "RemovalWorker",
+    "AccountStatusesCleanupService",
+    "Api::V1::Statuses::ReblogsController"
+   ],
+   [
+    "ActivityPub::FetchRemoteAccountService",
+    "ActivityPub::Activity::Accept",
+    "RemoteAccountRefreshWorker"
+   ],
+   [
+    "ActivityPub::DistributionWorker",
+    "ActivityPub::Activity::Announce"
+   ],
+   [
+    "Scheduler::AccountsStatusesCleanupScheduler",
+    "AccountStatusesCleanupPolicy"
+   ],
+   [
+    "FetchRemoteStatusService",
+    "FetchResourceService"
+   ],
+   [
+    "ActivityPub::Activity::Delete",
+    "ActivityPub::Forwarder"
+   ],
+   [
+    "Api::V1::StatusesController",
+    "Api::InteractionPoliciesConcern"
+   ],
+   [
+    "ActivityPub::FetchRemoteStatusService",
+    "ActivityPub::Activity::QuoteRequest"
+   ],
+   [
+    "StatusReachFinder",
+    "RevokeQuoteService"
+   ],
+   [
+    "Api::V1::Statuses::InteractionPoliciesController",
+    "ActivityPub::StatusUpdateDistributionWorker"
+   ],
+   [
+    "Admin::StatusesController",
+    "Admin::StatusFilter"
+   ],
+   [
+    "EntityCache",
+    "Account::FinderConcern"
+   ],
+   [
+    "Api::V1::PollsController",
+    "ActivityPub::FetchRemotePollService"
+   ],
+   [
+    "Antispam::SilentlyDrop"
+   ],
+   [
+    "DisallowedHashtagsValidator"
+   ],
+   [
+    "StatusLengthValidator"
+   ],
+   [
+    "Admin::Trends::StatusesHelper"
+   ],
+   [
+    "MediaPlayerHelper"
+   ],
+   [
+    "REST::Admin::Trends::StatusSerializer"
+   ]
+  ]
+ },
+ {
+  "c": 11,
+  "size": 78,
+  "core": [
+   "Account",
+   "ActivityPub::ProcessAccountService",
+   "Account::Suspensions",
+   "ActivityPub::UpdateDistributionWorker",
+   "ResolveAccountService",
+   "UpdateAccountService",
+   "REST::AccountSerializer",
+   "Webfinger",
+   "Account::StatusesSearch",
+   "ValidationErrorFormatter"
+  ],
+  "roles": {
+   "model": 14,
+   "service": 8,
+   "job": 12,
+   "view": 12,
+   "app": 10,
+   "http": 22
+  },
+  "folders": [
+   [
+    "app/controllers/api",
+    8
+   ],
+   [
+    "app/models/concerns",
+    7
+   ],
+   [
+    "app/controllers/settings",
+    7
+   ]
+  ],
+  "members": [
+   "Account",
+   "ActivityPub::ProcessAccountService",
+   "Account::Suspensions",
+   "ActivityPub::UpdateDistributionWorker",
+   "ResolveAccountService",
+   "UpdateAccountService",
+   "REST::AccountSerializer",
+   "Webfinger",
+   "Account::StatusesSearch",
+   "ValidationErrorFormatter",
+   "Account::Avatar",
+   "MoveService",
+   "Api::V1::Accounts::CredentialsController",
+   "ActivityPub::FetchRemoteActorService",
+   "ResolveURLService",
+   "AccountDeletionWorker",
+   "WellKnown::WebfingerController",
+   "AddToPublicStatusesIndexWorker",
+   "RemoveFromPublicStatusesIndexWorker",
+   "UpdateLinkCardAttributionWorker",
+   "WebfingerResource",
+   "ActivityPub::FetchRemoteFeaturedCollectionService",
+   "Api::V1::ProfilesController",
+   "ActivityPub::MoveDistributionWorker",
+   "Settings::Migration::RedirectsController",
+   "RemoteFollow",
+   "ActivityPub::FetchFeaturedCollectionsCollectionService",
+   "Account::InteractionPolicyConcern",
+   "Api::V1::Accounts::EmailSubscriptionsController",
+   "Account::Header",
+   "MediaComponentHelper",
+   "HomeHelper",
+   "Account::AttributionDomains",
+   "Form::Redirect",
+   "Settings::DeletesController",
+   "ActivityPub::SynchronizeFeaturedCollectionsCollectionWorker",
+   "AuthorizeInteractionsController",
+   "Webfinger::Response",
+   "Settings::PicturesController",
+   "Settings::VerificationsController",
+   "Settings::PrivacyController",
+   "Api::V1::Profile::AvatarsController",
+   "Api::V1::Profile::HeadersController",
+   "PermalinkRedirector",
+   "AccountMigration",
+   "RedownloadAvatarWorker",
+   "RedownloadHeaderWorker",
+   "Settings::MigrationsController",
+   "UserTrackingConcern",
+   "AccountRefreshWorker",
+   "RefollowWorker",
+   "ActivityPub::PostUpgradeWorker",
+   "Settings::AliasesController",
+   "ActivityPub::Parser::InteractionPolicyParser",
+   "AccountAlias",
+   "Api::V1::Accounts::LookupController",
+   "Admin::AccountModerationNotesHelper",
+   "Api::V1::Accounts::FeaturedTagsController",
+   "AccountsHelper",
+   "UniqueUsernameValidator",
+   "Admin::Accounts::AvatarsController",
+   "Admin::Accounts::HeadersController",
+   "Account::Field",
+   "REST::AnnouncementSerializer::AccountSerializer",
+   "REST::CredentialAccountSerializer",
+   "EmptyProfileFieldNamesValidator",
+   "Admin::DashboardHelper",
+   "SettingsHelper",
+   "ActivityPub::NoteSerializer::MentionSerializer",
+   "Api::V1::Accounts::BaseController",
+   "AccountControllerConcern",
+   "Admin::Trends::ApprovalsController",
+   "AccountSuggestions::FriendsOfFriendsSource",
+   "User::LdapAuthenticable",
+   "CollectionItemPolicy",
+   "CollectionPolicy",
+   "REST::CollectionWithAccountsSerializer",
+   "REST::MutedAccountSerializer"
+  ],
+  "hubs": [
+   "Account",
+   "ActivityPub::ProcessAccountService"
+  ],
+  "subs": [
+   [
+    "ActivityPub::UpdateDistributionWorker",
+    "UpdateAccountService",
+    "Settings::PicturesController",
+    "Settings::VerificationsController",
+    "Settings::PrivacyController",
+    "Api::V1::Profile::AvatarsController",
+    "Api::V1::Profile::HeadersController",
+    "Settings::AliasesController"
+   ],
+   [
+    "Account::Suspensions",
+    "PermalinkRedirector",
+    "RedownloadAvatarWorker",
+    "RedownloadHeaderWorker",
+    "Admin::AccountModerationNotesHelper",
+    "Api::V1::Accounts::FeaturedTagsController"
+   ],
+   [
+    "ValidationErrorFormatter",
+    "Api::V1::Accounts::CredentialsController",
+    "Api::V1::ProfilesController",
+    "Api::V1::Accounts::EmailSubscriptionsController",
+    "UserTrackingConcern"
+   ],
+   [
+    "ResolveAccountService",
+    "AccountRefreshWorker",
+    "AccountAlias",
+    "Api::V1::Accounts::LookupController"
+   ],
+   [
+    "MoveService",
+    "ActivityPub::MoveDistributionWorker",
+    "AccountMigration",
+    "Settings::MigrationsController"
+   ],
+   [
+    "REST::AccountSerializer",
+    "Account::InteractionPolicyConcern",
+    "Account::Header"
+   ],
+   [
+    "Webfinger",
+    "RemoteFollow",
+    "Webfinger::Response"
+   ],
+   [
+    "Account::StatusesSearch",
+    "AddToPublicStatusesIndexWorker",
+    "RemoveFromPublicStatusesIndexWorker"
+   ],
+   [
+    "Account::Avatar",
+    "MediaComponentHelper",
+    "HomeHelper"
+   ],
+   [
+    "ActivityPub::FetchRemoteActorService",
+    "AccountDeletionWorker",
+    "Settings::DeletesController"
+   ],
+   [
+    "ActivityPub::FetchRemoteFeaturedCollectionService",
+    "ActivityPub::FetchFeaturedCollectionsCollectionService",
+    "ActivityPub::SynchronizeFeaturedCollectionsCollectionWorker"
+   ],
+   [
+    "ResolveURLService",
+    "AuthorizeInteractionsController"
+   ],
+   [
+    "WellKnown::WebfingerController",
+    "WebfingerResource"
+   ],
+   [
+    "UpdateLinkCardAttributionWorker",
+    "Account::AttributionDomains"
+   ],
+   [
+    "Settings::Migration::RedirectsController",
+    "Form::Redirect"
+   ],
+   [
+    "RefollowWorker"
+   ],
+   [
+    "ActivityPub::PostUpgradeWorker"
+   ],
+   [
+    "ActivityPub::Parser::InteractionPolicyParser"
+   ],
+   [
+    "AccountsHelper"
+   ],
+   [
+    "UniqueUsernameValidator"
+   ],
+   [
+    "Admin::Accounts::AvatarsController"
+   ],
+   [
+    "Admin::Accounts::HeadersController"
+   ],
+   [
+    "Account::Field"
+   ],
+   [
+    "REST::AnnouncementSerializer::AccountSerializer"
+   ],
+   [
+    "REST::CredentialAccountSerializer"
+   ],
+   [
+    "EmptyProfileFieldNamesValidator"
+   ],
+   [
+    "Admin::DashboardHelper"
+   ],
+   [
+    "SettingsHelper"
+   ],
+   [
+    "ActivityPub::NoteSerializer::MentionSerializer"
+   ],
+   [
+    "Api::V1::Accounts::BaseController"
+   ],
+   [
+    "AccountControllerConcern"
+   ],
+   [
+    "Admin::Trends::ApprovalsController"
+   ],
+   [
+    "AccountSuggestions::FriendsOfFriendsSource"
+   ],
+   [
+    "User::LdapAuthenticable"
+   ],
+   [
+    "CollectionItemPolicy"
+   ],
+   [
+    "CollectionPolicy"
+   ],
+   [
+    "REST::CollectionWithAccountsSerializer"
+   ],
+   [
+    "REST::MutedAccountSerializer"
+   ]
+  ]
+ },
+ {
+  "c": 8,
+  "size": 72,
+  "core": [
+   "ErrorResponses",
+   "Api::CachingConcern",
+   "CacheConcern",
+   "SignatureVerification",
+   "Status::Visibility",
+   "StatusRelationshipsPresenter",
+   "PreloadingConcern",
+   "PublicFeed",
+   "ActivityTracker",
+   "TagFeed"
+  ],
+  "roles": {
+   "http": 51,
+   "model": 7,
+   "view": 3,
+   "app": 8,
+   "service": 2,
+   "job": 1
+  },
+  "folders": [
+   [
+    "app/controllers/api",
+    21
+   ],
+   [
+    "app/controllers/activitypub",
+    10
+   ],
+   [
+    "app/controllers/concerns",
+    7
+   ]
+  ],
+  "members": [
+   "ErrorResponses",
+   "Api::CachingConcern",
+   "CacheConcern",
+   "SignatureVerification",
+   "Status::Visibility",
+   "StatusRelationshipsPresenter",
+   "PreloadingConcern",
+   "PublicFeed",
+   "ActivityTracker",
+   "TagFeed",
+   "Api::V1::Timelines::BaseController",
+   "HomeFeed",
+   "ReportService",
+   "StatusesController",
+   "AccountStatusesFilter",
+   "AccountOwnedConcern",
+   "LinkFeed",
+   "ActivityPub::TagManager",
+   "ActivityPub::ContextsController",
+   "Api::V1::Instances::LanguagesController",
+   "ActivityPub::OutboxesController",
+   "ActivityPub::CollectionsController",
+   "Api::V1::Timelines::ListController",
+   "Api::V1::Timelines::HomeController",
+   "Api::V1::Timelines::LinkController",
+   "Api::V1::Timelines::TagController",
+   "Api::V1::Timelines::PublicController",
+   "LanguagePresenter",
+   "Feed",
+   "PrecomputeFeedService",
+   "StatusFinder",
+   "ListFeed",
+   "Api::V1::Accounts::StatusesController",
+   "CollectionsController",
+   "Api::V1::Instances::ActivityController",
+   "TagsController",
+   "Api::OEmbedController",
+   "Api::V1::BookmarksController",
+   "Api::V1::FavouritesController",
+   "ActivityPub::ContextPresenter",
+   "WellKnown::NodeInfoController",
+   "SignatureAuthentication",
+   "RegenerationWorker",
+   "ActivityPub::QuoteAuthorizationsController",
+   "Api::V1::Instances::PeersController",
+   "Api::V1::CustomEmojisController",
+   "ActivityPub::RepliesController",
+   "ActivityPub::LikesController",
+   "ActivityPub::SharesController",
+   "Api::V1::Instances::DomainBlocksController",
+   "EmojisController",
+   "ActivityPub::Activity::Flag",
+   "UnsubscriptionsController",
+   "Api::V1::InstancesController",
+   "Api::V2::InstancesController",
+   "Admin::Metrics::Measure::ActiveUsersMeasure",
+   "Admin::Metrics::Measure::InteractionsMeasure",
+   "ActivityPub::FeatureAuthorizationsController",
+   "Redirect::StatusesController",
+   "MediaController",
+   "WellKnown::OAuthMetadataController",
+   "Api::V1::Statuses::BookmarksController",
+   "Api::V1::DirectoriesController",
+   "ActivityPub::FollowersSynchronizationsController",
+   "Api::V1::ReportsController",
+   "Admin::StatusPolicy",
+   "CollectionItemsController",
+   "ActivityPub::FeaturedCollectionsController",
+   "Redirect::AccountsController",
+   "Api::V1::StreamingController",
+   "DirectoryController",
+   "IntentsController"
+  ],
+  "hubs": [
+   "ErrorResponses",
+   "Api::CachingConcern"
+  ],
+  "subs": [
+   [
+    "StatusRelationshipsPresenter",
+    "PreloadingConcern",
+    "Api::V1::Timelines::BaseController",
+    "Api::V1::Timelines::ListController",
+    "Api::V1::Timelines::HomeController",
+    "Api::V1::Timelines::LinkController",
+    "Api::V1::Timelines::TagController",
+    "Api::V1::Timelines::PublicController",
+    "Api::V1::BookmarksController",
+    "Api::V1::FavouritesController",
+    "Api::V1::Statuses::BookmarksController"
+   ],
+   [
+    "CacheConcern",
+    "WellKnown::NodeInfoController",
+    "Api::V1::Instances::PeersController",
+    "Api::V1::CustomEmojisController",
+    "EmojisController",
+    "Api::V1::InstancesController",
+    "Api::V2::InstancesController",
+    "WellKnown::OAuthMetadataController"
+   ],
+   [
+    "SignatureVerification",
+    "ActivityPub::CollectionsController",
+    "ActivityPub::QuoteAuthorizationsController",
+    "ActivityPub::RepliesController",
+    "ActivityPub::LikesController",
+    "ActivityPub::FeatureAuthorizationsController",
+    "ActivityPub::FollowersSynchronizationsController"
+   ],
+   [
+    "Status::Visibility",
+    "ActivityPub::SharesController",
+    "Redirect::StatusesController",
+    "Admin::StatusPolicy"
+   ],
+   [
+    "PublicFeed",
+    "TagFeed",
+    "LinkFeed",
+    "TagsController"
+   ],
+   [
+    "ActivityTracker",
+    "Api::V1::Instances::ActivityController",
+    "Admin::Metrics::Measure::ActiveUsersMeasure",
+    "Admin::Metrics::Measure::InteractionsMeasure"
+   ],
+   [
+    "HomeFeed",
+    "PrecomputeFeedService",
+    "RegenerationWorker"
+   ],
+   [
+    "ReportService",
+    "ActivityPub::Activity::Flag",
+    "Api::V1::ReportsController"
+   ],
+   [
+    "AccountStatusesFilter",
+    "ActivityPub::OutboxesController",
+    "Api::V1::Accounts::StatusesController"
+   ],
+   [
+    "ActivityPub::TagManager",
+    "StatusFinder",
+    "Api::OEmbedController"
+   ],
+   [
+    "StatusesController",
+    "SignatureAuthentication"
+   ],
+   [
+    "AccountOwnedConcern",
+    "CollectionsController"
+   ],
+   [
+    "ActivityPub::ContextsController",
+    "ActivityPub::ContextPresenter"
+   ],
+   [
+    "Api::V1::Instances::LanguagesController",
+    "LanguagePresenter"
+   ],
+   [
+    "Feed",
+    "ListFeed"
+   ],
+   [
+    "Api::V1::Instances::DomainBlocksController"
+   ],
+   [
+    "UnsubscriptionsController"
+   ],
+   [
+    "MediaController"
+   ],
+   [
+    "Api::V1::DirectoriesController"
+   ],
+   [
+    "CollectionItemsController"
+   ],
+   [
+    "ActivityPub::FeaturedCollectionsController"
+   ],
+   [
+    "Redirect::AccountsController"
+   ],
+   [
+    "Api::V1::StreamingController"
+   ],
+   [
+    "DirectoryController"
+   ],
+   [
+    "IntentsController"
+   ]
+  ]
+ },
+ {
+  "c": 39,
+  "size": 71,
+  "core": [
+   "Tag",
+   "CollectionItem",
+   "AnnualReport::Source",
+   "LocalNotificationWorker",
+   "Collection",
+   "FeaturedTag",
+   "ActivityPub::RawDistributionWorker",
+   "ActivityPub::CollectionRawDistributionWorker",
+   "AccountReachFinder",
+   "StatusPin"
+  ],
+  "roles": {
+   "model": 7,
+   "app": 18,
+   "job": 14,
+   "service": 16,
+   "http": 9,
+   "view": 7
+  },
+  "folders": [
+   [
+    "app/workers/activitypub",
+    8
+   ],
+   [
+    "app/controllers/api",
+    7
+   ],
+   [
+    "app/lib/annual_report",
+    5
+   ]
+  ],
+  "members": [
+   "Tag",
+   "CollectionItem",
+   "AnnualReport::Source",
+   "LocalNotificationWorker",
+   "Collection",
+   "FeaturedTag",
+   "ActivityPub::RawDistributionWorker",
+   "ActivityPub::CollectionRawDistributionWorker",
+   "AccountReachFinder",
+   "StatusPin",
+   "ActivityPub::ProcessFeaturedCollectionService",
+   "ActivityPub::FetchFeaturedCollectionService",
+   "ActivityPub::ProcessFeaturedItemService",
+   "Admin::TagsController",
+   "TagFollow",
+   "AnnualReport::Archetype",
+   "CreateCollectionService",
+   "AddAccountToCollectionService",
+   "RemoveFeaturedTagService",
+   "TagRelationshipsPresenter",
+   "Api::V1::TagsController",
+   "HashtagNormalizer",
+   "Admin::TagFilter",
+   "UpdateCollectionService",
+   "DeleteCollectionItemService",
+   "ActivityPub::VerifyFeaturedItemService",
+   "ActivityPub::FetchFeaturedTagsCollectionService",
+   "UnsuspendAccountService",
+   "Api::V1::Statuses::PinsController",
+   "ActivityPub::Activity::FeatureRequest",
+   "CreateFeaturedTagService",
+   "Api::V1::CollectionsController",
+   "ActivityPub::Activity::Remove",
+   "RevokeCollectionItemService",
+   "Api::V1::FollowedTagsController",
+   "ActivityPub::Activity::Add",
+   "ActivityPub::FeatureRequestWorker",
+   "AccountPolicy",
+   "AnnualReport::TopHashtags",
+   "ActivityPub::VerifyFeaturedItemWorker",
+   "DeleteCollectionService",
+   "Api::V1::CollectionItemsController",
+   "CollectionReachFinder",
+   "BootstrapTimelineService",
+   "NotifyOfCollectionUpdateService",
+   "Api::V1::FeaturedTagsController",
+   "AnnualReport::TopStatuses",
+   "ActivityPub::ProcessFeaturedItemWorker",
+   "ASCIIFolding",
+   "ActivityPub::AccountRawDistributionWorker",
+   "AnnualReport::TimeSeries",
+   "FeedInsertWorker",
+   "ActivityPub::SynchronizeFeaturedTagsCollectionWorker",
+   "ActivityPub::Activity::Update",
+   "Scheduler::CollectionItemCleanupScheduler",
+   "REST::FeaturedTagSerializer",
+   "ActivityPub::SynchronizeFeaturedCollectionWorker",
+   "REST::TagSerializer",
+   "ActivityPub::Activity::Like",
+   "TagUnmergeWorker",
+   "BootstrapTimelineWorker",
+   "Api::V1::FeaturedTags::SuggestionsController",
+   "RemoveFeaturedTagWorker",
+   "REST::CollectionSerializer",
+   "Redirect::CollectionsController",
+   "REST::CollectionItemSerializer",
+   "Admin::Metrics::Measure::TagAccountsMeasure",
+   "Admin::Metrics::Measure::TagServersMeasure",
+   "Admin::Metrics::Measure::TagUsesMeasure",
+   "ActivityPub::ActorSerializer::TagSerializer",
+   "ActivityPub::NoteSerializer::TagSerializer"
+  ],
+  "hubs": [
+   "Tag",
+   "CollectionItem"
+  ],
+  "subs": [
+   [
+    "ActivityPub::CollectionRawDistributionWorker",
+    "UpdateCollectionService",
+    "DeleteCollectionItemService",
+    "RevokeCollectionItemService",
+    "Api::V1::CollectionItemsController",
+    "NotifyOfCollectionUpdateService"
+   ],
+   [
+    "AnnualReport::Source",
+    "AnnualReport::Archetype",
+    "AnnualReport::TopHashtags",
+    "AnnualReport::TopStatuses",
+    "AnnualReport::TimeSeries"
+   ],
+   [
+    "ActivityPub::RawDistributionWorker",
+    "RemoveFeaturedTagService",
+    "CreateFeaturedTagService",
+    "Api::V1::FeaturedTagsController",
+    "RemoveFeaturedTagWorker"
+   ],
+   [
+    "TagFollow",
+    "TagRelationshipsPresenter",
+    "Api::V1::FollowedTagsController",
+    "REST::TagSerializer",
+    "Api::V1::FeaturedTags::SuggestionsController"
+   ],
+   [
+    "CreateCollectionService",
+    "AddAccountToCollectionService",
+    "ActivityPub::Activity::FeatureRequest",
+    "ActivityPub::FeatureRequestWorker",
+    "AccountPolicy"
+   ],
+   [
+    "AccountReachFinder",
+    "UnsuspendAccountService",
+    "CollectionReachFinder",
+    "ActivityPub::AccountRawDistributionWorker"
+   ],
+   [
+    "StatusPin",
+    "ActivityPub::FetchFeaturedCollectionService",
+    "Api::V1::Statuses::PinsController",
+    "ActivityPub::SynchronizeFeaturedCollectionWorker"
+   ],
+   [
+    "ActivityPub::ProcessFeaturedItemService",
+    "ActivityPub::VerifyFeaturedItemService",
+    "ActivityPub::Activity::Add",
+    "ActivityPub::VerifyFeaturedItemWorker"
+   ],
+   [
+    "LocalNotificationWorker",
+    "FeedInsertWorker",
+    "ActivityPub::Activity::Like"
+   ],
+   [
+    "Collection",
+    "REST::CollectionSerializer",
+    "Redirect::CollectionsController"
+   ],
+   [
+    "FeaturedTag",
+    "ActivityPub::Activity::Remove",
+    "REST::FeaturedTagSerializer"
+   ],
+   [
+    "ActivityPub::ProcessFeaturedCollectionService",
+    "ActivityPub::ProcessFeaturedItemWorker",
+    "ActivityPub::Activity::Update"
+   ],
+   [
+    "Admin::TagsController",
+    "Admin::TagFilter"
+   ],
+   [
+    "Api::V1::TagsController",
+    "TagUnmergeWorker"
+   ],
+   [
+    "HashtagNormalizer",
+    "ASCIIFolding"
+   ],
+   [
+    "ActivityPub::FetchFeaturedTagsCollectionService",
+    "ActivityPub::SynchronizeFeaturedTagsCollectionWorker"
+   ],
+   [
+    "Api::V1::CollectionsController",
+    "DeleteCollectionService"
+   ],
+   [
+    "BootstrapTimelineService",
+    "BootstrapTimelineWorker"
+   ],
+   [
+    "Scheduler::CollectionItemCleanupScheduler"
+   ],
+   [
+    "REST::CollectionItemSerializer"
+   ],
+   [
+    "Admin::Metrics::Measure::TagAccountsMeasure"
+   ],
+   [
+    "Admin::Metrics::Measure::TagServersMeasure"
+   ],
+   [
+    "Admin::Metrics::Measure::TagUsesMeasure"
+   ],
+   [
+    "ActivityPub::ActorSerializer::TagSerializer"
+   ],
+   [
+    "ActivityPub::NoteSerializer::TagSerializer"
+   ]
+  ]
+ },
+ {
+  "c": 10,
+  "size": 49,
+  "core": [
+   "User",
+   "EmailSubscription",
+   "UserMailer",
+   "WebauthnCredential",
+   "User::Confirmation",
+   "User::SignInToken",
+   "AccountModerationNote",
+   "Auth::ConfirmationsController",
+   "Scheduler::UserCleanupScheduler",
+   "Auth::SignInTokenAuthenticationConcern"
+  ],
+  "roles": {
+   "model": 9,
+   "mail": 2,
+   "http": 29,
+   "job": 4,
+   "app": 4,
+   "view": 1
+  },
+  "folders": [
+   [
+    "app/controllers/admin",
+    11
+   ],
+   [
+    "app/controllers/settings",
+    7
+   ],
+   [
+    "app/models/concerns",
+    4
+   ]
+  ],
+  "members": [
+   "User",
+   "EmailSubscription",
+   "UserMailer",
+   "WebauthnCredential",
+   "User::Confirmation",
+   "User::SignInToken",
+   "AccountModerationNote",
+   "Auth::ConfirmationsController",
+   "Scheduler::UserCleanupScheduler",
+   "Auth::SignInTokenAuthenticationConcern",
+   "Settings::TwoFactorAuthentication::WebauthnCredentialsController",
+   "Admin::EmailSubscriptionsController",
+   "Admin::AccountModerationNotesController",
+   "EmailSubscriptionMailer",
+   "Admin::EmailSubscriptionsPurgeWorker",
+   "User::Omniauthable",
+   "Auth::CaptchaConcern",
+   "Auth::TwoFactorAuthenticationConcern",
+   "Admin::Users::SignInTokenAuthenticationsController",
+   "EmailDistributionWorker",
+   "Identity",
+   "EmailSubscriptions::ConfirmationsController",
+   "Api::V1::Emails::ConfirmationsController",
+   "Auth::SetupController",
+   "UserPolicy",
+   "Admin::EmailSubscriptions::AccountsController",
+   "Auth::Sessions::SecurityKeyOptionsController",
+   "Admin::ConfirmationsController",
+   "Settings::TwoFactorAuthentication::ConfirmationsController",
+   "Settings::TwoFactorAuthentication::OtpAuthenticationController",
+   "AccountModerationNotePolicy",
+   "Admin::Users::TwoFactorAuthenticationsController",
+   "Settings::TwoFactorAuthenticationMethodsController",
+   "Admin::TermsOfService::TestsController",
+   "Admin::Announcements::TestsController",
+   "Settings::TwoFactorAuthentication::RecoveryCodesController",
+   "Admin::ChangeEmailsController",
+   "Admin::Users::RolesController",
+   "Settings::ApplicationsController",
+   "Settings::Preferences::BaseController",
+   "Admin::Metrics::Measure::NewUsersMeasure",
+   "MultiMergeIntoOwnHomeWorker",
+   "Admin::ResetsController",
+   "OAuth::AuthorizationsController",
+   "TermsOfServiceController",
+   "StatusesCleanupController",
+   "Admin::AccountsHelper",
+   "User::Activity",
+   "RegistrationFormTimeValidator"
+  ],
+  "hubs": [
+   "User",
+   "EmailSubscription"
+  ],
+  "subs": [
+   [
+    "UserMailer",
+    "Settings::TwoFactorAuthentication::ConfirmationsController",
+    "Settings::TwoFactorAuthentication::OtpAuthenticationController",
+    "Admin::Users::TwoFactorAuthenticationsController",
+    "Settings::TwoFactorAuthenticationMethodsController",
+    "Admin::TermsOfService::TestsController",
+    "Admin::Announcements::TestsController",
+    "Settings::TwoFactorAuthentication::RecoveryCodesController"
+   ],
+   [
+    "User::Confirmation",
+    "Api::V1::Emails::ConfirmationsController",
+    "Auth::SetupController",
+    "UserPolicy",
+    "Admin::ConfirmationsController"
+   ],
+   [
+    "WebauthnCredential",
+    "Settings::TwoFactorAuthentication::WebauthnCredentialsController",
+    "Auth::TwoFactorAuthenticationConcern",
+    "Auth::Sessions::SecurityKeyOptionsController"
+   ],
+   [
+    "AccountModerationNote",
+    "Scheduler::UserCleanupScheduler",
+    "Admin::AccountModerationNotesController",
+    "AccountModerationNotePolicy"
+   ],
+   [
+    "User::SignInToken",
+    "Auth::SignInTokenAuthenticationConcern",
+    "Admin::Users::SignInTokenAuthenticationsController"
+   ],
+   [
+    "Auth::ConfirmationsController",
+    "Auth::CaptchaConcern"
+   ],
+   [
+    "Admin::EmailSubscriptionsController",
+    "Admin::EmailSubscriptionsPurgeWorker"
+   ],
+   [
+    "EmailSubscriptionMailer",
+    "EmailDistributionWorker"
+   ],
+   [
+    "User::Omniauthable",
+    "Identity"
+   ],
+   [
+    "EmailSubscriptions::ConfirmationsController"
+   ],
+   [
+    "Admin::EmailSubscriptions::AccountsController"
+   ],
+   [
+    "Admin::ChangeEmailsController"
+   ],
+   [
+    "Admin::Users::RolesController"
+   ],
+   [
+    "Settings::ApplicationsController"
+   ],
+   [
+    "Settings::Preferences::BaseController"
+   ],
+   [
+    "Admin::Metrics::Measure::NewUsersMeasure"
+   ],
+   [
+    "MultiMergeIntoOwnHomeWorker"
+   ],
+   [
+    "Admin::ResetsController"
+   ],
+   [
+    "OAuth::AuthorizationsController"
+   ],
+   [
+    "TermsOfServiceController"
+   ],
+   [
+    "StatusesCleanupController"
+   ],
+   [
+    "Admin::AccountsHelper"
+   ],
+   [
+    "User::Activity"
+   ],
+   [
+    "RegistrationFormTimeValidator"
+   ]
+  ]
+ },
+ {
+  "c": 17,
+  "size": 49,
+  "core": [
+   "PreviewCard",
+   "Trends",
+   "Admin::ServerCheck",
+   "PreviewCardProvider",
+   "Trends::Query",
+   "Trends::Links",
+   "Trends::TagFilter",
+   "Trends::Tags",
+   "Trends::Statuses",
+   "StatusTrend"
+  ],
+  "roles": {
+   "model": 25,
+   "http": 16,
+   "service": 1,
+   "view": 4,
+   "job": 3
+  },
+  "folders": [
+   [
+    "app/models/trends",
+    16
+   ],
+   [
+    "app/controllers/api",
+    8
+   ],
+   [
+    "app/controllers/admin",
+    7
+   ]
+  ],
+  "members": [
+   "PreviewCard",
+   "Trends",
+   "Admin::ServerCheck",
+   "PreviewCardProvider",
+   "Trends::Query",
+   "Trends::Links",
+   "Trends::TagFilter",
+   "Trends::Tags",
+   "Trends::Statuses",
+   "StatusTrend",
+   "Admin::Trends::TagsController",
+   "PreviewCardTrend",
+   "Trends::PreviewCardFilter",
+   "Admin::Trends::Links::PreviewCardProvidersController",
+   "Trends::Base",
+   "Trends::StatusFilter",
+   "Reviewable",
+   "Api::V1::Trends::TagsController",
+   "TagTrend",
+   "Admin::Trends::LinksController",
+   "Admin::Trends::StatusesController",
+   "SuspendAccountService",
+   "Api::V1::Trends::StatusesController",
+   "Api::V1::Trends::LinksController",
+   "Trends::PreviewCardProviderFilter",
+   "Api::V1::Admin::Trends::LinksController",
+   "Api::V1::Admin::Trends::Links::PreviewCardProvidersController",
+   "Api::V1::Admin::Trends::TagsController",
+   "Trends::Links::Query",
+   "Admin::DashboardController",
+   "Api::V1::Admin::Trends::StatusesController",
+   "Trends::PreviewCardBatch",
+   "Trends::Tags::Query",
+   "Localized",
+   "Trends::Statuses::Query",
+   "Trends::TagBatch",
+   "Trends::PreviewCardProviderBatch",
+   "REST::Admin::Trends::Links::PreviewCardProviderSerializer",
+   "Trends::StatusBatch",
+   "Admin::ServerChecksController",
+   "Api::V2::Admin::ServerChecksController",
+   "Scheduler::ServerChecksScheduler",
+   "REST::Admin::TagSerializer",
+   "REST::PreviewCardSerializer",
+   "PreviewCard::Author",
+   "Admin::IgnoredServerChecksController",
+   "Scheduler::Trends::RefreshScheduler",
+   "Scheduler::Trends::ReviewNotificationsScheduler",
+   "ActivityPub::NoteSerializer::PreviewCardSerializer"
+  ],
+  "hubs": [
+   "PreviewCard",
+   "Trends"
+  ],
+  "subs": [
+   [
+    "Admin::ServerCheck",
+    "Admin::ServerChecksController",
+    "Api::V2::Admin::ServerChecksController",
+    "Scheduler::ServerChecksScheduler",
+    "Admin::IgnoredServerChecksController"
+   ],
+   [
+    "Trends::Query",
+    "Trends::Links::Query",
+    "Trends::Tags::Query",
+    "Trends::Statuses::Query"
+   ],
+   [
+    "Trends::TagFilter",
+    "Admin::Trends::TagsController",
+    "Admin::DashboardController",
+    "Trends::TagBatch"
+   ],
+   [
+    "Trends::Tags",
+    "Trends::Base",
+    "TagTrend"
+   ],
+   [
+    "Trends::Statuses",
+    "StatusTrend",
+    "SuspendAccountService"
+   ],
+   [
+    "Trends::PreviewCardFilter",
+    "Admin::Trends::LinksController",
+    "Trends::PreviewCardBatch"
+   ],
+   [
+    "Admin::Trends::Links::PreviewCardProvidersController",
+    "Trends::PreviewCardProviderFilter",
+    "Trends::PreviewCardProviderBatch"
+   ],
+   [
+    "Trends::StatusFilter",
+    "Admin::Trends::StatusesController",
+    "Trends::StatusBatch"
+   ],
+   [
+    "Reviewable",
+    "REST::Admin::Trends::Links::PreviewCardProviderSerializer",
+    "REST::Admin::TagSerializer"
+   ],
+   [
+    "Api::V1::Trends::LinksController",
+    "Api::V1::Admin::Trends::LinksController",
+    "Localized"
+   ],
+   [
+    "PreviewCardProvider",
+    "Api::V1::Admin::Trends::Links::PreviewCardProvidersController"
+   ],
+   [
+    "Trends::Links",
+    "PreviewCardTrend"
+   ],
+   [
+    "Api::V1::Trends::TagsController",
+    "Api::V1::Admin::Trends::TagsController"
+   ],
+   [
+    "Api::V1::Trends::StatusesController",
+    "Api::V1::Admin::Trends::StatusesController"
+   ],
+   [
+    "REST::PreviewCardSerializer"
+   ],
+   [
+    "PreviewCard::Author"
+   ],
+   [
+    "Scheduler::Trends::RefreshScheduler"
+   ],
+   [
+    "Scheduler::Trends::ReviewNotificationsScheduler"
+   ],
+   [
+    "ActivityPub::NoteSerializer::PreviewCardSerializer"
+   ]
+  ]
+ },
+ {
+  "c": 52,
+  "size": 37,
+  "core": [
+   "Notification",
+   "NotifyService::BaseCondition",
+   "NotificationPolicy",
+   "Api::V2::NotificationsController",
+   "Marker",
+   "NotificationRequest",
+   "NotifyService",
+   "AccountConversation",
+   "Api::V1::Notifications::RequestsController",
+   "Conversation"
+  ],
+  "roles": {
+   "model": 9,
+   "service": 8,
+   "http": 8,
+   "job": 3,
+   "app": 1,
+   "view": 6,
+   "mail": 2
+  },
+  "folders": [
+   [
+    "app/controllers/api",
+    8
+   ],
+   [
+    "app/services/notify_service.rb",
+    4
+   ],
+   [
+    "app/serializers/rest",
+    4
+   ]
+  ],
+  "members": [
+   "Notification",
+   "NotifyService::BaseCondition",
+   "NotificationPolicy",
+   "Api::V2::NotificationsController",
+   "Marker",
+   "NotificationRequest",
+   "NotifyService",
+   "AccountConversation",
+   "Api::V1::Notifications::RequestsController",
+   "Conversation",
+   "NotifyService::DropCondition",
+   "FilteredNotificationCleanupWorker",
+   "FanOutOnWriteService",
+   "NotifyService::FilterCondition",
+   "AcceptNotificationRequestService",
+   "AfterBlockService",
+   "InlineRenderer",
+   "Api::V1::MarkersController",
+   "Api::V1::Notifications::PoliciesController",
+   "Api::V2::Notifications::PoliciesController",
+   "NotificationPermission",
+   "GroupedNotificationsPresenter",
+   "NotificationMailer",
+   "DismissNotificationRequestService",
+   "Api::V1::ConversationsController",
+   "NotificationGroup",
+   "UnfilterNotificationsWorker",
+   "Api::V1::NotificationsController",
+   "REST::NotificationSerializer",
+   "PushConversationWorker",
+   "Web::NotificationSerializer",
+   "REST::MarkerSerializer",
+   "ApplicationMailer",
+   "Api::V1::Statuses::MutesController",
+   "REST::NotificationRequestSerializer",
+   "Notification::Groups",
+   "REST::ConversationSerializer"
+  ]
+ },
+ {
+  "c": 13,
+  "size": 32,
+  "core": [
+   "UserRole",
+   "Appeal",
+   "CanonicalEmailBlock",
+   "AccountWarning",
+   "Admin::AccountsController",
+   "Api::V1::Admin::AccountsController",
+   "Scheduler::SuspendedUserCleanupScheduler",
+   "Admin::Disputes::AppealsController",
+   "Api::V1::Admin::CanonicalEmailBlocksController",
+   "Admin::AccountDeletionWorker"
+  ],
+  "roles": {
+   "model": 8,
+   "http": 8,
+   "job": 3,
+   "service": 2,
+   "app": 4,
+   "view": 7
+  },
+  "folders": [
+   [
+    "app/serializers/rest",
+    5
+   ],
+   [
+    "app/controllers/admin",
+    3
+   ],
+   [
+    "app/controllers/api",
+    3
+   ]
+  ],
+  "members": [
+   "UserRole",
+   "Appeal",
+   "CanonicalEmailBlock",
+   "AccountWarning",
+   "Admin::AccountsController",
+   "Api::V1::Admin::AccountsController",
+   "Scheduler::SuspendedUserCleanupScheduler",
+   "Admin::Disputes::AppealsController",
+   "Api::V1::Admin::CanonicalEmailBlocksController",
+   "Admin::AccountDeletionWorker",
+   "AppealService",
+   "Admin::UnsuspensionWorker",
+   "ApproveAppealService",
+   "Account::Sensitizes",
+   "Admin::RolesController",
+   "AccountFilter",
+   "Admin::AppealFilter",
+   "Api::V2::Admin::AccountsController",
+   "AccountDeletionRequest",
+   "UserEmailValidator",
+   "Disputes::AppealsController",
+   "AppealPolicy",
+   "REST::AppealSerializer",
+   "UserRolePolicy",
+   "REST::Admin::AccountSerializer",
+   "Admin::DisputesHelper",
+   "REST::V1::InstanceSerializer",
+   "REST::AccountWarningSerializer",
+   "AccountWarningPolicy",
+   "Admin::RolesHelper",
+   "Disputes::StrikesController",
+   "REST::Admin::CanonicalEmailBlockSerializer"
+  ]
+ },
+ {
+  "c": 55,
+  "size": 32,
+  "core": [
+   "Request",
+   "Web::PushSubscription",
+   "FetchLinkCardService",
+   "ConnectionPool::SharedConnectionPool",
+   "RequestPool",
+   "LinkDetailsExtractor",
+   "ConnectionPool::SharedTimedStack",
+   "TranslationService",
+   "Web::PushNotificationWorker",
+   "LinkDetailsExtractor::StructuredData"
+  ],
+  "roles": {
+   "app": 15,
+   "model": 3,
+   "service": 4,
+   "job": 3,
+   "http": 7
+  },
+  "folders": [
+   [
+    "app/controllers/api",
+    5
+   ],
+   [
+    "app/lib/request_pool.rb",
+    3
+   ],
+   [
+    "app/lib/connection_pool",
+    2
+   ]
+  ],
+  "members": [
+   "Request",
+   "Web::PushSubscription",
+   "FetchLinkCardService",
+   "ConnectionPool::SharedConnectionPool",
+   "RequestPool",
+   "LinkDetailsExtractor",
+   "ConnectionPool::SharedTimedStack",
+   "TranslationService",
+   "Web::PushNotificationWorker",
+   "LinkDetailsExtractor::StructuredData",
+   "UpdateMediaAttachmentsPermissionsService",
+   "CacheBusterWorker",
+   "Remotable",
+   "CacheBuster",
+   "FetchOEmbedService",
+   "VerifyAccountLinksWorker",
+   "Api::Web::PushSubscriptionsController",
+   "VerifyLinkService",
+   "ResponseWithLimit",
+   "Api::Web::EmbedsController",
+   "RequestPool::Reaper",
+   "TranslationService::DeepL",
+   "TranslationService::LibreTranslate",
+   "Api::V1::Instances::TranslationLanguagesController",
+   "ActivityPub::Dereferencer",
+   "Api::V1::Push::SubscriptionsController",
+   "OAuth::TokensController",
+   "RequestPool::Connection",
+   "WebPushRequest",
+   "PreviewCardsStatus",
+   "OAuth::AuthorizedApplicationsController",
+   "Api::V1::DonationCampaignsController"
+  ]
+ },
+ {
+  "c": 15,
+  "size": 30,
+  "core": [
+   "TermsOfService",
+   "Announcement",
+   "Admin::AnnouncementsController",
+   "AnnouncementReaction",
+   "PublishScheduledAnnouncementWorker",
+   "ScheduledStatus",
+   "Admin::DistributeTermsOfServiceNotificationWorker",
+   "Admin::DistributeAnnouncementNotificationWorker",
+   "UnpublishAnnouncementWorker",
+   "AnnouncementMute"
+  ],
+  "roles": {
+   "model": 6,
+   "http": 11,
+   "job": 8,
+   "view": 3,
+   "app": 2
+  },
+  "folders": [
+   [
+    "app/controllers/admin",
+    8
+   ],
+   [
+    "app/controllers/api",
+    3
+   ],
+   [
+    "app/serializers/rest",
+    3
+   ]
+  ],
+  "members": [
+   "TermsOfService",
+   "Announcement",
+   "Admin::AnnouncementsController",
+   "AnnouncementReaction",
+   "PublishScheduledAnnouncementWorker",
+   "ScheduledStatus",
+   "Admin::DistributeTermsOfServiceNotificationWorker",
+   "Admin::DistributeAnnouncementNotificationWorker",
+   "UnpublishAnnouncementWorker",
+   "AnnouncementMute",
+   "Scheduler::ScheduledStatusesScheduler",
+   "Admin::TermsOfService::DistributionsController",
+   "Admin::Announcements::DistributionsController",
+   "PublishAnnouncementReactionWorker",
+   "Api::V1::Announcements::ReactionsController",
+   "Api::V1::AnnouncementsController",
+   "PublishScheduledStatusWorker",
+   "BulkMailingConcern",
+   "REST::ScheduledStatusSerializer",
+   "Admin::TermsOfService::DraftsController",
+   "AnnouncementFilter",
+   "REST::AnnouncementSerializer",
+   "TermsOfServicePolicy",
+   "REST::TermsOfServiceSerializer",
+   "Api::V1::Instances::TermsOfServiceController",
+   "Admin::TermsOfService::PreviewsController",
+   "Admin::Announcements::PreviewsController",
+   "AnnouncementPolicy",
+   "Admin::TermsOfService::HistoriesController",
+   "Admin::TermsOfServiceController"
+  ]
+ },
+ {
+  "c": 19,
+  "size": 30,
+  "core": [
+   "DomainBlock",
+   "ProcessModerationListsService",
+   "ModerationSuggestion",
+   "DomainAllow",
+   "DomainBlockWorker",
+   "Admin::ModerationSubscriptionsController",
+   "Admin::ExportDomainBlocksController",
+   "ModerationSubscription",
+   "Admin::ExportDomainAllowsController",
+   "ModerationSubscriptionAdvisory"
+  ],
+  "roles": {
+   "model": 8,
+   "service": 6,
+   "job": 3,
+   "http": 9,
+   "view": 4
+  },
+  "folders": [
+   [
+    "app/controllers/admin",
+    6
+   ],
+   [
+    "app/serializers/rest",
+    3
+   ],
+   [
+    "app/controllers/api",
+    2
+   ]
+  ],
+  "members": [
+   "DomainBlock",
+   "ProcessModerationListsService",
+   "ModerationSuggestion",
+   "DomainAllow",
+   "DomainBlockWorker",
+   "Admin::ModerationSubscriptionsController",
+   "Admin::ExportDomainBlocksController",
+   "ModerationSubscription",
+   "Admin::ExportDomainAllowsController",
+   "ModerationSubscriptionAdvisory",
+   "ApplyModerationSuggestionService",
+   "UnallowDomainService",
+   "Admin::ExportControllerConcern",
+   "Admin::ModerationSuggestionsController",
+   "Admin::DomainBlocksController",
+   "Api::V1::Admin::DomainBlocksController",
+   "Scheduler::ModerationListSynchronizationScheduler",
+   "Admin::Import",
+   "ModerationSubscriptionSyncService",
+   "UnblockDomainService",
+   "AfterUnallowDomainWorker",
+   "Api::V1::Admin::DomainAllowsController",
+   "Form::DomainBlockBatch",
+   "Admin::ActionLog",
+   "Admin::DomainAllowsController",
+   "Admin::ContentPoliciesHelper",
+   "AfterUnallowDomainService",
+   "REST::DomainBlockSerializer",
+   "REST::Admin::DomainBlockSerializer",
+   "REST::Admin::DomainAllowSerializer"
+  ]
+ },
+ {
+  "c": 54,
+  "size": 30,
+  "core": [
+   "MediaAttachment",
+   "AttachmentBatch",
+   "SeveredRelationship",
+   "Scheduler::VacuumScheduler",
+   "BlockDomainService",
+   "AccountRelationshipSeveranceEvent",
+   "AfterBlockDomainFromAccountService",
+   "SeveredRelationshipsController",
+   "Api::V1::MediaController",
+   "RelationshipSeveranceEvent"
+  ],
+  "roles": {
+   "model": 5,
+   "app": 7,
+   "job": 5,
+   "service": 4,
+   "http": 5,
+   "view": 4
+  },
+  "folders": [
+   [
+    "app/lib/vacuum",
+    4
+   ],
+   [
+    "app/controllers/api",
+    3
+   ],
+   [
+    "app/serializers/rest",
+    3
+   ]
+  ],
+  "members": [
+   "MediaAttachment",
+   "AttachmentBatch",
+   "SeveredRelationship",
+   "Scheduler::VacuumScheduler",
+   "BlockDomainService",
+   "AccountRelationshipSeveranceEvent",
+   "AfterBlockDomainFromAccountService",
+   "SeveredRelationshipsController",
+   "Api::V1::MediaController",
+   "RelationshipSeveranceEvent",
+   "Vacuum::MediaAttachmentsVacuum",
+   "Api::V2::MediaController",
+   "ClearDomainMediaService",
+   "PurgeDomainService",
+   "Vacuum::PreviewCardsVacuum",
+   "PurgeCustomEmojiWorker",
+   "Api::V1::DomainBlocksController",
+   "PostProcessMediaWorker",
+   "DomainClearMediaWorker",
+   "AfterAccountDomainBlockWorker",
+   "REST::MediaAttachmentSerializer",
+   "MediaProxyController",
+   "Vacuum::BackupsVacuum",
+   "ContentRetentionPolicy",
+   "Admin::Metrics::Measure::InstanceMediaAttachmentsMeasure",
+   "Vacuum::StatusesVacuum",
+   "ActivityPub::NoteSerializer::MediaAttachmentSerializer",
+   "REST::AccountRelationshipSeveranceEventSerializer",
+   "VideoMetadataExtractor",
+   "REST::TranslationSerializer::MediaAttachmentSerializer"
+  ]
+ },
+ {
+  "c": 49,
+  "size": 28,
+  "core": [
+   "AsyncRefresh",
+   "AccountSuggestions",
+   "Api::V1::AnnualReportsController",
+   "AnnualReport",
+   "WorkerBatch",
+   "Api::V1::Statuses::ContextsController",
+   "Fasp::FollowRecommendationWorker",
+   "ActivityPub::FetchAllRepliesWorker",
+   "AsyncRefreshesConcern",
+   "GeneratedAnnualReport"
+  ],
+  "roles": {
+   "model": 6,
+   "http": 8,
+   "app": 1,
+   "job": 5,
+   "service": 2,
+   "view": 6
+  },
+  "folders": [
+   [
+    "app/controllers/api",
+    6
+   ],
+   [
+    "app/workers/activitypub",
+    2
+   ],
+   [
+    "app/services/activitypub",
+    2
+   ]
+  ],
+  "members": [
+   "AsyncRefresh",
+   "AccountSuggestions",
+   "Api::V1::AnnualReportsController",
+   "AnnualReport",
+   "WorkerBatch",
+   "Api::V1::Statuses::ContextsController",
+   "Fasp::FollowRecommendationWorker",
+   "ActivityPub::FetchAllRepliesWorker",
+   "AsyncRefreshesConcern",
+   "GeneratedAnnualReport",
+   "Api::V2::SuggestionsController",
+   "FetchReplyWorker",
+   "ActivityPub::FetchRepliesService",
+   "InstanceHelper",
+   "Api::V1::SuggestionsController",
+   "InitialStateSerializer",
+   "GenerateAnnualReportWorker",
+   "AnnualReportsPresenter",
+   "Api::V2::SearchController",
+   "REST::InstanceSerializer",
+   "ActivityPub::FetchAllRepliesService",
+   "FollowRecommendationMute",
+   "ManifestSerializer",
+   "ActivityPub::FetchRepliesWorker",
+   "WrapstodonHelper",
+   "WrapstodonController",
+   "Api::V1Alpha::AsyncRefreshesController",
+   "Status::FetchRepliesConcern"
+  ]
+ },
+ {
+  "c": 23,
+  "size": 27,
+  "core": [
+   "Fasp::Provider",
+   "Fasp::Request",
+   "Fasp::BackfillWorker",
+   "Fasp::Capability",
+   "Fasp::AnnounceAccountLifecycleEventWorker",
+   "Fasp::AnnounceContentLifecycleEventWorker",
+   "Fasp::AnnounceTrendWorker",
+   "Favourite",
+   "Fasp::Subscription",
+   "Status::FaspConcern"
+  ],
+  "roles": {
+   "model": 9,
+   "app": 1,
+   "job": 7,
+   "http": 8,
+   "service": 2
+  },
+  "folders": [
+   [
+    "app/workers/fasp",
+    6
+   ],
+   [
+    "app/models/fasp",
+    4
+   ],
+   [
+    "app/models/concerns",
+    4
+   ]
+  ],
+  "members": [
+   "Fasp::Provider",
+   "Fasp::Request",
+   "Fasp::BackfillWorker",
+   "Fasp::Capability",
+   "Fasp::AnnounceAccountLifecycleEventWorker",
+   "Fasp::AnnounceContentLifecycleEventWorker",
+   "Fasp::AnnounceTrendWorker",
+   "Favourite",
+   "Fasp::Subscription",
+   "Status::FaspConcern",
+   "Fasp::BaseWorker",
+   "Admin::Fasp::CapabilityActivationsController",
+   "Fasp::AccountSearchWorker",
+   "Account::FaspConcern",
+   "FavouriteService",
+   "Fasp::BackfillRequest",
+   "Api::V1::Statuses::FavouritesController",
+   "Api::Fasp::DataSharing::V0::ContinuationsController",
+   "UnfavouriteService",
+   "Favourite::FaspConcern",
+   "UnfavouriteWorker",
+   "Admin::Fasp::ProvidersController",
+   "Fasp::Provider::DebugConcern",
+   "Admin::Fasp::RegistrationsController",
+   "Api::Fasp::RegistrationsController",
+   "Api::Fasp::BaseController",
+   "Admin::Fasp::DebugCallsController"
+  ]
+ },
+ {
+  "c": 7,
+  "size": 24,
+  "core": [
+   "AccountReachFilter",
+   "DeleteAccountService",
+   "ActivityPub::InboxesController",
+   "Keypair",
+   "CavageSignatureFeature",
+   "Scheduler::SelfDestructScheduler",
+   "ActivityPub::ProcessActivityService",
+   "ActivityPub::ObjectIntegrityProof",
+   "HttpSignatureDraft",
+   "ActivityPub::LinkedDataSignature"
+  ],
+  "roles": {
+   "model": 3,
+   "service": 4,
+   "http": 2,
+   "app": 10,
+   "job": 4,
+   "view": 1
+  },
+  "folders": [
+   [
+    "app/lib/activitypub",
+    3
+   ],
+   [
+    "app/lib/signed_request.rb",
+    3
+   ],
+   [
+    "app/services/activitypub",
+    2
+   ]
+  ],
+  "members": [
+   "AccountReachFilter",
+   "DeleteAccountService",
+   "ActivityPub::InboxesController",
+   "Keypair",
+   "CavageSignatureFeature",
+   "Scheduler::SelfDestructScheduler",
+   "ActivityPub::ProcessActivityService",
+   "ActivityPub::ObjectIntegrityProof",
+   "HttpSignatureDraft",
+   "ActivityPub::LinkedDataSignature",
+   "UpdateAccountReachWorker",
+   "SignedRequest::HttpSignature",
+   "SignedRequest",
+   "ActivityPub::FetchRemoteKeyService",
+   "AccountsController",
+   "Multibase",
+   "SignatureParser",
+   "SignedRequest::HttpMessageSignature",
+   "ActivityPub::ProcessingWorker",
+   "ResolveAccountWorker",
+   "ActivityPub::OpenTelemetry",
+   "SelfDestructHelper",
+   "BatchedRemoveStatusService",
+   "StatusStat"
+  ]
+ },
+ {
+  "c": 12,
+  "size": 24,
+  "core": [
+   "Report",
+   "Admin::BaseAction",
+   "AccountWarningPreset",
+   "ReportNote",
+   "Admin::WarningPresetsController",
+   "Admin::ReportNotesController",
+   "Admin::ModerationAction",
+   "Admin::ReportsController",
+   "ReportFilter",
+   "Admin::AccountAction"
+  ],
+  "roles": {
+   "model": 10,
+   "http": 8,
+   "job": 1,
+   "app": 3,
+   "view": 2
+  },
+  "folders": [
+   [
+    "app/controllers/admin",
+    6
+   ],
+   [
+    "app/models/admin",
+    5
+   ],
+   [
+    "app/controllers/api",
+    2
+   ]
+  ],
+  "members": [
+   "Report",
+   "Admin::BaseAction",
+   "AccountWarningPreset",
+   "ReportNote",
+   "Admin::WarningPresetsController",
+   "Admin::ReportNotesController",
+   "Admin::ModerationAction",
+   "Admin::ReportsController",
+   "ReportFilter",
+   "Admin::AccountAction",
+   "Api::V1::Admin::ReportsController",
+   "Admin::StatusBatchAction",
+   "Admin::SuspensionWorker",
+   "Tombstone",
+   "Admin::CollectionBatchAction",
+   "Admin::Accounts::ModerationActionsController",
+   "Admin::Metrics::Measure::ResolvedReportsMeasure",
+   "Admin::Metrics::Measure::OpenedReportsMeasure",
+   "REST::Admin::ReportSerializer",
+   "REST::ReportSerializer",
+   "ReportNotePolicy",
+   "Admin::CollectionsController",
+   "Api::V1::Admin::AccountActionsController",
+   "Admin::Reports::ActionsController"
+  ]
+ },
+ {
+  "c": 26,
+  "size": 20,
+  "core": [
+   "Fasp::FollowRecommendation",
+   "AccountSearchService",
+   "AccountSearchService::QueryBuilder",
+   "AccountSuggestions::Source",
+   "FollowRecommendation",
+   "SearchService",
+   "Scheduler::Fasp::FollowRecommendationCleanupScheduler",
+   "Scheduler::FollowRecommendationsScheduler",
+   "AccountSuggestions::SimilarProfilesSource",
+   "FollowRecommendationFilter"
+  ],
+  "roles": {
+   "model": 10,
+   "service": 6,
+   "job": 2,
+   "http": 2
+  },
+  "folders": [
+   [
+    "app/models/account_suggestions",
+    6
+   ],
+   [
+    "app/services/account_search_service.rb",
+    2
+   ],
+   [
+    "app/workers/scheduler",
+    2
+   ]
+  ],
+  "members": [
+   "Fasp::FollowRecommendation",
+   "AccountSearchService",
+   "AccountSearchService::QueryBuilder",
+   "AccountSuggestions::Source",
+   "FollowRecommendation",
+   "SearchService",
+   "Scheduler::Fasp::FollowRecommendationCleanupScheduler",
+   "Scheduler::FollowRecommendationsScheduler",
+   "AccountSuggestions::SimilarProfilesSource",
+   "FollowRecommendationFilter",
+   "AccountSuggestions::FaspSource",
+   "StatusesSearchService",
+   "SearchStoplight",
+   "TagSearchService",
+   "AccountSuggestions::GlobalSource",
+   "AccountSummary",
+   "Admin::FollowRecommendationsController",
+   "AccountSuggestions::SimilarProfilesSource::QueryBuilder",
+   "Api::V1::Accounts::SearchController",
+   "AccountSuggestions::SettingSource"
+  ]
+ },
+ {
+  "c": 14,
+  "size": 18,
+  "core": [
+   "Instance",
+   "Admin::InstancesController",
+   "Admin::ActionLogFilter",
+   "DeliveryFailureTracker",
+   "InstanceModerationNote",
+   "Admin::Instances::ModerationNotesController",
+   "UnavailableDomain",
+   "InstanceFilter",
+   "Admin::DomainPurgeWorker",
+   "DomainMaterializable"
+  ],
+  "roles": {
+   "model": 6,
+   "http": 4,
+   "app": 7,
+   "job": 1
+  },
+  "folders": [
+   [
+    "app/lib/admin",
+    5
+   ],
+   [
+    "app/controllers/admin",
+    3
+   ],
+   [
+    "app/models/instance.rb",
+    1
+   ]
+  ],
+  "members": [
+   "Instance",
+   "Admin::InstancesController",
+   "Admin::ActionLogFilter",
+   "DeliveryFailureTracker",
+   "InstanceModerationNote",
+   "Admin::Instances::ModerationNotesController",
+   "UnavailableDomain",
+   "InstanceFilter",
+   "Admin::DomainPurgeWorker",
+   "DomainMaterializable",
+   "Admin::ActionLogsController",
+   "Api::V1::Peers::SearchController",
+   "Admin::Metrics::Measure::InstanceReportsMeasure",
+   "InstanceModerationNotePolicy",
+   "Admin::Metrics::Measure::InstanceFollowersMeasure",
+   "Admin::Metrics::Measure::InstanceFollowsMeasure",
+   "Admin::Metrics::Measure::InstanceAccountsMeasure",
+   "Admin::Metrics::Measure::InstanceStatusesMeasure"
+  ]
+ },
+ {
+  "c": 16,
+  "size": 18,
+  "core": [
+   "CustomEmoji",
+   "Admin::Metrics::Dimension::StoreHelper",
+   "Admin::Metrics::Dimension::SoftwareVersionsDimension",
+   "SiteUpload",
+   "TranslateStatusService",
+   "InstancePresenter",
+   "CustomEmojiCategory",
+   "Admin::CustomEmojisController",
+   "Admin::TermsOfService::GeneratesController",
+   "CustomEmojiFilter"
+  ],
+  "roles": {
+   "model": 6,
+   "app": 4,
+   "service": 1,
+   "view": 3,
+   "http": 4
+  },
+  "folders": [
+   [
+    "app/lib/admin",
+    3
+   ],
+   [
+    "app/controllers/admin",
+    3
+   ],
+   [
+    "app/models/custom_emoji.rb",
+    1
+   ]
+  ],
+  "members": [
+   "CustomEmoji",
+   "Admin::Metrics::Dimension::StoreHelper",
+   "Admin::Metrics::Dimension::SoftwareVersionsDimension",
+   "SiteUpload",
+   "TranslateStatusService",
+   "InstancePresenter",
+   "CustomEmojiCategory",
+   "Admin::CustomEmojisController",
+   "Admin::TermsOfService::GeneratesController",
+   "CustomEmojiFilter",
+   "Admin::Metrics::Dimension::SpaceUsageDimension",
+   "Form::CustomEmojiBatch",
+   "Admin::SiteUploadsController",
+   "ApplicationHelper",
+   "EmojiFormatter",
+   "REST::CustomEmojiSerializer",
+   "TermsOfService::Generator",
+   "Api::V1::Statuses::TranslationsController"
+  ]
+ },
+ {
+  "c": 28,
+  "size": 18,
+  "core": [
+   "IpBlock",
+   "LoginActivity",
+   "Auth::SessionsController",
+   "SessionActivation",
+   "Scheduler::IpCleanupScheduler",
+   "SuspiciousSignInDetector",
+   "Api::V1::Admin::IpBlocksController",
+   "Admin::IpBlocksController",
+   "UserIp",
+   "Form::IpBlockBatch"
+  ],
+  "roles": {
+   "model": 7,
+   "http": 7,
+   "job": 1,
+   "app": 2,
+   "view": 1
+  },
+  "folders": [
+   [
+    "app/controllers/auth",
+    2
+   ],
+   [
+    "app/models/concerns",
+    2
+   ],
+   [
+    "app/controllers/settings",
+    2
+   ]
+  ],
+  "members": [
+   "IpBlock",
+   "LoginActivity",
+   "Auth::SessionsController",
+   "SessionActivation",
+   "Scheduler::IpCleanupScheduler",
+   "SuspiciousSignInDetector",
+   "Api::V1::Admin::IpBlocksController",
+   "Admin::IpBlocksController",
+   "UserIp",
+   "Form::IpBlockBatch",
+   "BrowserDetection",
+   "Auth::OmniauthCallbacksController",
+   "REST::Admin::IpBlockSerializer",
+   "Settings::LoginActivitiesController",
+   "Settings::SessionsController",
+   "ReauthConcern",
+   "FastIpMap",
+   "User::PamAuthenticable"
+  ]
+ },
+ {
+  "c": 37,
+  "size": 18,
+  "core": [
+   "Admin::ServerCheck::Runner",
+   "AdminMailer",
+   "SoftwareUpdate",
+   "SoftwareUpdateCheckService",
+   "Admin::ServerCheck::ElasticSearchRunner",
+   "Admin::ServerCheck::MediaPrivacyRunner",
+   "Admin::ServerCheck::SoftwareVersionRunner",
+   "SoftwareDeprecation",
+   "Admin::SoftwareUpdatesController",
+   "Admin::ServerCheck::DatabaseSchemaRunner"
+  ],
+  "roles": {
+   "model": 11,
+   "mail": 1,
+   "service": 1,
+   "http": 1,
+   "view": 1,
+   "job": 3
+  },
+  "folders": [
+   [
+    "app/models/admin",
+    9
+   ],
+   [
+    "app/workers/scheduler",
+    3
+   ],
+   [
+    "app/mailers/admin_mailer.rb",
+    1
+   ]
+  ],
+  "members": [
+   "Admin::ServerCheck::Runner",
+   "AdminMailer",
+   "SoftwareUpdate",
+   "SoftwareUpdateCheckService",
+   "Admin::ServerCheck::ElasticSearchRunner",
+   "Admin::ServerCheck::MediaPrivacyRunner",
+   "Admin::ServerCheck::SoftwareVersionRunner",
+   "SoftwareDeprecation",
+   "Admin::SoftwareUpdatesController",
+   "Admin::ServerCheck::DatabaseSchemaRunner",
+   "Admin::ServerCheck::RulesRunner",
+   "Admin::ServerCheck::SidekiqProcessRunner",
+   "InitialStatePresenter",
+   "Scheduler::PendingAccountsNotificationScheduler",
+   "Scheduler::SoftwareUpdateCheckScheduler",
+   "Scheduler::AutoCloseRegistrationsScheduler",
+   "Admin::ServerCheck::NoopRunner",
+   "Admin::ServerCheck::Result"
+  ]
+ },
+ {
+  "c": 27,
+  "size": 14,
+  "core": [
+   "Rule",
+   "Invite",
+   "RuleTranslation",
+   "Admin::RulesController",
+   "Expireable",
+   "Admin::InvitesController",
+   "InviteFilter",
+   "Auth::RegistrationsController",
+   "REST::RuleSerializer",
+   "RegistrationHelper"
+  ],
+  "roles": {
+   "model": 5,
+   "http": 6,
+   "view": 2,
+   "app": 1
+  },
+  "folders": [
+   [
+    "app/controllers/admin",
+    2
+   ],
+   [
+    "app/controllers/api",
+    2
+   ],
+   [
+    "app/models/rule.rb",
+    1
+   ]
+  ],
+  "members": [
+   "Rule",
+   "Invite",
+   "RuleTranslation",
+   "Admin::RulesController",
+   "Expireable",
+   "Admin::InvitesController",
+   "InviteFilter",
+   "Auth::RegistrationsController",
+   "REST::RuleSerializer",
+   "RegistrationHelper",
+   "Api::V1::InvitesController",
+   "InvitesController",
+   "Api::V1::Instances::RulesController",
+   "InvitePolicy"
+  ]
+ },
+ {
+  "c": 20,
+  "size": 11,
+  "core": [
+   "EmailDomainBlock",
+   "Trends::History::Day",
+   "Admin::EmailDomainBlocksController",
+   "Trends::History::Aggregate",
+   "Trends::History",
+   "EmailDomainBlock::Matcher",
+   "Api::V1::Admin::EmailDomainBlocksController",
+   "DomainResource",
+   "Form::EmailDomainBlockBatch",
+   "EmailMxValidator"
+  ],
+  "roles": {
+   "model": 6,
+   "http": 2,
+   "app": 2,
+   "view": 1
+  },
+  "folders": [
+   [
+    "app/models/trends",
+    3
+   ],
+   [
+    "app/models/email_domain_block.rb",
+    2
+   ],
+   [
+    "app/controllers/admin",
+    1
+   ]
+  ],
+  "members": [
+   "EmailDomainBlock",
+   "Trends::History::Day",
+   "Admin::EmailDomainBlocksController",
+   "Trends::History::Aggregate",
+   "Trends::History",
+   "EmailDomainBlock::Matcher",
+   "Api::V1::Admin::EmailDomainBlocksController",
+   "DomainResource",
+   "Form::EmailDomainBlockBatch",
+   "EmailMxValidator",
+   "REST::Admin::EmailDomainBlockSerializer"
+  ]
+ },
+ {
+  "c": 41,
+  "size": 10,
+  "core": [
+   "Webhook",
+   "Webhooks::DeliveryWorker",
+   "WebhookService",
+   "Admin::WebhooksController",
+   "Webhooks::PayloadRenderer",
+   "WebhookPolicy",
+   "Webhooks::PayloadRenderer::DocumentTraverser",
+   "TriggerWebhookWorker",
+   "Admin::Webhooks::SecretsController",
+   "Webhooks::EventPresenter"
+  ],
+  "roles": {
+   "model": 1,
+   "job": 2,
+   "service": 1,
+   "http": 2,
+   "app": 3,
+   "view": 1
+  },
+  "folders": [
+   [
+    "app/controllers/admin",
+    2
+   ],
+   [
+    "app/lib/webhooks",
+    2
+   ],
+   [
+    "app/models/webhook.rb",
+    1
+   ]
+  ],
+  "members": [
+   "Webhook",
+   "Webhooks::DeliveryWorker",
+   "WebhookService",
+   "Admin::WebhooksController",
+   "Webhooks::PayloadRenderer",
+   "WebhookPolicy",
+   "Webhooks::PayloadRenderer::DocumentTraverser",
+   "TriggerWebhookWorker",
+   "Admin::Webhooks::SecretsController",
+   "Webhooks::EventPresenter"
+  ]
+ },
+ {
+  "c": 66,
+  "size": 10,
+  "core": [
+   "Backup",
+   "Settings::ExportsController",
+   "ActivityPub::Adapter",
+   "BackupWorker",
+   "BackupService",
+   "ContextHelper",
+   "ActivityPub::CaseTransform",
+   "BackupPolicy",
+   "ExportSummary",
+   "BackupsController"
+  ],
+  "roles": {
+   "model": 1,
+   "http": 2,
+   "app": 3,
+   "job": 1,
+   "service": 1,
+   "view": 2
+  },
+  "folders": [
+   [
+    "app/lib/activitypub",
+    2
+   ],
+   [
+    "app/models/backup.rb",
+    1
+   ],
+   [
+    "app/controllers/settings",
+    1
+   ]
+  ],
+  "members": [
+   "Backup",
+   "Settings::ExportsController",
+   "ActivityPub::Adapter",
+   "BackupWorker",
+   "BackupService",
+   "ContextHelper",
+   "ActivityPub::CaseTransform",
+   "BackupPolicy",
+   "ExportSummary",
+   "BackupsController"
+  ]
+ },
+ {
+  "c": 57,
+  "size": 9,
+  "core": [
+   "Setting",
+   "ExtendedDescription",
+   "PrivacyPolicy",
+   "AuthorizedFetchHelper",
+   "Api::Web::SettingsController",
+   "Api::V1::Instances::ExtendedDescriptionsController",
+   "Api::V1::Instances::PrivacyPoliciesController",
+   "Form::AdminSettings",
+   "Web::Setting"
+  ],
+  "roles": {
+   "model": 5,
+   "view": 1,
+   "http": 3
+  },
+  "folders": [
+   [
+    "app/controllers/api",
+    3
+   ],
+   [
+    "app/models/setting.rb",
+    1
+   ],
+   [
+    "app/models/extended_description.rb",
+    1
+   ]
+  ],
+  "members": [
+   "Setting",
+   "ExtendedDescription",
+   "PrivacyPolicy",
+   "AuthorizedFetchHelper",
+   "Api::Web::SettingsController",
+   "Api::V1::Instances::ExtendedDescriptionsController",
+   "Api::V1::Instances::PrivacyPoliciesController",
+   "Form::AdminSettings",
+   "Web::Setting"
+  ]
+ },
+ {
+  "c": 74,
+  "size": 9,
+  "core": [
+   "Settings::ExportControllerConcern",
+   "Export",
+   "Settings::Exports::BlockedAccountsController",
+   "Settings::Exports::BlockedDomainsController",
+   "Settings::Exports::BookmarksController",
+   "Settings::Exports::CustomFiltersController",
+   "Settings::Exports::FollowingAccountsController",
+   "Settings::Exports::ListsController",
+   "Settings::Exports::MutedAccountsController"
+  ],
+  "roles": {
+   "http": 8,
+   "model": 1
+  },
+  "folders": [
+   [
+    "app/controllers/settings",
+    7
+   ],
+   [
+    "app/controllers/concerns",
+    1
+   ],
+   [
+    "app/models/export.rb",
+    1
+   ]
+  ],
+  "members": [
+   "Settings::ExportControllerConcern",
+   "Export",
+   "Settings::Exports::BlockedAccountsController",
+   "Settings::Exports::BlockedDomainsController",
+   "Settings::Exports::BookmarksController",
+   "Settings::Exports::CustomFiltersController",
+   "Settings::Exports::FollowingAccountsController",
+   "Settings::Exports::ListsController",
+   "Settings::Exports::MutedAccountsController"
+  ]
+ },
+ {
+  "c": 92,
+  "size": 9,
+  "core": [
+   "BulkImport",
+   "Settings::ImportsController",
+   "BulkImportRow",
+   "Form::Import",
+   "Vacuum::ImportsVacuum",
+   "BulkImportWorker",
+   "BulkImportRowService",
+   "Import::RowWorker",
+   "FollowLimitValidator"
+  ],
+  "roles": {
+   "model": 3,
+   "http": 1,
+   "app": 2,
+   "job": 2,
+   "service": 1
+  },
+  "folders": [
+   [
+    "app/models/bulk_import.rb",
+    1
+   ],
+   [
+    "app/controllers/settings",
+    1
+   ],
+   [
+    "app/models/bulk_import_row.rb",
+    1
+   ]
+  ],
+  "members": [
+   "BulkImport",
+   "Settings::ImportsController",
+   "BulkImportRow",
+   "Form::Import",
+   "Vacuum::ImportsVacuum",
+   "BulkImportWorker",
+   "BulkImportRowService",
+   "Import::RowWorker",
+   "FollowLimitValidator"
+  ]
+ },
+ {
+  "c": 123,
+  "size": 8,
+  "core": [
+   "Admin::Metrics::Dimension::QueryHelper",
+   "Admin::Metrics::Dimension::InstanceAccountsDimension",
+   "Admin::Metrics::Dimension::InstanceLanguagesDimension",
+   "Admin::Metrics::Dimension::LanguagesDimension",
+   "Admin::Metrics::Dimension::ServersDimension",
+   "Admin::Metrics::Dimension::SourcesDimension",
+   "Admin::Metrics::Dimension::TagLanguagesDimension",
+   "Admin::Metrics::Dimension::TagServersDimension"
+  ],
+  "roles": {
+   "app": 8
+  },
+  "folders": [
+   [
+    "app/lib/admin",
+    8
+   ]
+  ],
+  "members": [
+   "Admin::Metrics::Dimension::QueryHelper",
+   "Admin::Metrics::Dimension::InstanceAccountsDimension",
+   "Admin::Metrics::Dimension::InstanceLanguagesDimension",
+   "Admin::Metrics::Dimension::LanguagesDimension",
+   "Admin::Metrics::Dimension::ServersDimension",
+   "Admin::Metrics::Dimension::SourcesDimension",
+   "Admin::Metrics::Dimension::TagLanguagesDimension",
+   "Admin::Metrics::Dimension::TagServersDimension"
+  ]
+ },
+ {
+  "c": 130,
+  "size": 7,
+  "core": [
+   "Importer::BaseImporter",
+   "Importer::InstancesIndexImporter",
+   "Importer::TagsIndexImporter",
+   "Importer::StatusesIndexImporter",
+   "Importer::PublicStatusesIndexImporter",
+   "Importer::AccountsIndexImporter",
+   "Bookmark"
+  ],
+  "roles": {
+   "app": 6,
+   "model": 1
+  },
+  "folders": [
+   [
+    "app/lib/importer",
+    6
+   ],
+   [
+    "app/models/bookmark.rb",
+    1
+   ]
+  ],
+  "members": [
+   "Importer::BaseImporter",
+   "Importer::InstancesIndexImporter",
+   "Importer::TagsIndexImporter",
+   "Importer::StatusesIndexImporter",
+   "Importer::PublicStatusesIndexImporter",
+   "Importer::AccountsIndexImporter",
+   "Bookmark"
+  ]
+ },
+ {
+  "c": 40,
+  "size": 5,
+  "core": [
+   "UsernameBlock",
+   "Admin::UsernameBlocksController",
+   "Form::UsernameBlockBatch",
+   "Admin::UsernameBlocksHelper",
+   "UnreservedUsernameValidator"
+  ],
+  "roles": {
+   "model": 2,
+   "http": 1,
+   "view": 1,
+   "app": 1
+  },
+  "folders": [
+   [
+    "app/models/username_block.rb",
+    1
+   ],
+   [
+    "app/controllers/admin",
+    1
+   ],
+   [
+    "app/models/form",
+    1
+   ]
+  ],
+  "members": [
+   "UsernameBlock",
+   "Admin::UsernameBlocksController",
+   "Form::UsernameBlockBatch",
+   "Admin::UsernameBlocksHelper",
+   "UnreservedUsernameValidator"
+  ]
+ },
+ {
+  "c": 144,
+  "size": 5,
+  "core": [
+   "RSS::Element",
+   "RSS::Channel",
+   "RSS::Item",
+   "RSS::MediaContent",
+   "RSS::Builder"
+  ],
+  "roles": {
+   "app": 5
+  },
+  "folders": [
+   [
+    "app/lib/rss",
+    5
+   ]
+  ],
+  "members": [
+   "RSS::Element",
+   "RSS::Channel",
+   "RSS::Item",
+   "RSS::MediaContent",
+   "RSS::Builder"
+  ]
+ },
+ {
+  "c": 56,
+  "size": 4,
+  "core": [
+   "CustomFilterKeyword",
+   "Api::V1::FiltersController",
+   "Api::V2::Filters::KeywordsController",
+   "CustomFilter"
+  ],
+  "roles": {
+   "model": 2,
+   "http": 2
+  },
+  "folders": [
+   [
+    "app/controllers/api",
+    2
+   ],
+   [
+    "app/models/custom_filter_keyword.rb",
+    1
+   ],
+   [
+    "app/models/custom_filter.rb",
+    1
+   ]
+  ],
+  "members": [
+   "CustomFilterKeyword",
+   "Api::V1::FiltersController",
+   "Api::V2::Filters::KeywordsController",
+   "CustomFilter"
+  ]
+ },
+ {
+  "c": 24,
+  "size": 3,
+  "core": [
+   "Fasp::DebugCallback",
+   "Admin::Fasp::Debug::CallbacksController",
+   "Api::Fasp::Debug::V0::Callback::ResponsesController"
+  ],
+  "roles": {
+   "model": 1,
+   "http": 2
+  },
+  "folders": [
+   [
+    "app/models/fasp",
+    1
+   ],
+   [
+    "app/controllers/admin",
+    1
+   ],
+   [
+    "app/controllers/api",
+    1
+   ]
+  ],
+  "members": [
+   "Fasp::DebugCallback",
+   "Admin::Fasp::Debug::CallbacksController",
+   "Api::Fasp::Debug::V0::Callback::ResponsesController"
+  ]
+ },
+ {
+  "c": 70,
+  "size": 3,
+  "core": [
+   "RateLimiter",
+   "Api::RateLimitHeaders",
+   "RateLimitable"
+  ],
+  "roles": {
+   "app": 1,
+   "http": 1,
+   "model": 1
+  },
+  "folders": [
+   [
+    "app/lib/rate_limiter.rb",
+    1
+   ],
+   [
+    "app/controllers/concerns",
+    1
+   ],
+   [
+    "app/models/concerns",
+    1
+   ]
+  ],
+  "members": [
+   "RateLimiter",
+   "Api::RateLimitHeaders",
+   "RateLimitable"
+  ]
+ },
+ {
+  "c": 208,
+  "size": 3,
+  "core": [
+   "UserSettings::DSL::ClassMethods",
+   "UserSettings::Namespace",
+   "UserSettings::Setting"
+  ],
+  "roles": {
+   "model": 3
+  },
+  "folders": [
+   [
+    "app/models/user_settings",
+    3
+   ]
+  ],
+  "members": [
+   "UserSettings::DSL::ClassMethods",
+   "UserSettings::Namespace",
+   "UserSettings::Setting"
+  ]
+ }
+]
