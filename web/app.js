@@ -601,6 +601,8 @@ function pickLOD(w, tier, z) {
     const fs = Math.min(i >= 4 ? 22 : BASEFS, w / (chars * 0.62));
     if (fs * z >= (i < NATIVE[tier] ? UPGRADEPX : MINPX)) return [lod, fs];
   }
+  // a card that is big on screen never goes blank: it keeps at least its gist
+  if (w * S.cam.z > 150) return ['gist', Math.min(22, w / (LODS[4][1] * 0.62))];
   return ['block', Math.min(BASEFS * 1.6, w / 10)];
 }
 
