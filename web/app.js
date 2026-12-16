@@ -170,7 +170,7 @@ function conceptRows(b, L) {
   const links = conceptLinks(b.data);
   const max = L >= 3 ? 10 : 5;
   const vis = L >= 2 && linksShown(b);
-  return { links, shown: vis ? links.slice(0, max) : [], more: vis ? Math.max(0, links.length - max) : 0, about: L >= 1 ? (PRIMER?.glossary?.find((g) => g.model === b.ent)?.plain || b.data?.about || b.data?.summary || conceptGist(b.data)) : '', rules: L >= 3 ? (b.data?.rules || []).slice(0, 6) : [], life: !b.data?.actions && L >= 2 ? (b.data?.lifecycle || []).slice(0, L >= 3 ? 5 : 3) : [] };
+  return { links, shown: vis ? links.slice(0, max) : [], more: vis ? Math.max(0, links.length - max) : 0, about: L >= 1 ? (PRIMER?.glossary?.find((g) => g.model === b.ent)?.plain || EXPL.get(b.ent)?.summary || b.data?.about || b.data?.summary || '') : '', rules: L >= 3 ? (b.data?.rules || []).slice(0, 6) : [], life: !b.data?.actions && L >= 2 ? (b.data?.lifecycle || []).slice(0, L >= 3 ? 5 : 3) : [] };
 }
 // Small models show their relationships; big ones (Account has ~90) keep them indexed
 // and counted, drawn only on request. Actions lead: what you can do to the record.
@@ -189,11 +189,6 @@ function actionsHTML(b, L) {
   const more = A.methods.length > cap || A.more ? `<div class="crow more">+${A.methods.length - cap + A.more} more actions</div>` : '';
   const skip = b.skips ? `<div class="crow more">${esc(b.skips)} skips callbacks</div>` : '';
   return `<div class="csec-l">actions</div>${life}${skip}${meths}${more}`;
-}
-function conceptGist(d) {
-  const bt = (d?.fields || []).filter((f) => f.link).map((f) => f.name.replace(/_id$/, '').replace(/_/g, ' '));
-  if (bt.length >= 2) return `Links ${bt.slice(0, -1).join(', ')} and ${bt.at(-1)}`;
-  return '';
 }
 function conceptSize(b) {
   const L = Math.min(b.fid ?? 0, 3), fs = FID_FONT[L], k = b.k || 1;
@@ -215,7 +210,7 @@ function conceptHTML(b, L, tiny = false) {
   const head = `<div class="hd" data-act="meaning"><span class="cicon">◆</span><span class="nm">${esc(name)}</span><span class="lod">${b.data?.kind === 'record' ? 'record' : 'concept'}</span></div>`;
   if (L === 0 || tiny) return head;
   const ex = L >= 2 ? EXPL.get(b.ent) : null;
-  const about = (r.about ? `<div class="cabout">${gloss(r.about)}</div>` : '') + (ex?.summary ? `<div class="cabout tech">${gloss(ex.summary)}</div>` : '') + (L >= 3 && ex?.example ? `<div class="cabout tech">e.g. ${esc(ex.example)}</div>` : '');
+  const about = (r.about ? `<div class="cabout">${gloss(r.about)}</div>` : '') + (ex?.summary && ex.summary !== r.about ? `<div class="cabout tech">${gloss(ex.summary)}</div>` : '') + (L >= 3 && ex?.example ? `<div class="cabout tech">e.g. ${esc(ex.example)}</div>` : '');
   const rows = r.shown.map((l) => {
     const shown = G.boxes.has(`concept:${l.type}`);
     return `<div class="crow ${shown ? 'shown' : ''}" data-act="expandConcept" data-arg="${esc(l.type)}" data-ports="assoc:${esc(l.name)}" title="${shown ? '' : 'Show '}${esc(l.type)}"><span class="cn">${esc(l.name)}</span><span class="ct">${l.kind === 'inbound' ? '← ' : l.kind === 'has_many' || l.kind === 'has_and_belongs_to_many' ? 'many ' : ''}${esc(l.type.split('::').pop())}</span><span class="dot"></span></div>`;
@@ -260,6 +255,7 @@ function removeNode(id) {
 // callbacks stay inside the concept card ("when saved"), not as separate boxes.
 async function openModel(cid) {
   await revealConcept(cid);
+  loadExpl(cid, true); // opening a model is an explicit action: write its summary if missing
   S.focus = `concept:${cid}`;
   await relayout({ fit: true });
 }
