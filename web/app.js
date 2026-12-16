@@ -1135,7 +1135,15 @@ function drawEdges() {
   }
   for (const l of labels.filter((x) => !x.skip)) svg += `<text class="elabel ${l.k}" x="${l.x}" y="${l.y}" text-anchor="middle" style="font-size:${fsz}px">${esc(l.t.length > 48 ? l.t.slice(0, 47) + '…' : l.t)}</text>`;
   edgeG.innerHTML = svg;
-  edgeG.setAttribute('transform', 'translate(20000,20000)');
+  // size the SVG to the content: a huge fixed layer gets dropped by some browsers
+  // (Safari) once the canvas is scaled up, which hides every edge
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of [...G.boxes.values(), ...G.methods.values()]) if (n.x != null) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + n.w); y1 = Math.max(y1, n.y + n.h); }
+  if (!isFinite(x0)) { x0 = y0 = 0; x1 = y1 = 1; }
+  const M = 400;
+  const svgEl = edgeG.ownerSVGElement;
+  Object.assign(svgEl.style, { left: `${x0 - M}px`, top: `${y0 - M}px`, width: `${x1 - x0 + 2 * M}px`, height: `${y1 - y0 + 2 * M}px` });
+  edgeG.setAttribute('transform', `translate(${M - x0},${M - y0})`);
 }
 
 // ------------------------------------------------------------ exploded view
