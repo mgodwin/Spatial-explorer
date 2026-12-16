@@ -522,3 +522,15 @@ class_name: 'Mute' do has_many … end` now applies its options, so
 `Account#mute_relationships` resolves to Mute instead of a non-existent class. Locals
 made from an association chain (`mute = mute_relationships.find_or_initialize_by(…)`)
 now type their writes (`mute.save!` writes Mute). Mute: 3 writes found (was 0).
+
+## Model view leads with actions, not the object graph (Dec 16, Mark)
+
+Opening a big model and drawing every association (Account has 82) is noise. A model
+now opens as one card listing what you can do to it: `create` / `update` / `destroy`
+with the number of callbacks each runs and the jobs they start, then its own public
+methods (including concerns) that change something, each with its direct and
+downstream effects (writes X · later: Y · calls Z). Relationships are indexed and
+counted; small models (≤ 6 links, e.g. AccountMigration, Mute) show them, big ones
+show "82 relationships ▸" until asked. Clicking an action reveals that method, or the
+callbacks the verb runs, plus what they reach, each card stating what it does
+(Haiku headline when available). Edges run from the action row to what it opened.

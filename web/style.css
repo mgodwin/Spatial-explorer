@@ -492,3 +492,9 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .pcond { display: flex; gap: .4em; align-items: baseline; color: var(--ink); }
 .card.concept .clife { padding: .1em .6em; color: var(--ink-2, #555); }
 .card.concept .clife .clbl { color: var(--c-lifecycle, var(--ink-3)); font-size: .8em; text-transform: uppercase; letter-spacing: .04em; }
+.card.concept .csec-l { margin: .45em .6em .1em; font-size: .72em; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
+.card.concept .csec-l.link { cursor: pointer; }
+.card.concept .csec-l.link:hover { color: var(--select); }
+.card.concept .crow.act .cn { font-family: var(--mono, ui-monospace, monospace); font-weight: 500; }
+.card.concept .crow.act .ct { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card.concept .cabout.sub { color: var(--ink-3); }

@@ -157,7 +157,25 @@ function conceptLevel(b) {
 function conceptRows(b, L) {
   const links = conceptLinks(b.data);
   const max = L >= 3 ? 10 : 5;
-  return { links, shown: L >= 2 ? links.slice(0, max) : [], more: L >= 2 ? Math.max(0, links.length - max) : 0, about: L >= 1 ? (b.data?.about || b.data?.summary || conceptGist(b.data)) : '', rules: L >= 2 ? (b.data?.rules || []).slice(0, L >= 3 ? 6 : 2) : [], life: L >= 2 ? (b.data?.lifecycle || []).slice(0, L >= 3 ? 5 : 3) : [] };
+  const vis = L >= 2 && linksShown(b);
+  return { links, shown: vis ? links.slice(0, max) : [], more: vis ? Math.max(0, links.length - max) : 0, about: L >= 1 ? (b.data?.about || b.data?.summary || conceptGist(b.data)) : '', rules: L >= 3 ? (b.data?.rules || []).slice(0, 6) : [], life: !b.data?.actions && L >= 2 ? (b.data?.lifecycle || []).slice(0, L >= 3 ? 5 : 3) : [] };
+}
+// Small models show their relationships; big ones (Account has ~90) keep them indexed
+// and counted, drawn only on request. Actions lead: what you can do to the record.
+const linksShown = (b) => b.showLinks ?? conceptLinks(b.data).length <= 6;
+const fxText = (fx) => fx ? [fx.writes.length ? `writes ${fx.writes.map((x) => x.split('::').pop()).join(', ')}` : '', fx.later.length ? `later: ${fx.later.map((x) => x.split(/[#.]/)[0].split('::').pop()).join(', ')}` : '', fx.external.length ? `calls ${fx.external.join(', ')}` : ''].filter(Boolean).join(' · ') : '';
+function actionsHTML(b, L) {
+  const A = b.data?.actions;
+  if (!A || (!A.lifecycle.length && !A.methods.length)) return '';
+  const opened = new Set((b.opened || []).map((o) => o.port));
+  const life = A.lifecycle.map((l) => {
+    const later = [...new Set(l.callbacks.flatMap((c) => c.fx?.later || []))];
+    return `<div class="crow act ${opened.has(`life:${l.verb}`) ? 'shown' : ''}" data-act="openLife" data-arg="${l.verb}" data-ports="life:${l.verb}" title="Show the callbacks ${esc(l.verb)} runs"><span class="cn">${l.verb}</span><span class="ct">${l.callbacks.length} callback${l.callbacks.length > 1 ? 's' : ''}${later.length ? ` · later: ${esc(later.map((x) => x.split(/[#.]/)[0].split('::').pop()).slice(0, 2).join(', '))}` : ''}</span><span class="dot"></span></div>`;
+  }).join('');
+  const cap = L >= 3 ? 10 : 5;
+  const meths = A.methods.slice(0, cap).map((m) => `<div class="crow act ${opened.has(`act:${m.id}`) ? 'shown' : ''}" data-act="openAction" data-arg="${esc(m.id)}" data-ports="act:${esc(m.id)}" title="${esc(m.id)}"><span class="cn">${esc(m.name)}</span><span class="ct">${esc(fxText(m.fx))}</span><span class="dot"></span></div>`).join('');
+  const more = A.methods.length > cap || A.more ? `<div class="crow more">+${A.methods.length - cap + A.more} more actions</div>` : '';
+  return `<div class="csec-l">actions</div>${life}${meths}${more}`;
 }
 function conceptGist(d) {
   const bt = (d?.fields || []).filter((f) => f.link).map((f) => f.name.replace(/_id$/, '').replace(/_/g, ' '));
@@ -167,7 +185,7 @@ function conceptGist(d) {
 function conceptSize(b) {
   const L = Math.min(b.fid ?? 0, 3), fs = FID_FONT[L], k = b.k || 1;
   const w = Math.max(FID_W[Math.min(L, 2)], Math.round(b.ent.split('::').pop().length * fs * 0.62 + 40 + fs * 4));
-  const key = `concept|${b.id}|${L}|${w}|${G.boxes.size}`;
+  const key = `concept|${b.id}|${L}|${w}|${G.boxes.size}|${linksShown(b)}|${(b.opened || []).length}`;
   if (measureCache.has(key)) return [Math.round(w * k), Math.round(measureCache.get(key) * k)];
   const el = measurer();
   el.style.width = `${w}px`; el.style.fontSize = `${fs}px`;
@@ -191,7 +209,11 @@ function conceptHTML(b, L, tiny = false) {
   const more = r.more ? `<div class="crow more" data-act="lodp">+${r.more} more links</div>` : '';
   const rules = r.rules.map((x) => `<div class="crules" data-act="meaning">${esc(x.text)}</div>`).join('');
   const life = r.life.map((x) => `<div class="clife"><span class="clbl">${esc(x.event)}</span> ${esc(x.what)}</div>`).join('');
-  const body = about + rows + more + rules + life;
+  const acts = L >= 2 ? actionsHTML(b, L) : '';
+  const nl = r.links.length;
+  const linkHead = L >= 2 && nl ? `<div class="csec-l link" data-act="toggleLinks" title="${linksShown(b) ? 'Hide' : 'Show'} relationships">${nl} relationship${nl > 1 ? 's' : ''} ${linksShown(b) ? '▾' : '▸'}</div>` : '';
+  const sum = L === 1 && b.data?.actions ? `<div class="cabout sub">${(b.data.actions.methods.length + b.data.actions.more)} actions · ${nl} relationships</div>` : '';
+  const body = about + sum + acts + linkHead + rows + more + rules + life;
   return body ? head + `<div class="body">${body}</div>` : head;
 }
 function renderConceptBox(b, el) {
@@ -199,7 +221,7 @@ function renderConceptBox(b, el) {
   const tiny = fs * S.cam.z < 5.5;
   el.style.fontSize = `${fs}px`;
   el.className = `card concept fid-${FID[L]} ${b.fix != null ? 'fixed' : ''} ${S.focus === b.id ? 'focus' : ''}`;
-  const key = `${L}|${tiny}|${b.w}|${[...G.boxes.keys()].filter((k) => k.startsWith('concept:')).join()}`;
+  const key = `${L}|${tiny}|${b.w}|${linksShown(b)}|${(b.opened || []).length}|${[...G.boxes.keys()].filter((k) => k.startsWith('concept:')).join()}`;
   if (el.dataset.key === key) return;
   el.dataset.key = key;
   el.innerHTML = conceptHTML(b, L, tiny);
@@ -222,27 +244,27 @@ function removeNode(id) {
 // A model opens as a domain object: the concept itself, the records it points at, the
 // records that point at it, and the code that creates or changes it. Its own private
 // callbacks stay inside the concept card ("when saved"), not as separate boxes.
-async function openModel(cid, e) {
+async function openModel(cid) {
   await revealConcept(cid);
-  const d = await conceptData(cid);
   S.focus = `concept:${cid}`;
-  const near = new Set();
-  for (const f of d?.fields || []) if (f.link && f.type) near.add(f.type);
-  for (const l of d?.links || []) if (l.type && !/many/.test(l.kind)) near.add(l.type);
-  for (const x of d?.inbound || []) near.add(x.from);
-  near.delete(cid);
-  for (const t of [...near].slice(0, 4)) await revealConcept(t, { anchor: `concept:${cid}`, dir: -1 });
-  for (const w of (d?.usage?.writers || []).slice(0, 4)) await revealMethod(w, { anchor: `concept:${cid}`, dir: -1, silent: true });
-  const pub = (e.memberContracts || []).filter((c) => c && c.visibility === 'public').map((c) => ({ c, w: weight(c) })).sort((a, b) => b.w - a.w).slice(0, 3);
-  if (pub.length) { await ensureClass(cid); for (const x of pub) await revealMethod(x.c.id, { silent: true }); }
   await relayout({ fit: true });
-  wantAnn([...G.methods.keys()].slice(0, 6), true);
+}
+// An action on a model: reveal the method (or the callbacks a lifecycle verb runs)
+// and what it reaches, each card saying what it does.
+async function openAction(boxId, mid, { port = `act:${mid}`, label = '' } = {}) {
+  const b = G.boxes.get(boxId);
+  await revealMethod(mid, { anchor: boxId, dir: 1, silent: true });
+  (b.opened ||= []).some((o) => o.to === mid) || b.opened.push({ port, to: mid, label });
+  const d = pm(mid, headRev());
+  let n = 0;
+  if (d) for (const t of storyTargets(d.story || [])) if (n++ < 5) await revealMethod(t, { anchor: mid, dir: 1, silent: true });
+  wantAnn([mid, ...storyTargets(d?.story || []).slice(0, 5)], true);
 }
 async function openClass(cid, opts = {}) {
   const e = await getEntity(cid, headRev());
   await loadEntityAllRevs(cid);
   if (!e) return toast(`No class ${cid}`);
-  if ((e.ar || e.table) && !opts.anchor && !opts.asClass) return openModel(cid, e);
+  if ((e.ar || e.table) && e.kind !== 'module' && !opts.anchor && !opts.asClass) return openModel(cid);
   const ranked = e.memberContracts.filter(Boolean)
     .map((c) => ({ c, w: weight(c) }))
     .sort((a, b) => b.w - a.w);
@@ -371,8 +393,9 @@ function computeEdges() {
   // domain relationships between visible concepts
   for (const b of G.boxes.values()) {
     if (b.kind !== 'concept') continue;
-    for (const l of conceptLinks(b.data)) if (G.boxes.has(`concept:${l.type}`) && `concept:${l.type}` !== b.id)
+    if (linksShown(b)) for (const l of conceptLinks(b.data)) if (G.boxes.has(`concept:${l.type}`) && `concept:${l.type}` !== b.id)
       pairs.push([{ from: b.id, fp: `assoc:${l.name}`, to: `concept:${l.type}`, tp: 'in', kind: 'assoc', label: l.name }, 'same']);
+    for (const o of b.opened || []) if (G.methods.has(o.to)) pairs.push([{ from: b.id, fp: o.port, to: o.to, tp: 'in', kind: o.async ? 'lifecycle' : 'invoke', label: o.label || '' }, 'same']);
   }
   if (S.entries && G.methods.has(S.entries.target)) for (const e of S.entries.list) {
     if (!e.via.length || !G.methods.has(e.entry)) continue; // direct calls already have their edge
@@ -1749,6 +1772,15 @@ nodesEl.addEventListener('click', async (ev) => {
       S.focus = id; S.valueHL = null; if (S.trace && !S.trace.methods.includes(id)) S.trace = null; wantAnn([id], true); return relayout({ anchor: id });
     case 'focusbox': S.focus = id; return relayout({ anchor: id });
     case 'meaning': S.focus = id; openMeaning(G.boxes.get(id)?.ent || id); return relayout({ anchor: id });
+    case 'openAction': { S.focus = arg; await openAction(id, arg); return relayout({ anchor: id }); }
+    case 'openLife': {
+      const b = G.boxes.get(id);
+      const l = b.data?.actions?.lifecycle.find((x) => x.verb === arg);
+      for (const c of (l?.callbacks || []).slice(0, 8)) if (c.target) { await revealMethod(c.target, { anchor: id, dir: 1, silent: true }); (b.opened ||= []).some((o) => o.to === c.target) || b.opened.push({ port: `life:${arg}`, to: c.target, label: c.event, async: true }); }
+      wantAnn((l?.callbacks || []).map((c) => c.target).filter(Boolean).slice(0, 8), true);
+      return relayout({ anchor: id });
+    }
+    case 'toggleLinks': { const b = G.boxes.get(id); b.showLinks = !linksShown(b); return relayout({ anchor: id }); }
     case 'expandConcept': {
       const cid = `concept:${arg}`;
       if (G.boxes.has(cid)) { S.focus = cid; return relayout({ anchor: cid }); }

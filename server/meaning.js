@@ -73,7 +73,7 @@ export function meaning(idx, root, id) {
   const loc = locale(root);
   // a model's own declarations plus those of the concerns it includes
   const mods = [e, ...(e.include_ids || []).map((x) => idx.entities.get(x)).filter((x) => x && !x.ar && !x.table)];
-  const R = { ...(e.rails || {}), associations: mods.flatMap((x) => x.rails?.associations || []), validations: mods.flatMap((x) => (x.rails?.validations || []).map((v) => ({ ...v, owner: x.id }))), callbacks: mods.flatMap((x) => x.rails?.callbacks || []) };
+  const R = { ...(e.rails || {}), associations: mods.flatMap((x) => x.rails?.associations || []), validations: mods.flatMap((x) => (x.rails?.validations || []).map((v) => ({ ...v, owner: x.id }))), callbacks: mods.flatMap((x) => (x.rails?.callbacks || []).map((c) => ({ ...c, target: c.target || (c.method ? `${x.id}#${c.method}` : null) }))) };
   const at = (line, f = file) => ({ file: f, line });
 
   // the comment right above the class line, skipping schema annotations
@@ -146,12 +146,51 @@ export function meaning(idx, root, id) {
     for (const from of owners) inbound.push({ from, name: a.name, kind: a.kind, via: o.id !== from ? o.id : undefined });
   }
 
+  // What you can do to it. Lifecycle verbs (create/update/destroy) with the callbacks
+  // each one runs, and the model's own public methods that change something.
+  const fxOf = (mid) => {
+    const f = idx.methodFull(mid);
+    if (!f) return null;
+    const p = f.ports || {}, sm = f.summary || {};
+    const all = (k) => [...(p[k] || []), ...(sm[k] || [])];
+    const uniq = (xs) => [...new Set(xs.filter(Boolean))];
+    return {
+      writes: uniq(all('writes').map((o) => o.model)).slice(0, 4),
+      later: uniq(all('spawns').map((o) => o.target || o.label)).slice(0, 4),
+      external: uniq(all('external').map((o) => o.external)).slice(0, 3),
+      calls: uniq(all('calls').map((o) => o.target).filter((t) => t && !mods.some((x) => t.startsWith(`${x.id}#`) || t.startsWith(`${x.id}.`)))).slice(0, 4),
+    };
+  };
+  const PHASES = {
+    create: /^(before|after|around)_(validation|save|create)$|^after_(create|save)_commit$/,
+    update: /^(before|after|around)_(validation|save|update)$|^after_(update|save)_commit$/,
+    destroy: /^(before|after|around)_destroy$|^after_destroy_commit$/,
+  };
+  const lifecycleActions = Object.entries(PHASES).map(([verb, re]) => {
+    const cbs = (R.callbacks || []).filter((c) => re.test(c.event) || ((c.event === 'after_commit' || c.event === 'after_rollback') && (!c.on || c.on.includes(verb))))
+      .map((c) => ({ event: c.event.replace(/_/g, ' '), what: words(c.method || 'block'), target: c.target || null, cond: c.if || c.unless ? `${c.if ? 'if' : 'unless'} ${String(c.if || c.unless).replace(/^:/, '').replace(/_/g, ' ')}` : '', fx: c.target ? fxOf(c.target) : null, ...at(c.line, c.file) }));
+    return { verb, callbacks: cbs };
+  }).filter((a) => a.callbacks.length);
+  const ownMethods = [];
+  for (const x of mods) for (const mid of x.members || []) {
+    const m = idx.methods.get(mid);
+    if (!m || m.visibility !== 'public' || m.singleton || /=$/.test(m.name)) continue;
+    const fx = fxOf(mid);
+    const effects = fx ? fx.writes.length + fx.later.length + fx.external.length : 0;
+    if (!effects && !/!$/.test(m.name)) continue;
+    const weight = effects * 2 + (fx?.calls.length || 0) + (/!$/.test(m.name) ? 2 : 0);
+    ownMethods.push({ id: mid, name: m.name, fx, weight, from: x.id !== id ? x.id : undefined });
+  }
+  ownMethods.sort((a, b) => b.weight - a.weight || a.name.localeCompare(b.name));
+  const actions = { lifecycle: lifecycleActions, methods: ownMethods.slice(0, 14), more: Math.max(0, ownMethods.length - 14) };
+
   return {
     id, kind: e.ar || e.table ? 'record' : e.lane, table: e.table || null, file, line: start,
     about, fields, links, rules, constants: constLines.slice(0, 6), scopes: scopes.slice(0, 8), enums,
     lifecycle: (R.callbacks || []).map((c) => ({ event: c.event.replace(/_/g, ' '), what: words(c.method || 'block'), ...at(c.line, c.file) })).slice(0, 8),
     usage: { writes: writers, reads: readers, writers: [...writerIds.keys()].slice(0, 12), readers: [...readerIds.keys()].slice(0, 12) },
     inbound: inbound.slice(0, 12),
+    actions,
     note: consts.length && !constLines.length ? consts.map((c) => c.name).join(', ') : undefined,
   };
 }
