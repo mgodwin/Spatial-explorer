@@ -222,7 +222,9 @@ export function mergeStories(a, b) {
 // used to choose which neighbors to put on the canvas.
 export function storyTargets(story) {
   const out = [];
-  const walk = (xs) => xs.forEach((n) => (n.t === 'block' ? walk(n.children) : (n.kind === 'call' || n.kind === 'spawn') && n.target && out.push(n)));
+  // only components the method hands work to: jobs it starts and calls that
+  // themselves change something (getters and formatters stay inside the region)
+  const walk = (xs) => xs.forEach((n) => (n.t === 'block' ? walk(n.children) : ((n.kind === 'call' && n.fx) || n.kind === 'spawn') && n.target && out.push(n)));
   walk(story);
   return [...new Map(out.sort((a, b) => weight(b) - weight(a)).map((n) => [n.target, n])).keys()];
 }

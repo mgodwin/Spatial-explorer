@@ -133,7 +133,7 @@ module Spatial
   UNTYPED_PERSIST = %w[save! update! update_columns update_column update_all destroy! destroy_all delete_all insert_all insert_all! upsert_all create! increment! toggle! find_or_create_by! update_attribute].freeze
   EXTERNAL_CONSTS = %w[Net::HTTP Faraday HTTP HTTParty RestClient Excon Typhoeus Aws Stripe Twilio Redis OpenSSL Resolv Socket TCPSocket URI Down].freeze
   EMIT_METHODS = %w[instrument broadcast broadcast_to publish emit notify trigger broadcast_replace_to broadcast_append_to broadcast_prepend_to broadcast_remove_to broadcast_update_to].freeze
-  SPAWN_METHODS = %w[perform_later perform_async perform_in perform_at perform_bulk deliver_later set enqueue].freeze
+  SPAWN_METHODS = %w[perform_later perform_async perform_in perform_at perform_bulk push_bulk deliver_later set enqueue].freeze
   BENIGN = %w[
     puts p pp print require require_relative attr_reader attr_writer attr_accessor private protected public module_function
     include extend prepend lambda proc loop freeze dup tap then yield_self block_given? respond_to? is_a? kind_of? nil? present?
@@ -1148,12 +1148,18 @@ module Spatial
         if rt[:coll] && %w[<< push concat].include?(name)
           # appending to a has_many association saves the record (when the owner is persisted)
           sem = ActiveRecordDialect::PERSIST["save"] || {}
+          inner = args.first.is_a?(Prism::CallNode) && %i[build new create].include?(args.first.name) && args.first.arguments ? args.first.arguments.arguments : []
+          kv = kw_vals(inner)
           return add(base.merge(k: "WRITE", label: "#{ent[:name]}.#{name}", model: cls, table: ent[:table], persist: "append", sem: sem,
-                                attrs: [], conf: conf, lifecycle_events: ActiveRecordDialect.callback_events(%w[validation save create])))
+                                attrs: kv.keys, kv: kv, conf: conf, lifecycle_events: ActiveRecordDialect.callback_events(%w[validation save create])))
         end
         if (sem = ActiveRecordDialect::PERSIST[name])
           attrs = sem[:attrs] == :positional ? (args.first.is_a?(Prism::SymbolNode) ? [args.first.unescaped] : []) : kw_keys(args)
           kv = sem[:attrs] == :positional ? (attrs.any? && args[1] ? { attrs[0] => text(args[1], 80) } : {}) : kw_vals(args)
+          # `assoc << assoc.build(k: v)`: the record's fields live on the inner build/new call
+          if kv.empty? && args.first.is_a?(Prism::CallNode) && %i[build new create create!].include?(args.first.name) && args.first.arguments
+            kv = kw_vals(args.first.arguments.arguments)
+          end
           return add(base.merge(k: "WRITE", label: "#{ent[:name]}#{rt[:cls] || rt[:coll] ? '.' : '#'}#{name}", model: cls, table: ent[:table],
                                 persist: name, sem: sem, attrs: attrs, kv: kv, conf: conf, bulk: !!sem[:bulk] || !!rt[:coll],
                                 lifecycle_events: ActiveRecordDialect.callback_events(sem[:lifecycle])))

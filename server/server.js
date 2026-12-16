@@ -1,7 +1,7 @@
 // Spatial Software Explorer — server.
 // Holds behavioral-IR indexes in memory (one per repo@rev), answers lazy
 // neighborhood queries, serves source text, and computes semantic diffs.
-import { buildStory } from './story.js';
+import { buildStory, registeredAs } from './story.js';
 import { purpose } from './purpose.js';
 import { meaning } from './meaning.js';
 import { annotate } from './annotate.js';
@@ -243,6 +243,7 @@ class Idx {
     c.ops = m.ops;
     c.field_uses = m.field_uses;
     c.callers = this.callers.get(m.id) || [];
+    c.registeredAs = registeredAs(this, m.id);
     // lifecycle effects of each persistence write: which callbacks fire
     c.lifecycle = {};
     for (const o of m.ops) {

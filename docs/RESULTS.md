@@ -567,3 +567,17 @@ and a 2–5 sentence **detail** (behavior level). No familiarity mode: domain wo
 short and undefined in the text but are underlined; hovering one shows its plain
 definition and marks it known (per repo, in localStorage), after which it is no longer
 underlined anywhere.
+
+## Methods as behavior regions (Dec 16, Mark's visual grammar)
+Behavior fidelity now draws a method as a region built from the story tree (web/region.js), not a doc card:
+public method = region; guard clauses and if/else pairs = a question with yes/no lanes (the card widens with
+lane nesting); own-class helpers = nested, collapsed steps (click to expand in place, ↗ to open the definition)
+that keep the records they create visible as data objects; creates = "new record" objects with their fields
+(fields of `assoc << assoc.build(k: v)` now come from the inner build call); saves/updates = a state marker
+with a "runs N callbacks" chip that lists them on click; methods registered as callbacks get an
+"also before create" badge (`registeredAs` on /api/method). Unresolved operations stay visible as "?" chips.
+Auto-reveal on open is narrowed to components the method hands work to (calls with effects, jobs); written
+records and their callbacks are no longer revealed as neighbour cards; error edges only for the focused card.
+`push_bulk` counts as starting a job. Inspect now centres tall cards vertically.
+Limitations: condition wording is mechanical ("local, no public key, no keypairs?"), not domain phrasing;
+some association appends are attributed to the wrong model (MoveWorker#rewrite_follows! shows "Account new record").

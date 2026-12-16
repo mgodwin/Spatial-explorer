@@ -11,6 +11,7 @@
 // so the focal method can show source while its neighbors show contracts and
 // the periphery shows names — foveated, not a scaled bitmap.
 import { dedupEdges, prSeed } from './core.js';
+import { regionHTML, regionSpan } from './region.js';
 import { storyHTML, effectsHTML, fullLines, mergeStories, storyTargets, markCrossings } from './story.js';
 import { highlightLine, esc } from './highlight.js';
 
@@ -20,6 +21,7 @@ const stage = $('#stage'), world = $('#world'), nodesEl = $('#nodes'), lanesEl =
 
 // ------------------------------------------------------------------ state
 const S = {
+  rgOpen: new Set(), // expanded helpers and callback lists inside behavior regions (mid|path)
   detailZ: 0.55, // legacy (unused by method cards)
   detail: 'auto',  // auto: fidelity follows the screen space each card has; manual: fixed level
   fid: 2,          // requested level in manual mode (index into FID)
@@ -271,7 +273,7 @@ async function openAction(boxId, mid, { port = `act:${mid}`, label = '' } = {}) 
   let n = 0;
   if (d) for (const t of storyTargets(d.story || [])) if (n++ < 5) await revealMethod(t, { anchor: mid, dir: 1, silent: true });
   wantAnn([mid, ...storyTargets(d?.story || []).slice(0, 5)], true);
-  await revealWriteEffects(mid);
+  // callbacks of what it writes are a badge inside the region, not auto-revealed
 }
 async function openClass(cid, opts = {}) {
   const e = await getEntity(cid, headRev());
@@ -361,9 +363,9 @@ async function openMethod(mid, { neighbors = true } = {}) {
     for (const t of storyTargets(d.story || [])) if (n++ < 8) await revealMethod(t, { anchor: mid, dir: 1, silent: true });
     // the records it is handed (input types proven from what callers pass)
     const ins = (d.ops || []).filter((o) => o.k === 'INPUT' && o.type).map((o) => o.type);
-    const writes = [...(d.ops || []).filter((o) => o.k === 'WRITE' && o.model), ...(d.summary?.writes || [])].map((o) => o.model).filter(Boolean);
-    for (const t of new Set([...ins, ...writes])) await revealConcept(t, { anchor: mid, dir: -1 });
-    await revealWriteEffects(mid);
+    // records it creates or saves are drawn inside the region as data objects;
+    // their callbacks are a badge you can open, not auto-revealed neighbours
+    for (const t of new Set(ins)) await revealConcept(t, { anchor: mid, dir: -1 });
     await showEntries(mid);
   }
   await relayout({ fit: true });
@@ -411,7 +413,7 @@ function edgesFor(d, rev) {
       for (const cb of d.lifecycle[o.i]) if (cb.target && vis(cb.target)) out.push({ from: d.id, fp: port, to: cb.target, tp: 'in', kind: 'lifecycle', label: cb.event });
     }
     if (o.k === 'THROW') {
-      for (const c of d.callers || []) if (vis(c.from)) out.push({ from: d.id, fp: port, to: c.from, tp: `op:${c.op}`, kind: 'error', label: o.exc });
+      if (S.focus === d.id) for (const c of d.callers || []) if (vis(c.from)) out.push({ from: d.id, fp: port, to: c.from, tp: `op:${c.op}`, kind: 'error', label: o.exc });
     }
   }
   // effects through private helpers that are not on the canvas: attach to the summary port
@@ -523,7 +525,7 @@ const FID_LOD = ['name', 'gist', 'contract', 'flow', 'expr', 'source'];
 // card that balloons and shoves its neighbours away.
 const FID_FONT = [22, 22, 12.8, 7.8, 5.3, 3.9];
 const FID_W = [240, 300, 320, 340, 360, 380];
-const FID_MAXH = [64, 230, 300, 400, 380, 380];
+const FID_MAXH = [64, 230, 300, 900, 380, 380];
 const READ_UP = 11.5, READ_DOWN = 9.8;
 // A level chosen explicitly (Manual, a pin, or the focus boost) may be richer than the
 // current magnification can show; such a card is scaled up once, when the choice is
@@ -577,15 +579,24 @@ function measurer() {
   if (!measureEl) { measureEl = document.createElement('div'); measureEl.className = 'card measuring'; measureEl.style.cssText = 'position:absolute;left:-99999px;top:0;visibility:hidden;height:auto;'; nodesEl.appendChild(measureEl); }
   return measureEl;
 }
+// Behavior regions widen with branch nesting (lanes sit side by side).
+function cardW(m, L) {
+  if (L !== 3) return FID_W[L];
+  const d = mData(m.id);
+  if (!d) return FID_W[L];
+  if (m._spanFor !== d) { m._spanFor = d; m._span = regionSpan(storyOf(m, d)); }
+  return Math.round(FID_W[L] * Math.min(2.6, 1 + 0.55 * (m._span - 1)));
+}
+
 function measureCard(m, L) {
   const d = mData(m.id);
-  const k = `${m.id}|${L}|${!!d}|${S.pr?.head || ''}|${S.view}|${d?.purpose?.steps?.length || 0}|${JSON.stringify(m.sx || {})}`;
+  const k = `${m.id}|${L}|${[...S.rgOpen].filter((x) => x.startsWith(m.id + '|')).join(',')}|${!!d}|${S.pr?.head || ''}|${S.view}|${d?.purpose?.steps?.length || 0}|${JSON.stringify(m.sx || {})}`;
   if (measureCache.has(k)) return measureCache.get(k);
   let h;
   if (L === 5) h = 40 + 15.5 * ((d?.lines || 10) + (S.pr ? 6 : 0)) / (14 / FID_FONT[5]) + 12;
   else {
     measurer();
-    measureEl.style.width = `${FID_W[L]}px`;
+    measureEl.style.width = `${cardW(m, L)}px`;
     measureEl.style.fontSize = `${FID_FONT[L]}px`;
     measureEl.className = `card measuring lod-${FID_LOD[L]}`;
     measureEl.innerHTML = cardHTML(m, d, FID_LOD[L], diffStatus(m.id));
@@ -597,7 +608,7 @@ function measureCard(m, L) {
 }
 
 function methodSize(m) {
-  if (m.fid != null) return [Math.round(FID_W[m.fid] * (m.k || 1)), Math.round(measureCard(m, m.fid) * (m.k || 1))];
+  if (m.fid != null) return [Math.round(cardW(m, m.fid) * (m.k || 1)), Math.round(measureCard(m, m.fid) * (m.k || 1))];
   const d = mData(m.id);
   const nOps = d ? d.ops.filter((o) => !(o.attr_read || (o.k === 'READ' && o.assoc && !o.defs?.length) || (o.opaque && !o.defs?.length))).length : 6;
   const lines = d ? d.lines : 10;
@@ -1096,7 +1107,7 @@ function cardHTML(m, d, lod, st) {
   const why = (l) => d.purpose && d.purpose.steps.length ? purposeHTML(d, l) : storyCardHTML(m, d, l);
   if (lod === 'gist') return head + `<div class="body">${why('gist')}</div>`;
   if (lod === 'contract') return head + `<div class="body">${why('contract')}</div>`;
-  if (lod === 'flow') return head + `<div class="body">${why('flow')}</div>`;
+  if (lod === 'flow') return head + `<div class="body">${regionHTML(storyOf(m, d), { mid: m.id, open: S.rgOpen, ann, gloss, title: ann(m.id)?.headline || '', registeredAs: d.registeredAs })}</div>`;
   if (lod === 'expr') return head + `<div class="body">${flowHTML(m, d, true)}</div>`;
   return head + `<div class="body"><div class="src">loading source…</div></div>`;
 }
@@ -1846,6 +1857,7 @@ nodesEl.addEventListener('click', async (ev) => {
       renderCard(m); return scheduleEdges();
     }
     case 'sxminor': { const m = G.methods.get(id); m.sxMinor = !m.sxMinor; renderCard(m); return scheduleEdges(); }
+    case 'rgToggle': { const k = `${id}|${arg}`; S.rgOpen.has(k) ? S.rgOpen.delete(k) : S.rgOpen.add(k); measureCache.clear(); return relayoutAt(lastPointer); }
     case 'pin': { const m = G.methods.get(id) || G.boxes.get(id); m.pinned = m.fix == null; m.fix = m.pinned ? m.fid : null; S.rescale = true; syncDetailBar(); return relayout({ anchor: id }); }
     case 'close': removeNode(id); return relayout({ anchor: S.focus });
     case 'hidden': return showHiddenMembers(id, t);
@@ -1879,7 +1891,7 @@ function inspect(id) {
   const z = Math.min(14 / fontOf(m), (vw * 0.92) / m.w, Math.max(14 / fontOf(m) * 0.75, (vh * 0.9) / m.h));
   S.cam.z = z;
   S.cam.x = vw / 2 - (m.x + m.w / 2) * z;
-  S.cam.y = Math.max(20, vh / 2 - (m.y + m.h / 2) * z) - Math.max(0, (m.h * z - vh) / 2 + 20) * 0;
+  S.cam.y = vh / 2 - (m.y + m.h / 2) * z;
   if (m.h * z > vh) S.cam.y = 24 - m.y * z;
   world.classList.add('anim'); applyCamera(); renderAll(); scheduleEdges();
   setTimeout(() => world.classList.remove('anim'), 400);

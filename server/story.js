@@ -79,8 +79,12 @@ function stepFor(idx, m, o, ops, ctx) {
       if (o.state === 'ivar') return null;
       const kv = Object.entries(o.kv || {}).map(([k, v]) => `${k}: ${clip(v, 18)}`);
       const cbs = callbacksFor(idx, o);
+      const fields = Object.keys(o.kv || {}).length ? Object.keys(o.kv) : [...new Set([...(o.args || []).join(' ').matchAll(/(?:^|[(,\s])(\w+):\s/g)].map((x) => x[1]))];
       return {
-        t: 'step', kind: 'write', text: o.model ? `${shortModel(o.model)}.${o.persist || (o.dirty ? (o.attrs || [])[0] + '=' : 'write')}` : clip(o.label, 40),
+        t: 'step', kind: 'write', model: o.model || null, persist: o.persist || null, fields: fields.length ? fields : (o.attrs || []),
+        creates: /^(create!?|new|build|insert!?|append|<<|find_or_create_by!?|first_or_create!?|create_with)$/.test(o.persist || ''),
+        removes: /^(destroy!?|delete|destroy_all|delete_all|discard)$/.test(o.persist || ''),
+        text: o.model ? `${shortModel(o.model)}.${o.persist || (o.dirty ? (o.attrs || [])[0] + '=' : 'write')}` : clip(o.label, 40),
         sub: kv.length ? kv.slice(0, 2).join(', ') + (kv.length > 2 ? ` +${kv.length - 2}` : '') : (o.attrs || []).join(', '),
         bulk: !!o.bulk, skipsCallbacks: o.sem && !o.sem.callbacks ? (idx.callbacks.get(o.model) || []).length : 0,
         inline: cbs.filter((c) => !COMMIT_EVENTS.has(c.event)).map((c) => (c.target ? short(c.target) : c.method)),
@@ -109,7 +113,7 @@ function stepFor(idx, m, o, ops, ctx) {
           const inner = build(idx, h, { ...ctx, depth: ctx.depth + 1, seen: new Set([...ctx.seen, o.target]) }, o.i);
           const kids = inner.filter((s) => !(s.t === 'step' && s.kind === 'return'));
           if (!kids.length) return null; // pure helper: no behavior to show at this level
-          return { t: 'block', kind: 'helper', label: short(o.target), target: o.target, op: o.i, children: kids };
+          return { t: 'block', kind: 'helper', label: short(o.target), target: o.target, op: o.i, children: kids, registeredAs: registeredAs(idx, o.target) };
         }
         if (own) return null;
         const fx = effectsOf(idx, o.target);
@@ -142,7 +146,7 @@ function build(idx, m, ctx, viaOp = null) {
     while (k < F.length && k + 1 < stack.length && stack[k + 1].id === F[k].id) k++;
     stack.length = k + 1;
     for (const f of F.slice(k)) {
-      const b = { t: 'block', kind: f.kind, label: f.label, op: viaOp ?? f.op, dec: f.kind === 'if' ? f.op : undefined, children: [] };
+      const b = { t: 'block', kind: f.kind, label: f.label, op: viaOp ?? f.op, dec: f.kind === 'if' ? f.op : undefined, br: f.kind === 'if' ? f.br : undefined, via: viaOp != null ? true : undefined, children: [] };
       stack[stack.length - 1].node.children.push(b);
       stack.push({ id: f.id, node: b });
     }
@@ -236,4 +240,16 @@ export function storySize(nodes) {
   let n = 0;
   for (const x of nodes) n += x.t === 'block' ? 1 + storySize(x.children) : 1 + (x.commit?.length ? 1 : 0);
   return n;
+}
+
+// Which lifecycle events a method is registered for (e.g. generate_keys is also
+// a before_create callback). Shown as a badge, never auto-expanded.
+export function registeredAs(idx, mid) {
+  const owner = mid.split('#')[0], name = mid.split('#')[1];
+  const out = [];
+  for (const [model, cbs] of idx.callbacks) for (const cb of cbs) {
+    if (cb.method !== name) continue;
+    if (cb.target ? cb.target === mid : (model === owner || (cb.declared_in || '') === owner)) out.push({ event: cb.event, model, if: cb.if, unless: cb.unless, on: cb.on });
+  }
+  return out;
 }
