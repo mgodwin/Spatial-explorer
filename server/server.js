@@ -2,6 +2,7 @@
 // Holds behavioral-IR indexes in memory (one per repo@rev), answers lazy
 // neighborhood queries, serves source text, and computes semantic diffs.
 import { buildStory } from './story.js';
+import { purpose } from './purpose.js';
 import { traceValue } from './trace.js';
 import { computeDomains } from './domains.js';
 import { entryPoints } from './entry.js';
@@ -225,6 +226,7 @@ class Idx {
       callers: (this.callers.get(m.id) || []).length,
       summary: this.summary(m.id),
       story: this.story(m.id),
+      purpose: purpose(this, m.id),
     };
   }
 

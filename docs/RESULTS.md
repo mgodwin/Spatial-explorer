@@ -427,3 +427,16 @@ Rails-specific. Edges leave a card from the bottom and enter the next card from 
   and route chips no longer squeeze out the method name.
 - `test/interact.mjs` drives the app with real wheel, drag and click events, and reports
   page errors and average frame time (about 16 ms per frame while zooming on Mastodon).
+
+## "What it does" layer (Dec 16)
+Cards above source now show a deterministic reading of the method (server/purpose.js),
+built only from the IR + story: a headline (verb from class/method name + main input,
+with a model type guessed from the variable name and marked `?`), the names it binds
+(`source account = migration's account`), and numbered steps named after helpers, each
+with what it changes (`source account: moved to account → target account`) or starts
+(`later: move (source account, target account)` + the job's own first steps). `if/unless`
+pairs become one decision (`target account local and source account local?` yes/no).
+Mark's hand-written MoveService/MoveWorker target is the fixture to aim at. Gaps vs it:
+labels are helper names, not intent ("transfer relationships"); no direct-vs-downstream
+split in header badges yet; edges still start at the card, not the producing step (ports).
+An optional LLM pass could rewrite step labels from this structure, cached per commit.

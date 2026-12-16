@@ -323,10 +323,16 @@ function methodSize(m) {
   const lines = d ? d.lines : 10;
   switch (m.tier) {
     case 'stub': return [240, 36];
-    case 'contract': return [300, 92];
-    case 'flow': return [500, 140];
+    case 'contract': return d?.purpose?.steps.length ? [400, 44 + purposeH(d)] : [300, 92];
+    case 'flow': return d?.purpose?.steps.length ? [480, 44 + purposeH(d)] : [500, 140];
     case 'source': return [620, Math.min(660, Math.max(150, 44 + 17 * (lines + (S.pr ? 6 : 0)) + 14))];
   }
+}
+function purposeH(d) {
+  const P = d.purpose;
+  let h = 30 + (P.aliases.length ? 20 * Math.ceil(Math.min(3, P.aliases.length) / 2) : 0);
+  for (const x of P.steps.slice(0, 5)) h += 24 + 18 * (x.question ? x.branches.length : Math.min(3, x.effects.length));
+  return h + (P.steps.length > 5 ? 18 : 0) + 8;
 }
 function contractRows(d) {
   const p = d.ports;
@@ -791,12 +797,40 @@ function cardHTML(m, d, lod, st) {
   const head = `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${entChip}${d.visibility !== 'public' ? `<span class="vis">${d.visibility}</span>` : ''}${effects}${badge}${lodLbl ? `<span class="lod">${lodLbl}</span>` : ''}${tools}</div>`;
   if (lod === 'block') return `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${entChip}</div>`;
   if (lod === 'name') return head;
-  if (lod === 'gist') return head + `<div class="body">${storyCardHTML(m, d, 'gist')}</div>`;
-  if (lod === 'contract') return head + `<div class="body">${storyCardHTML(m, d, 'contract')}</div>`;
-  if (lod === 'flow') return head + `<div class="body">${storyCardHTML(m, d, 'flow')}</div>`;
-  // no text listings above source: the operations level renders as shapes too
-  if (lod === 'expr') return head + `<div class="body">${storyCardHTML(m, d, 'flow')}</div>`;
+  const why = (l) => d.purpose && d.purpose.steps.length ? purposeHTML(d, l) : storyCardHTML(m, d, l);
+  if (lod === 'gist') return head + `<div class="body">${why('gist')}</div>`;
+  if (lod === 'contract') return head + `<div class="body">${why('contract')}</div>`;
+  if (lod === 'flow' || lod === 'expr') return head + `<div class="body">${why('flow')}</div>`;
   return head + `<div class="body"><div class="src">loading source…</div></div>`;
+}
+
+// "What it does": headline, the names it works with, and its steps with what each
+// changes or starts. Built server-side from the IR (server/purpose.js).
+function purposeHTML(d, lod) {
+  const P = d.purpose;
+  if (!P) return '';
+  const ty = (x) => x.type ? `<span class="pty" title="type guessed from the name">${esc(x.type.split('::').pop())}${x.many ? 's' : ''}?</span>` : '';
+  const head = `<div class="phead">${esc(P.headline.split(' · ')[0])}${P.inputs[0] ? ` <span class="pin">${esc(P.inputs[0].name)}</span>${ty(P.inputs[0])}` : ''}</div>`;
+  if (lod === 'gist') {
+    const names = P.steps.filter((x) => x.name).map((x) => esc(x.name));
+    return head + (names.length ? `<div class="psteps-g">${names.slice(0, 4).join(' <span class="parr">›</span> ')}${names.length > 4 ? ' …' : ''}</div>` : '');
+  }
+  const al = P.aliases.slice(0, 3).map((a) => `<span class="pal"><b>${esc(a.name)}</b> = ${esc(a.from)}</span>`).join('');
+  const fxRow = (e) => {
+    const down = e.target && mData(e.target)?.purpose;
+    const why = down ? down.steps.filter((x) => x.name).slice(0, 3).map((x) => x.name).join(', ') : '';
+    return `<div class="pfx"><i class="fxd ${e.kind === 'external' ? 'ext' : e.kind}"></i>${esc(e.text)}${why ? `<span class="pwhy"> — ${esc(why)}</span>` : ''}</div>`;
+  };
+  const rows = P.steps.slice(0, 5).map((x, i) => {
+    if (x.question) {
+      const br = x.branches.map((b) => `<div class="pbr"><span class="pwhen ${b.when}">${b.when}</span>${esc(b.items.join(', ') || '—')}${b.more ? ` +${b.more}` : ''}</div>`).join('');
+      return `<div class="pstep"><span class="pn dec">◇</span><div><div class="pname">${esc(x.question)}</div>${br}</div></div>`;
+    }
+    const async = x.effects.length && x.effects.every((e) => e.kind === 'spawn');
+    const fx = x.effects.slice(0, 2).map(fxRow).join('') + (x.effects.length > 2 ? `<div class="pfx more">+${x.effects.length - 2} more</div>` : '');
+    return `<div class="pstep"><span class="pn">${i + 1}</span><div><div class="pname">${esc(x.name || 'then')}${async ? '<span class="pasync">later</span>' : ''}</div>${fx}</div></div>`;
+  }).join('');
+  return `<div class="purpose">${head}${al ? `<div class="paliases">${al}</div>` : ''}${rows}${P.steps.length > 5 || P.more ? `<div class="pfx more">+${P.steps.length - 5 + P.more} more steps</div>` : ''}</div>`;
 }
 
 // Gist: the contract compressed to its few most consequential facts, in large type,

@@ -418,3 +418,23 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .lane .lname .fold, .folder .fname .fold { display: inline-block; width: 1.1em; color: var(--ink-3); }
 .card .hd .nm { flex-shrink: 0; }
 .card .hd .entry { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* what it does */
+.purpose { padding: 2px 4px 6px; display: flex; flex-direction: column; gap: .35em; }
+.phead { font-weight: 650; font-size: 1.15em; text-transform: capitalize; }
+.phead .pin { font-weight: 500; text-transform: none; color: var(--ink-2, #555); }
+.pty { margin-left: .35em; font: 500 .75em var(--mono, monospace); color: var(--ink-3, #888); border: 1px solid var(--border, #ddd); border-radius: 4px; padding: 0 .3em; text-transform: none; }
+.paliases { display: flex; flex-wrap: wrap; gap: .2em .8em; font-size: .85em; color: var(--ink-3, #888); }
+.paliases b { color: var(--ink-2, #555); font-weight: 600; }
+.pstep { display: grid; grid-template-columns: 1.4em 1fr; gap: .3em; align-items: start; }
+.pstep .pn { font: 600 .8em var(--mono, monospace); color: var(--ink-3, #888); text-align: right; padding-top: .15em; }
+.pname { font-weight: 600; }
+.pfx { display: flex; align-items: center; gap: .4em; font-size: .88em; color: var(--ink-2, #555); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pfx.more { color: var(--ink-3, #888); }
+.pfx .fxd { flex: 0 0 auto; }
+.psteps-g { font-size: .95em; color: var(--ink-2, #555); }
+.psteps-g .parr { color: var(--ink-3, #888); }
+.pn.dec { color: var(--c-decide); font-size: .95em; }
+.pbr { font-size: .88em; color: var(--ink-2); display: flex; gap: .45em; align-items: baseline; }
+.pwhen { font: 600 .78em var(--mono, monospace); text-transform: uppercase; color: var(--ink-3); min-width: 2.2em; }
+.pasync { margin-left: .5em; font: 600 .7em var(--sans); text-transform: uppercase; letter-spacing: .04em; color: var(--c-async); border: 1px solid currentColor; border-radius: 3px; padding: 0 .3em; vertical-align: 1px; }
+.pwhy { color: var(--ink-3); }
