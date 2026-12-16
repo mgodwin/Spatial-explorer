@@ -534,3 +534,10 @@ counted; small models (≤ 6 links, e.g. AccountMigration, Mute) show them, big 
 show "82 relationships ▸" until asked. Clicking an action reveals that method, or the
 callbacks the verb runs, plus what they reach, each card stating what it does
 (Haiku headline when available). Edges run from the action row to what it opened.
+
+Dec 16: Mark found the Haiku summaries weak (they paraphrase identifiers). Default
+summary model is now Claude Opus 5.5 (`EXPLAIN_MODEL=claude-haiku-5-5` restores the
+cheap tier); prompt tightened to product-language headlines (3–7 words) and a
+≤20-word explanation. Estimated cost ~$0.03 per method annotated on Opus 5.5.
+Writes now also reveal the record and the callbacks that kind of write runs
+(create/update/destroy; bulk writes are marked as skipping callbacks).

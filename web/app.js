@@ -170,12 +170,13 @@ function actionsHTML(b, L) {
   const opened = new Set((b.opened || []).map((o) => o.port));
   const life = A.lifecycle.map((l) => {
     const later = [...new Set(l.callbacks.flatMap((c) => c.fx?.later || []))];
-    return `<div class="crow act ${opened.has(`life:${l.verb}`) ? 'shown' : ''}" data-act="openLife" data-arg="${l.verb}" data-ports="life:${l.verb}" title="Show the callbacks ${esc(l.verb)} runs"><span class="cn">${l.verb}</span><span class="ct">${l.callbacks.length} callback${l.callbacks.length > 1 ? 's' : ''}${later.length ? ` · later: ${esc(later.map((x) => x.split(/[#.]/)[0].split('::').pop()).slice(0, 2).join(', '))}` : ''}</span><span class="dot"></span></div>`;
+    return `<div class="crow act ${opened.has(`life:${l.verb}`) ? 'shown' : ''} ${b.triggered?.has(l.verb) ? 'trig' : ''}" data-act="openLife" data-arg="${l.verb}" data-ports="life:${l.verb}" title="Show the callbacks ${esc(l.verb)} runs"><span class="cn">${l.verb}</span><span class="ct">${l.callbacks.length} callback${l.callbacks.length > 1 ? 's' : ''}${later.length ? ` · later: ${esc(later.map((x) => x.split(/[#.]/)[0].split('::').pop()).slice(0, 2).join(', '))}` : ''}</span><span class="dot"></span></div>`;
   }).join('');
   const cap = L >= 3 ? 10 : 5;
   const meths = A.methods.slice(0, cap).map((m) => `<div class="crow act ${opened.has(`act:${m.id}`) ? 'shown' : ''}" data-act="openAction" data-arg="${esc(m.id)}" data-ports="act:${esc(m.id)}" title="${esc(m.id)}"><span class="cn">${esc(m.name)}</span><span class="ct">${esc(fxText(m.fx))}</span><span class="dot"></span></div>`).join('');
   const more = A.methods.length > cap || A.more ? `<div class="crow more">+${A.methods.length - cap + A.more} more actions</div>` : '';
-  return `<div class="csec-l">actions</div>${life}${meths}${more}`;
+  const skip = b.skips ? `<div class="crow more">${esc(b.skips)} skips callbacks</div>` : '';
+  return `<div class="csec-l">actions</div>${life}${skip}${meths}${more}`;
 }
 function conceptGist(d) {
   const bt = (d?.fields || []).filter((f) => f.link).map((f) => f.name.replace(/_id$/, '').replace(/_/g, ' '));
@@ -212,7 +213,7 @@ function conceptHTML(b, L, tiny = false) {
   const acts = L >= 2 ? actionsHTML(b, L) : '';
   const nl = r.links.length;
   const linkHead = L >= 2 && nl ? `<div class="csec-l link" data-act="toggleLinks" title="${linksShown(b) ? 'Hide' : 'Show'} relationships">${nl} relationship${nl > 1 ? 's' : ''} ${linksShown(b) ? '▾' : '▸'}</div>` : '';
-  const sum = L === 1 && b.data?.actions ? `<div class="cabout sub">${(b.data.actions.methods.length + b.data.actions.more)} actions · ${nl} relationships</div>` : '';
+  const sum = L === 1 && b.data?.actions ? `<div class="cabout sub">${(b.data.actions.lifecycle.length + b.data.actions.methods.length + b.data.actions.more)} actions · ${nl} relationships</div>` : '';
   const body = about + sum + acts + linkHead + rows + more + rules + life;
   return body ? head + `<div class="body">${body}</div>` : head;
 }
@@ -221,7 +222,7 @@ function renderConceptBox(b, el) {
   const tiny = fs * S.cam.z < 5.5;
   el.style.fontSize = `${fs}px`;
   el.className = `card concept fid-${FID[L]} ${b.fix != null ? 'fixed' : ''} ${S.focus === b.id ? 'focus' : ''}`;
-  const key = `${L}|${tiny}|${b.w}|${linksShown(b)}|${(b.opened || []).length}|${[...G.boxes.keys()].filter((k) => k.startsWith('concept:')).join()}`;
+  const key = `${L}|${tiny}|${b.w}|${linksShown(b)}|${(b.opened || []).length}|${[...(b.triggered || [])].join()}|${b.skips || ''}|${[...G.boxes.keys()].filter((k) => k.startsWith('concept:')).join()}`;
   if (el.dataset.key === key) return;
   el.dataset.key = key;
   el.innerHTML = conceptHTML(b, L, tiny);
@@ -259,6 +260,7 @@ async function openAction(boxId, mid, { port = `act:${mid}`, label = '' } = {}) 
   let n = 0;
   if (d) for (const t of storyTargets(d.story || [])) if (n++ < 5) await revealMethod(t, { anchor: mid, dir: 1, silent: true });
   wantAnn([mid, ...storyTargets(d?.story || []).slice(0, 5)], true);
+  await revealWriteEffects(mid);
 }
 async function openClass(cid, opts = {}) {
   const e = await getEntity(cid, headRev());
@@ -302,6 +304,42 @@ async function showEntries(mid) {
 }
 function entryLabel(id) { return S.entries?.list.find((e) => e.entry === id); }
 
+// A write is executing code on a record: show the record, and the callbacks that this
+// kind of write runs on it (its side effects). Bulk writes skip callbacks; say so.
+const NO_CALLBACKS = /^(update_all|delete_all|update_columns?|delete|insert_all!?|upsert_all|increment_counter|decrement_counter|update_counters)$/;
+function verbsOf(persist = '') {
+  if (NO_CALLBACKS.test(persist)) return [];
+  if (/destroy/.test(persist)) return ['destroy'];
+  if (/create|insert/.test(persist)) return ['create'];
+  if (/^save!?$/.test(persist)) return ['create', 'update'];
+  return ['update'];
+}
+async function revealWriteEffects(mid) {
+  const d = pm(mid, headRev());
+  if (!d) return;
+  const seen = new Set();
+  for (const o of (d.ops || []).filter((o) => o.k === 'WRITE' && o.model)) {
+    const k = `${o.model}|${o.persist}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    await revealConcept(o.model, { anchor: mid, dir: 1 });
+    const b = G.boxes.get(`concept:${o.model}`);
+    if (!b) continue;
+    const verbs = verbsOf(o.persist);
+    (b.triggered ||= new Set());
+    if (!verbs.length) { b.skips = o.persist; continue; }
+    for (const verb of verbs) {
+      b.triggered.add(verb);
+      const l = b.data?.actions?.lifecycle.find((x) => x.verb === verb);
+      const cbs = (l?.callbacks || []).filter((c) => c.target).sort((x, y) => (y.fx ? y.fx.later.length + y.fx.writes.length + y.fx.external.length : 0) - (x.fx ? x.fx.later.length + x.fx.writes.length + x.fx.external.length : 0));
+      for (const c of cbs.slice(0, 6)) {
+        await revealMethod(c.target, { anchor: b.id, dir: 1, silent: true });
+        (b.opened ||= []).some((x) => x.to === c.target) || b.opened.push({ port: `life:${verb}`, to: c.target, label: c.event, async: true });
+      }
+      wantAnn(cbs.slice(0, 6).map((c) => c.target), true);
+    }
+  }
+}
 async function openMethod(mid, { neighbors = true } = {}) {
   await revealMethod(mid, { focus: true, silent: true });
   setTimeout(() => wantAnn([mid, ...[...G.methods.keys()].filter((k) => k !== mid).slice(0, 8)], true), 0);
@@ -314,6 +352,7 @@ async function openMethod(mid, { neighbors = true } = {}) {
     const ins = (d.ops || []).filter((o) => o.k === 'INPUT' && o.type).map((o) => o.type);
     const writes = [...(d.ops || []).filter((o) => o.k === 'WRITE' && o.model), ...(d.summary?.writes || [])].map((o) => o.model).filter(Boolean);
     for (const t of new Set([...ins, ...writes])) await revealConcept(t, { anchor: mid, dir: -1 });
+    await revealWriteEffects(mid);
     await showEntries(mid);
   }
   await relayout({ fit: true });

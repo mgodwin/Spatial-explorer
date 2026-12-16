@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const MODEL = process.env.EXPLAIN_MODEL || 'claude-haiku-5-5';
+const MODEL = process.env.EXPLAIN_MODEL || 'claude-opus-5-5'; // EXPLAIN_MODEL=claude-haiku-5-5 for the cheap tier
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
 // Built on each miss (not cached on failure), so signing in later works without a restart.

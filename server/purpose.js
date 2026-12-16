@@ -44,9 +44,7 @@ function guessType(idx, name) {
   const sing = n.endsWith('ies') ? n.slice(0, -3) + 'y' : n.endsWith('s') ? n.slice(0, -1) : null;
   const t = (sing && exact(sing)) || exact(n);
   if (t) return { type: t, guess: 'name', many: !!(sing && !exact(n)) };
-  const hits = [];
-  for (const [k, ids] of M) if (k.endsWith('_' + n)) hits.push(...ids.filter((id) => !id.includes('::')));
-  return hits.length === 1 ? { type: hits[0], guess: 'name' } : null;
+  return null; // no suffix guessing: `other_domain` is not an UnavailableDomain
 }
 
 // "@target_account.local? && @source_account.local?" -> "target account local and source account local"

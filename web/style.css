@@ -498,3 +498,5 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .card.concept .crow.act .cn { font-family: var(--mono, ui-monospace, monospace); font-weight: 500; }
 .card.concept .crow.act .ct { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card.concept .cabout.sub { color: var(--ink-3); }
+.card.concept .crow.act.trig { background: color-mix(in srgb, var(--c-write) 10%, transparent); }
+.card.concept .crow.act.trig .cn::after { content: ' ← runs'; font-family: var(--sans, sans-serif); font-size: .75em; color: var(--c-write); }

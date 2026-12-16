@@ -19,8 +19,8 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { meaning } from './meaning.js';
 
-const MODEL = process.env.EXPLAIN_MODEL || 'claude-haiku-5-5';
-const VERSION = 'a2';
+const MODEL = process.env.EXPLAIN_MODEL || 'claude-opus-5-5'; // EXPLAIN_MODEL=claude-haiku-5-5 for the cheap tier
+const VERSION = 'a3';
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
 let client = null, lastErr = '';
@@ -39,8 +39,8 @@ const SCHEMA = {
   additionalProperties: false,
   required: ['headline', 'explanation', 'inputs', 'outputs', 'conditions', 'async', 'concepts', 'evidence', 'unsure'],
   properties: {
-    headline: str('What this accomplishes in the product domain, 3 to 8 words, sentence case, no identifiers. E.g. "Move a user\'s identity to a new account".'),
-    explanation: str('One sentence (under 30 words) for an engineer new to this product: what happens and why it matters.'),
+    headline: str('What this accomplishes for users of the product, 3 to 7 words, sentence case, in product language, never a paraphrase of the method name. E.g. "Move a user\'s followers to their new account".'),
+    explanation: str('One short sentence, at most 20 words, for someone who has never seen this product: what changes in the world and why. No identifiers, no hedging.'),
     inputs: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'role'], properties: { name: str('Parameter name as in code'), role: str('Its role in the domain, under 12 words') } } },
     outputs: { type: 'array', description: 'State changes, records written, return values, in plain words.', items: { type: 'object', additionalProperties: false, required: ['text', 'kind', 'line'], properties: { text: str('Under 14 words'), kind: { type: 'string', enum: ['state', 'record', 'return', 'job', 'external'] }, line: { type: 'integer', description: 'Source line number that shows it, 0 if none' } } } },
     conditions: { type: 'array', description: 'Important decisions, as "if X, then Y" in plain words.', items: { type: 'object', additionalProperties: false, required: ['text', 'line'], properties: { text: str('Under 18 words'), line: { type: 'integer' } } } },
@@ -53,6 +53,7 @@ const SCHEMA = {
 
 const SYSTEM = `You annotate one method of a codebase for an engineer who knows the language but not this product or its domain.
 The call graph, types and effects have already been computed by static analysis and are given to you as facts; do not add, remove or contradict structure. Your job is meaning: say what the code accomplishes in the product's own terms, not by restating identifiers.
+Write like a senior engineer briefing a new teammate in one breath: concrete, product-level, short. Prefer what a user of the product would notice ("hides this person's posts from your timelines") over mechanics ("creates a record"). Never restate the method or class name in other words.
 Use only what the material supports. Cite line numbers from the numbered source. When something cannot be resolved (dynamic dispatch, unknown types, unclear intent), say so in "unsure" rather than guessing.`;
 
 function numbered(file, from = 1, to = 1e9) {
