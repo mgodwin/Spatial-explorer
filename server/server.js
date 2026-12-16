@@ -5,6 +5,7 @@ import { buildStory } from './story.js';
 import { purpose } from './purpose.js';
 import { meaning } from './meaning.js';
 import { annotate } from './annotate.js';
+import { primer } from './primer.js';
 import { explain } from './explain.js';
 import { inferArgTypes } from './argtypes.js';
 import { traceValue } from './trace.js';
@@ -343,6 +344,10 @@ async function handle(req, res) {
     case '/api/meaning': {
       const idx = await getIndex(repo, rev);
       return json(res, meaning(idx, REPOS[repo], q.id));
+    }
+    case '/api/primer': {
+      const idx = await getIndex(repo, rev);
+      return json(res, await primer(idx, repo, REPOS[repo], { generate: q.mode === 'generate' }));
     }
     case '/api/annotate': {
       const idx = await getIndex(repo, rev);

@@ -13,7 +13,7 @@ const words = (s) => String(s || '').replace(/^@+/, '').replace(/_id$/, '').repl
 
 // Flattened en locale: "migrations.errors.not_found" -> "could not be found"
 const LOCALES = new Map();
-function locale(root) {
+export function locale(root) {
   if (LOCALES.has(root)) return LOCALES.get(root);
   let flat = {};
   try {

@@ -158,7 +158,7 @@ function conceptRows(b, L) {
   const links = conceptLinks(b.data);
   const max = L >= 3 ? 10 : 5;
   const vis = L >= 2 && linksShown(b);
-  return { links, shown: vis ? links.slice(0, max) : [], more: vis ? Math.max(0, links.length - max) : 0, about: L >= 1 ? (b.data?.about || b.data?.summary || conceptGist(b.data)) : '', rules: L >= 3 ? (b.data?.rules || []).slice(0, 6) : [], life: !b.data?.actions && L >= 2 ? (b.data?.lifecycle || []).slice(0, L >= 3 ? 5 : 3) : [] };
+  return { links, shown: vis ? links.slice(0, max) : [], more: vis ? Math.max(0, links.length - max) : 0, about: L >= 1 ? (PRIMER?.glossary?.find((g) => g.model === b.ent)?.plain || b.data?.about || b.data?.summary || conceptGist(b.data)) : '', rules: L >= 3 ? (b.data?.rules || []).slice(0, 6) : [], life: !b.data?.actions && L >= 2 ? (b.data?.lifecycle || []).slice(0, L >= 3 ? 5 : 3) : [] };
 }
 // Small models show their relationships; big ones (Account has ~90) keep them indexed
 // and counted, drawn only on request. Actions lead: what you can do to the record.
@@ -1100,6 +1100,7 @@ async function loadAnn(id, generate = false) {
   const cur = ANN.get(id);
   if (cur && (cur.headline || cur.pending || (cur.error && !generate) || (cur.missing && !generate))) return cur;
   ANN.set(id, { ...(cur || {}), pending: generate });
+  if (generate && !PRIMER?.product && !PRIMER?.error) await loadPrimer(true); // summaries build on it
   const a = await api('annotate', { id, rev: headRev(), mode: generate ? 'generate' : 'cached' }).catch((e) => ({ error: String(e) }));
   ANN.set(id, a);
   if (a.headline) { measureCache.clear(); annRelayoutSoon(); }
@@ -1122,10 +1123,10 @@ function purposeHTML(d, lod) {
   const A = ann(d.id);
   const role = (name) => A?.inputs?.find((x) => x.name === name)?.role;
   const head = A
-    ? `<div class="phead ann">${esc(A.headline)}${annMark(A)}</div>`
+    ? `<div class="phead ann">${gloss(A.headline)}${annMark(A)}</div>`
     : `<div class="phead">${esc(P.headline.split(' · ')[0])}${P.inputs[0] ? ` <span class="pin">${esc(P.inputs[0].name)}</span>${ty(P.inputs[0])}` : ''}</div>`;
   if (lod === 'gist' && A) {
-    return `<div class="purpose gist">${head}<div class="pexpl">${esc(A.explanation)}</div></div>`;
+    return `<div class="purpose gist">${head}<div class="pexpl">${gloss(A.plain || A.explanation)}</div></div>`;
   }
   if (lod === 'gist') {
     const names = P.steps.filter((x) => x.name).map((x) => esc(x.name));
@@ -1142,7 +1143,7 @@ function purposeHTML(d, lod) {
     const decs = P.steps.filter((x) => x.question).length;
     const ins = P.inputs.filter((x) => x.name !== 'options' || P.inputs.length === 1);
     const sec = (label, cls, items) => items.length ? `<div class="csec"><span class="clbl ${cls}">${label}</span><div>${items.slice(0, 4).map((e) => `<div class="pfx">${esc(e.text.replace(/^later: /, ''))}</div>`).join('')}${items.length > 4 ? `<div class="pfx more">+${items.length - 4}</div>` : ''}</div></div>` : '';
-    return `<div class="purpose contract">${head}${A ? `<div class="pexpl">${esc(A.explanation)}</div>` : ''}
+    return `<div class="purpose contract">${head}${A ? `<div class="pexpl">${gloss(A.plain || '')}</div><div class="pexpl tech">${gloss(A.explanation)}</div>` : ''}
       ${ins.length ? `<div class="csec"><span class="clbl in">takes</span><div>${ins.map((x) => `<div class="pfx">${esc(x.name)}${ty(x)}${role(x.name) ? `<span class="prole"> ${esc(role(x.name))}</span>` : ''}</div>`).join('')}</div></div>` : ''}
       ${sec('changes', 'write', now)}${sec('later', 'spawn', later)}${sec('calls out', 'ext', ext)}
       ${decs ? `<div class="pfx more">${decs} decision${decs > 1 ? 's' : ''} inside</div>` : ''}</div>`;
@@ -1164,7 +1165,7 @@ function purposeHTML(d, lod) {
     return `<div class="pstep"><span class="pn">${i + 1}</span><div><div class="pname">${esc(x.name || 'then')}${async ? '<span class="pasync">later</span>' : ''}</div>${fx}</div></div>`;
   }).join('');
   const conds = A && full ? (A.conditions || []).slice(0, 4).map((c) => `<div class="pcond"><span class="pn dec">◇</span>${esc(c.text)}</div>`).join('') : '';
-  return `<div class="purpose">${head}${A ? `<div class="pexpl">${esc(A.explanation)}</div>` : ''}${al ? `<div class="paliases">${al}</div>` : ''}${conds}${rows}${P.steps.length > 5 || P.more ? `<div class="pfx more">+${P.steps.length - 5 + P.more} more steps</div>` : ''}</div>`;
+  return `<div class="purpose">${head}${A ? `<div class="pexpl">${gloss(A.plain || '')}</div><div class="pexpl tech">${gloss(A.explanation)}</div>` : ''}${al ? `<div class="paliases">${al}</div>` : ''}${conds}${rows}${P.steps.length > 5 || P.more ? `<div class="pfx more">+${P.steps.length - 5 + P.more} more steps</div>` : ''}</div>`;
 }
 
 // Gist: the contract compressed to its few most consequential facts, in large type,
@@ -2077,7 +2078,56 @@ async function openResult(r) {
 
 // ------------------------------------------------------------------ panel
 // Go to meaning: what a domain concept is, read from its definition (server/meaning.js).
+// ---- product primer + glossary (plain language, once per repo) ----
+let PRIMER = null;
+async function loadPrimer(generate = false) {
+  if (PRIMER?.product || (PRIMER?.pending && generate)) return PRIMER;
+  if (generate) PRIMER = { ...(PRIMER || {}), pending: true };
+  const p = await api('primer', { rev: headRev(), mode: generate ? 'generate' : 'cached' }).catch((e) => ({ error: String(e) }));
+  PRIMER = p;
+  if (p.product) { GLOSS = null; measureCache.clear(); renderAll(); }
+  if (S.primerOpen) renderPanel();
+  return p;
+}
+let GLOSS = null;
+function glossary() {
+  if (GLOSS || !PRIMER?.glossary) return GLOSS || [];
+  GLOSS = PRIMER.glossary.flatMap((g) => [g.term, ...(g.aka || [])].filter((w) => w && w.length > 2).map((w) => ({ w: w.toLowerCase(), g }))).sort((a, b) => b.w.length - a.w.length);
+  return GLOSS;
+}
+// underline glossary words in summary text; hover gives the plain definition
+function gloss(text) {
+  let h = esc(text);
+  const G2 = glossary();
+  if (!G2.length) return h;
+  const done = new Set();
+  for (const { w, g } of G2) {
+    if (done.has(g.term)) continue;
+    const re = new RegExp(`\\b(${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}s?)\\b(?![^<]*>)`, 'i');
+    if (re.test(h)) { h = h.replace(re, `<span class="gterm" title="${esc(g.term)}: ${esc(g.plain)}"${g.model ? ` data-meaning="${esc(g.model)}"` : ''}>$1</span>`); done.add(g.term); }
+  }
+  return h;
+}
+async function openPrimer() {
+  S.meaning = null; S.primerOpen = true; renderPanel();
+  await loadPrimer(true);
+}
+function primerPanel(p) {
+  p.hidden = false;
+  const x = PRIMER || {};
+  const body = x.product
+    ? `<p class="pprod">${esc(x.product)}</p><p>${esc(x.primer)}</p>
+       ${x.activities?.length ? `<div class="sec">What people do</div>${x.activities.map((a) => `<div class="pact"><b>${esc(a.name)}</b> ${esc(a.plain)}</div>`).join('')}` : ''}
+       <div class="sec">Words to know</div>${(x.glossary || []).map((g) => `<div class="pgl"><span class="${g.model ? 'gterm' : ''}"${g.model ? ` data-meaning="${esc(g.model)}"` : ''}>${esc(g.term)}</span>${g.aka?.length ? ` <span class="muted">(${esc(g.aka.join(', '))})</span>` : ''}<div>${esc(g.plain)}</div></div>`).join('')}
+       <div class="mby">Written by ${esc(x.model || 'Claude')} from the README, docs, the product's own UI text and its core data types.</div>`
+    : x.pending ? `<div class="mplain muted">Reading the README, docs and UI text…</div>`
+    : x.error ? `<div class="mplain muted">${x.error === 'no-credentials' ? 'Needs Anthropic credentials (ant auth login), then restart the server.' : esc(x.error)}</div>${x.detail ? `<div class="mdet">${esc(x.detail)}</div>` : ''}`
+    : '';
+  p.innerHTML = `<button class="x" data-x>×</button><h3>About this product</h3>${body}`;
+  $('[data-x]', p).onclick = () => { S.primerOpen = false; p.hidden = true; renderPanel(); };
+}
 async function openMeaning(id) {
+  S.primerOpen = false;
   S.meaning = { id, data: null };
   renderPanel();
   try { S.meaning.data = await api('meaning', { id }); } catch { S.meaning.data = { error: true }; }
@@ -2126,6 +2176,7 @@ function meaningPanel(p) {
 
 function renderPanel() {
   const p = $('#panel');
+  if (S.primerOpen) return primerPanel(p);
   if (S.meaning) return meaningPanel(p);
   if (S.pr) return renderPRPanel(p);
   const id = S.focus;
@@ -2188,6 +2239,7 @@ function renderPRPanel(p) {
 const fmt = (v) => (Array.isArray(v) ? v.join(', ') : String(v));
 
 // ---------------------------------------------------------------- PR mode
+$('#primerbtn').onclick = () => openPrimer();
 $('#prbtn').onclick = async () => {
   const dlg = $('#prdialog');
   const cs = await api('commits', { n: 60 });
@@ -2380,6 +2432,7 @@ async function boot() {
   await relayout({ fit: !h.get('cam') && G.boxes.size > 0 });
   if (h.get('follow')) { const [mid, p] = h.get('follow').split('|'); followValue(mid, p); }
   if (h.get('consumers')) { const [mid, f] = h.get('consumers').split('|'); await revealConsumers(mid, f, document.body); }
+  loadPrimer(false);
   window.__ready = true;
 }
 boot().catch((e) => { console.error(e); toast(String(e.message || e)); });

@@ -18,9 +18,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { meaning } from './meaning.js';
+import { cachedPrimerText } from './primer.js';
 
 const MODEL = process.env.EXPLAIN_MODEL || 'claude-opus-5-5'; // EXPLAIN_MODEL=claude-haiku-5-5 for the cheap tier
-const VERSION = 'a3';
+const VERSION = 'a4';
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
 let client = null, lastErr = '';
@@ -37,9 +38,10 @@ const str = (description) => ({ type: 'string', description });
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['headline', 'explanation', 'inputs', 'outputs', 'conditions', 'async', 'concepts', 'evidence', 'unsure'],
+  required: ['headline', 'plain', 'explanation', 'inputs', 'outputs', 'conditions', 'async', 'concepts', 'evidence', 'unsure'],
   properties: {
     headline: str('What this accomplishes for users of the product, 3 to 7 words, sentence case, in product language, never a paraphrase of the method name. E.g. "Move a user\'s followers to their new account".'),
+    plain: str('One sentence, at most 22 words, a non-technical person understands, using the primer\'s everyday words (e.g. "account", "server"). What happens, not how.'),
     explanation: str('One short sentence, at most 20 words, for someone who has never seen this product: what changes in the world and why. No identifiers, no hedging.'),
     inputs: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'role'], properties: { name: str('Parameter name as in code'), role: str('Its role in the domain, under 12 words') } } },
     outputs: { type: 'array', description: 'State changes, records written, return values, in plain words.', items: { type: 'object', additionalProperties: false, required: ['text', 'kind', 'line'], properties: { text: str('Under 14 words'), kind: { type: 'string', enum: ['state', 'record', 'return', 'job', 'external'] }, line: { type: 'integer', description: 'Source line number that shows it, 0 if none' } } } },
@@ -54,6 +56,7 @@ const SCHEMA = {
 const SYSTEM = `You annotate one method of a codebase for an engineer who knows the language but not this product or its domain.
 The call graph, types and effects have already been computed by static analysis and are given to you as facts; do not add, remove or contradict structure. Your job is meaning: say what the code accomplishes in the product's own terms, not by restating identifiers.
 Write like a senior engineer briefing a new teammate in one breath: concrete, product-level, short. Prefer what a user of the product would notice ("hides this person's posts from your timelines") over mechanics ("creates a record"). Never restate the method or class name in other words.
+When a <primer> is given, use its everyday terms so the reader can look them up.
 Use only what the material supports. Cite line numbers from the numbered source. When something cannot be resolved (dynamic dispatch, unknown types, unclear intent), say so in "unsure" rather than guessing.`;
 
 function numbered(file, from = 1, to = 1e9) {
@@ -75,10 +78,12 @@ function findTest(repoRoot, owner) {
 }
 
 // Everything the model sees, and the fingerprint of it.
-export function material(idx, repoRoot, id) {
+export function material(idx, repoRoot, id, repo = '') {
   const m = idx.methodFull(id);
   if (!m?.id) return null;
   const parts = [];
+  const pr = repo ? cachedPrimerText(idx, repo, repoRoot) : '';
+  if (pr) parts.push(pr);
   parts.push(`<readme>\n${readHead(path.join(repoRoot, 'README.md'), 40)}\n</readme>`);
   parts.push(`<method id="${m.id}" file="${m.file}" lines="${(m.loc || []).join('-')}">\n<file_source>\n${numbered(path.join(repoRoot, m.file), 1, 220)}\n</file_source>\n</method>`);
   parts.push(`<static_facts>\n${JSON.stringify({ purpose: m.purpose, params: m.params, callers: (m.callers || []).slice(0, 8) })}\n</static_facts>`);
@@ -103,7 +108,7 @@ export function material(idx, repoRoot, id) {
 }
 
 export async function annotate(idx, repo, repoRoot, id, { generate = false } = {}) {
-  const mat = material(idx, repoRoot, id);
+  const mat = material(idx, repoRoot, id, repo);
   if (!mat) return { error: 'unknown method' };
   const dir = path.join(ROOT, '.cache', 'annotate', repo);
   const file = path.join(dir, `${id.replace(/[^\w]+/g, '_')}.${mat.key}.json`);

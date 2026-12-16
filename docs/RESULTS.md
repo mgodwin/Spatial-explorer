@@ -541,3 +541,17 @@ cheap tier); prompt tightened to product-language headlines (3–7 words) and a
 ≤20-word explanation. Estimated cost ~$0.03 per method annotated on Opus 5.5.
 Writes now also reveal the record and the callbacks that kind of write runs
 (create/update/destroy; bulk writes are marked as skipping callbacks).
+
+## Plain-language context, discovered in place (Dec 16)
+
+`server/primer.js` (`/api/primer`) writes, once per repo, what the product is, a short
+primer and a glossary of core concepts in everyday words (from README, docs, the
+product's own UI help text, the most-used models and routes; ~10k tokens, cached by
+a hash of that material). Mark does not want to read background first, so the primer
+is mainly hidden context: every node summary is written with it and now has three
+depths (plain sentence for a non-technical reader, domain explanation, then the
+static contract). Glossary words in summaries are underlined; hovering gives the
+plain definition and clicking opens that concept. Concept cards use the glossary
+definition as their "what it is" line. The full page is behind an "About" button,
+optional. Untested live here (no credentials); rendering verified with a temporary
+local fixture that was deleted.
