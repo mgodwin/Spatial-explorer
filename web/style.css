@@ -456,3 +456,4 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .meaning .mterms div { margin: 3px 0; font-size: 12.5px; }
 .meaning .mby { margin-top: 6px; font-size: 10.5px; color: var(--ink-4); }
 .pty.known { color: var(--c-write); border-color: color-mix(in srgb, var(--c-write) 35%, transparent); }
+.meaning .mdet { margin-top: 6px; font: 11px var(--mono, monospace); color: var(--ink-3); word-break: break-word; }

@@ -12,13 +12,14 @@ import path from 'node:path';
 const MODEL = process.env.EXPLAIN_MODEL || 'claude-haiku-5-5';
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
-let client = null, clientErr = null;
+// Built on each miss (not cached on failure), so signing in later works without a restart.
+let client = null, lastErr = '';
 async function getClient() {
-  if (client || clientErr) return client;
+  if (client) return client;
   try {
     const { default: Anthropic } = await import('@anthropic-ai/sdk');
     client = new Anthropic();
-  } catch (e) { clientErr = e; }
+  } catch (e) { lastErr = String(e?.message || e); }
   return client;
 }
 
@@ -52,7 +53,7 @@ export async function explain(idx, repo, repoRoot, facts) {
   if (fs.existsSync(file)) return { ...JSON.parse(fs.readFileSync(file, 'utf8')), cached: true };
 
   const c = await getClient();
-  if (!c) return { error: 'no-sdk' };
+  if (!c) return { error: /Cannot find (package|module)/.test(lastErr) ? 'no-sdk' : 'no-credentials', detail: lastErr.slice(0, 300) };
   const source = readHead(path.join(repoRoot, facts.file), 220);
   const readme = readHead(path.join(repoRoot, 'README.md'), 60);
   const { about, fields, links, rules, constants, lifecycle, scopes } = facts;
@@ -69,9 +70,12 @@ export async function explain(idx, repo, repoRoot, facts) {
     });
   } catch (e) {
     const status = e?.status;
-    return { error: status === 401 || /credential|api key|auth/i.test(String(e?.message)) ? 'no-credentials' : `api: ${status || ''} ${String(e?.message || e).slice(0, 160)}` };
+    if (status === 401) client = null; // let a fresh sign-in take effect
+    const authy = status === 401 || /authentication method|credential|profile/i.test(String(e?.message));
+    return { error: authy ? 'no-credentials' : `api error ${status || ''}`.trim(), detail: String(e?.message || e).slice(0, 300) };
   }
   if (res.stop_reason === 'refusal') return { error: 'refused' };
+  if (process.env.EXPLAIN_DEBUG) console.log('explain', facts.id, res.usage);
   const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   let out;
   try { out = JSON.parse(text); } catch { return { error: 'unparseable answer' }; }

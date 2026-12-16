@@ -1702,8 +1702,10 @@ async function openMeaning(id) {
 function plainHTML(x) {
   if (!x) return '';
   if (x === 'loading') return `<div class="mplain muted">Writing a plain-language summary…</div>`;
-  if (x.error === 'no-credentials' || x.error === 'no-sdk') return `<div class="mplain muted">Plain-language summary is off: run <code>ant auth login</code> or set <code>ANTHROPIC_API_KEY</code>, then restart the server.</div>`;
-  if (x.error) return `<div class="mplain muted">No summary (${esc(x.error)}).</div>`;
+  const det = x.detail ? `<div class="mdet">${esc(x.detail)}</div>` : '';
+  if (x.error === 'no-sdk') return `<div class="mplain muted">Plain-language summary is off: run <code>npm install</code> in spatial-explorer, then restart the server.${det}</div>`;
+  if (x.error === 'no-credentials') return `<div class="mplain muted">Plain-language summary is off: run <code>ant auth login</code> or set <code>ANTHROPIC_API_KEY</code>.${det}</div>`;
+  if (x.error) return `<div class="mplain muted">No summary (${esc(x.error)}).${det}</div>`;
   return `<div class="mplain"><p>${esc(x.summary)}</p>${x.example ? `<p class="muted">e.g. ${esc(x.example)}</p>` : ''}${x.terms?.length ? `<div class="mterms">${x.terms.map((t) => `<div><b>${esc(t.term)}</b> ${esc(t.means)}</div>`).join('')}</div>` : ''}<div class="mby">Written by ${esc(String(x.model || 'Haiku'))} from the facts below${x.cached ? '' : ` · ${x.usage?.in || 0}+${x.usage?.out || 0} tokens`}</div></div>`;
 }
 function meaningPanel(p) {
