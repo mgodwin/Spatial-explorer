@@ -338,7 +338,12 @@ module Spatial
         add_def(node)
       when Prism::CallNode
         macro(node)
-        node.block&.body&.compact_child_nodes&.each { |c| visit(c) } if %i[included class_methods concerning with_options].include?(node.name)
+        if %i[included class_methods concerning with_options].include?(node.name)
+          # `with_options class_name: 'Mute' do has_many ... end` applies its options inside
+          (@with_opts ||= []).push((@with_opts.last || {}).merge(node.name == :with_options ? kwargs(node) : {}))
+          node.block&.body&.compact_child_nodes&.each { |c| visit(c) }
+          @with_opts.pop
+        end
       when Prism::StatementsNode
         node.body.each { |c| visit(c) }
       else
@@ -403,7 +408,7 @@ module Spatial
       elsif ActiveRecordDialect::ASSOC_MACROS.include?(n)
         name = sym_args(node).first
         return unless name
-        kw = kwargs(node)
+        kw = ((@with_opts || []).last || {}).merge(kwargs(node))
         cls = kw["class_name"]&.delete('"\'') || camelize(%w[has_many has_and_belongs_to_many].include?(n) ? singularize(name) : name)
         ent[:rails][:associations] << { kind: n, name: name, class_name: cls, through: kw["through"]&.delete(":"),
                                         dependent: kw["dependent"]&.delete(":"), polymorphic: kw.key?("polymorphic"),

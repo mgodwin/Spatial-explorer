@@ -146,7 +146,7 @@ async function revealConcept(cid, { anchor = null, dir = 1 } = {}) {
   const a = anchor && (G.boxes.get(anchor) || G.boxes.get(G.methods.get(anchor)?.cls));
   G.boxes.set(id, { id, kind: 'concept', ent: cid, data: d, col: a ? a.col + dir : 0, order: S.order++, members: [] });
 }
-const conceptLinks = (d) => [...(d?.fields || []).filter((f) => f.link).map((f) => ({ name: f.name, type: f.type, kind: 'belongs_to' })), ...(d?.links || []).filter((l) => l.type)];
+const conceptLinks = (d) => [...(d?.fields || []).filter((f) => f.link).map((f) => ({ name: f.name, type: f.type, kind: 'belongs_to' })), ...(d?.links || []).filter((l) => l.type), ...(d?.inbound || []).map((x) => ({ name: x.name.replace(/_/g, ' '), type: x.from, kind: 'inbound' }))];
 function conceptLevel(b) {
   if (b.fix != null) return b.fix;
   const base = S.detail === 'manual' ? S.fid : autoLevel(b.fid);
@@ -157,7 +157,7 @@ function conceptLevel(b) {
 function conceptRows(b, L) {
   const links = conceptLinks(b.data);
   const max = L >= 3 ? 10 : 5;
-  return { links, shown: L >= 2 ? links.slice(0, max) : [], more: L >= 2 ? Math.max(0, links.length - max) : 0, about: L >= 1 ? (b.data?.about || b.data?.summary || conceptGist(b.data)) : '', rules: L >= 2 ? (b.data?.rules || []).slice(0, L >= 3 ? 6 : 2) : [] };
+  return { links, shown: L >= 2 ? links.slice(0, max) : [], more: L >= 2 ? Math.max(0, links.length - max) : 0, about: L >= 1 ? (b.data?.about || b.data?.summary || conceptGist(b.data)) : '', rules: L >= 2 ? (b.data?.rules || []).slice(0, L >= 3 ? 6 : 2) : [], life: L >= 2 ? (b.data?.lifecycle || []).slice(0, L >= 3 ? 5 : 3) : [] };
 }
 function conceptGist(d) {
   const bt = (d?.fields || []).filter((f) => f.link).map((f) => f.name.replace(/_id$/, '').replace(/_/g, ' '));
@@ -186,11 +186,12 @@ function conceptHTML(b, L, tiny = false) {
   const about = r.about ? `<div class="cabout">${esc(r.about)}</div>` : '';
   const rows = r.shown.map((l) => {
     const shown = G.boxes.has(`concept:${l.type}`);
-    return `<div class="crow ${shown ? 'shown' : ''}" data-act="expandConcept" data-arg="${esc(l.type)}" data-ports="assoc:${esc(l.name)}" title="${shown ? '' : 'Show '}${esc(l.type)}"><span class="cn">${esc(l.name)}</span><span class="ct">${l.kind === 'has_many' || l.kind === 'has_and_belongs_to_many' ? 'many ' : ''}${esc(l.type.split('::').pop())}</span><span class="dot"></span></div>`;
+    return `<div class="crow ${shown ? 'shown' : ''}" data-act="expandConcept" data-arg="${esc(l.type)}" data-ports="assoc:${esc(l.name)}" title="${shown ? '' : 'Show '}${esc(l.type)}"><span class="cn">${esc(l.name)}</span><span class="ct">${l.kind === 'inbound' ? '← ' : l.kind === 'has_many' || l.kind === 'has_and_belongs_to_many' ? 'many ' : ''}${esc(l.type.split('::').pop())}</span><span class="dot"></span></div>`;
   }).join('');
   const more = r.more ? `<div class="crow more" data-act="lodp">+${r.more} more links</div>` : '';
   const rules = r.rules.map((x) => `<div class="crules" data-act="meaning">${esc(x.text)}</div>`).join('');
-  const body = about + rows + more + rules;
+  const life = r.life.map((x) => `<div class="clife"><span class="clbl">${esc(x.event)}</span> ${esc(x.what)}</div>`).join('');
+  const body = about + rows + more + rules + life;
   return body ? head + `<div class="body">${body}</div>` : head;
 }
 function renderConceptBox(b, el) {
@@ -218,10 +219,30 @@ function removeNode(id) {
 }
 
 // "Open" a class: its public interface, chosen by behavioral weight, not all members.
+// A model opens as a domain object: the concept itself, the records it points at, the
+// records that point at it, and the code that creates or changes it. Its own private
+// callbacks stay inside the concept card ("when saved"), not as separate boxes.
+async function openModel(cid, e) {
+  await revealConcept(cid);
+  const d = await conceptData(cid);
+  S.focus = `concept:${cid}`;
+  const near = new Set();
+  for (const f of d?.fields || []) if (f.link && f.type) near.add(f.type);
+  for (const l of d?.links || []) if (l.type && !/many/.test(l.kind)) near.add(l.type);
+  for (const x of d?.inbound || []) near.add(x.from);
+  near.delete(cid);
+  for (const t of [...near].slice(0, 4)) await revealConcept(t, { anchor: `concept:${cid}`, dir: -1 });
+  for (const w of (d?.usage?.writers || []).slice(0, 4)) await revealMethod(w, { anchor: `concept:${cid}`, dir: -1, silent: true });
+  const pub = (e.memberContracts || []).filter((c) => c && c.visibility === 'public').map((c) => ({ c, w: weight(c) })).sort((a, b) => b.w - a.w).slice(0, 3);
+  if (pub.length) { await ensureClass(cid); for (const x of pub) await revealMethod(x.c.id, { silent: true }); }
+  await relayout({ fit: true });
+  wantAnn([...G.methods.keys()].slice(0, 6), true);
+}
 async function openClass(cid, opts = {}) {
   const e = await getEntity(cid, headRev());
   await loadEntityAllRevs(cid);
   if (!e) return toast(`No class ${cid}`);
+  if ((e.ar || e.table) && !opts.anchor && !opts.asClass) return openModel(cid, e);
   const ranked = e.memberContracts.filter(Boolean)
     .map((c) => ({ c, w: weight(c) }))
     .sort((a, b) => b.w - a.w);

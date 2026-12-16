@@ -510,3 +510,15 @@ when a method is opened or a card is focused. Without credentials the cards show
 deterministic layer and a one-time notice. Annotated text carries a ✦ whose tooltip
 lists the model, evidence lines and anything it was unsure about.
 Not yet verified live from this sandbox (no credentials here).
+
+## Models open as domain objects (Dec 16)
+
+Searching a model (e.g. `Mute`) used to open its class box, which for Mute held only
+two private cache callbacks and no connections. A model now opens as its concept: the
+records it points at, the records that point at it (including associations declared in
+concerns, mapped to the model that includes the concern), the code that creates or
+changes it, and its save-time callbacks inside the card. Indexer fix: `with_options
+class_name: 'Mute' do has_many … end` now applies its options, so
+`Account#mute_relationships` resolves to Mute instead of a non-existent class. Locals
+made from an association chain (`mute = mute_relationships.find_or_initialize_by(…)`)
+now type their writes (`mute.save!` writes Mute). Mute: 3 writes found (was 0).

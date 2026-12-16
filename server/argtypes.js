@@ -27,6 +27,9 @@ export function inferArgTypes(idx) {
     if (m && models.has(m[1])) return m[1];
     m = /\.(\w+)\.(build|new|create!?|find|find_by!?|first|last|take|find_or_create_by!?)\b[^.]*$/.exec(x);
     if (m && assoc.get(m[1])?.size === 1) return [...assoc.get(m[1])][0];
+    // association chain: `mute_relationships.create_with(...).find_or_initialize_by(...)`
+    m = /^(?:[@\w]+\.)?(\w+)(?:\.(?:where|create_with|includes|order|unscoped|kept|active)\b(?:\([^()]*\))?)*\.(build|new|create!?|find|find_by!?|first|last|take|find_or_create_by!?|find_or_initialize_by|first_or_initialize|first_or_create!?)\b/.exec(x);
+    if (m && assoc.get(m[1])?.size === 1) return [...assoc.get(m[1])][0];
     m = /^(@?\w+)$/.exec(x);
     if (m && meth) {
       // the latest assignment to that variable in the caller
@@ -98,6 +101,21 @@ export function inferArgTypes(idx) {
           if (o2.recv !== ivar) continue;
           if (o2.k === 'WRITE' && !o2.model) { Object.assign(o2, { model: t, table: e.table, inferred: 'callers' }); reads++; }
         }
+      }
+    }
+  }
+  // local variables made from a typed expression carry the type to their writes:
+  // `mute = mute_relationships.find_or_initialize_by(...)` ... `mute.save!` writes Mute
+  for (const m of idx.methods.values()) {
+    const vars = new Map();
+    for (const o of m.ops) {
+      const a = o.expr && /^(\w+)\s*=\s*([^=].*)$/.exec(o.expr);
+      if (a && !vars.has(a[1])) { const t = typeOf(a[2], m); if (t) vars.set(a[1], t); }
+      for (const v of o.defs || []) if (!vars.has(v) && o.k === 'CALL' && o.expr) { const t = typeOf(o.expr, m); if (t) vars.set(v, t); }
+      if (o.k === 'WRITE' && !o.model && vars.has(o.recv)) {
+        const t = vars.get(o.recv);
+        Object.assign(o, { model: t, table: models.get(t)?.table, inferred: 'local' });
+        reads++;
       }
     }
   }

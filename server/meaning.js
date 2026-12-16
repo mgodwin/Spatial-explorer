@@ -125,16 +125,33 @@ export function meaning(idx, root, id) {
 
   // who creates / changes / reads it (from the IR)
   let writers = 0, readers = 0;
+  const writerIds = new Map(), readerIds = new Map();
   for (const m of idx.methods.values()) for (const o of m.ops || []) {
     if (o.model !== id) continue;
-    if (o.k === 'WRITE') writers++; else if (o.k === 'READ') readers++;
+    const bag = o.k === 'WRITE' ? writerIds : o.k === 'READ' ? readerIds : null;
+    if (!bag) continue;
+    if (o.k === 'WRITE') writers++; else readers++;
+    bag.set(m.id, (bag.get(m.id) || 0) + 1);
+  }
+  // models that point at this one (`has_many :mute_relationships, class_name: 'Mute'`)
+  const camel = (s) => s.replace(/(^|_)(\w)/g, (_, __, c) => c.toUpperCase());
+  const sing = (s) => (s.endsWith('ies') ? s.slice(0, -3) + 'y' : s.endsWith('s') ? s.slice(0, -1) : s);
+  const inbound = [];
+  for (const o of idx.entities.values()) for (const a of o.rails?.associations || []) {
+    if (a.polymorphic || o.id === id) continue;
+    const t = a.class_name || camel(/many/.test(a.kind) ? sing(a.name) : a.name);
+    if (t !== id) continue;
+    // a concern's association belongs to the models that include it
+    const owners = o.kind !== 'module' && (o.ar || o.table) ? [o.id] : [...idx.entities.values()].filter((x) => x.kind !== 'module' && (x.ar || x.table) && (x.include_ids || []).includes(o.id)).map((x) => x.id);
+    for (const from of owners) inbound.push({ from, name: a.name, kind: a.kind, via: o.id !== from ? o.id : undefined });
   }
 
   return {
     id, kind: e.ar || e.table ? 'record' : e.lane, table: e.table || null, file, line: start,
     about, fields, links, rules, constants: constLines.slice(0, 6), scopes: scopes.slice(0, 8), enums,
     lifecycle: (R.callbacks || []).map((c) => ({ event: c.event.replace(/_/g, ' '), what: words(c.method || 'block'), ...at(c.line, c.file) })).slice(0, 8),
-    usage: { writes: writers, reads: readers },
+    usage: { writes: writers, reads: readers, writers: [...writerIds.keys()].slice(0, 12), readers: [...readerIds.keys()].slice(0, 12) },
+    inbound: inbound.slice(0, 12),
     note: consts.length && !constLines.length ? consts.map((c) => c.name).join(', ') : undefined,
   };
 }
