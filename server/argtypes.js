@@ -76,5 +76,30 @@ export function inferArgTypes(idx) {
       reads++;
     }
   }
+  // instance variables bound from a typed parameter's association (`@source_account =
+  // migration.account`) carry that type through the rest of the class
+  const typeOfAssoc = (model, name) => {
+    const a = (models.get(model)?.rails?.associations || []).find((x) => x.name === name);
+    const t = a && (a.class_name || camel(name));
+    return t && models.has(t) ? t : null;
+  };
+  for (const m of idx.methods.values()) {
+    const typedParams = new Map((m.params || []).filter((p) => p.type).map((p) => [p.name, p.type]));
+    if (!typedParams.size) continue;
+    for (const o of m.ops) {
+      const mm = o.k === 'WRITE' && o.state === 'ivar' && /^@(\w+)\s*=\s*(\w+)\.(\w+)$/.exec(o.expr || '');
+      if (!mm || !typedParams.has(mm[2])) continue;
+      const t = typeOfAssoc(typedParams.get(mm[2]), mm[3]);
+      if (!t) continue;
+      const e = models.get(t), ivar = `@${mm[1]}`;
+      for (const m2 of idx.methods.values()) {
+        if (m2.owner !== m.owner) continue;
+        for (const o2 of m2.ops) {
+          if (o2.recv !== ivar) continue;
+          if (o2.k === 'WRITE' && !o2.model) { Object.assign(o2, { model: t, table: e.table, inferred: 'callers' }); reads++; }
+        }
+      }
+    }
+  }
   return { typed, reads };
 }

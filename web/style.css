@@ -457,3 +457,18 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .meaning .mby { margin-top: 6px; font-size: 10.5px; color: var(--ink-4); }
 .pty.known { color: var(--c-write); border-color: color-mix(in srgb, var(--c-write) 35%, transparent); }
 .meaning .mdet { margin-top: 6px; font: 11px var(--mono, monospace); color: var(--ink-3); word-break: break-word; }
+/* domain concepts on the canvas */
+.card.concept { border-radius: 14px; border-color: color-mix(in srgb, var(--c-write) 30%, var(--border)); }
+.card.concept .hd { cursor: pointer; }
+.card.concept .cicon { color: var(--c-write); margin-right: .35em; font-size: .85em; }
+.card.concept .body { padding: .25em .2em .4em; }
+.card.concept .crow { position: relative; display: flex; justify-content: space-between; gap: .6em; padding: .18em .8em .18em .6em; border-radius: 6px; cursor: pointer; }
+.card.concept .crow:hover { background: var(--region); }
+.card.concept .crow .cn { font-weight: 600; }
+.card.concept .crow .ct { color: var(--ink-3); }
+.card.concept .crow.shown .ct { color: var(--c-write); }
+.card.concept .crow .dot { position: absolute; right: -4px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: var(--surface, #fff); border: 1.5px solid var(--ink-4); }
+.card.concept .crow.more { color: var(--ink-3); cursor: default; }
+.card.concept .crules { margin: .35em .6em 0; padding-top: .35em; border-top: 1px solid var(--border); font-size: .85em; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+#edges .e.input { stroke: var(--c-data); stroke-width: 1.5; }
+#edges .e.assoc { stroke: var(--c-write); stroke-dasharray: 1 4; stroke-linecap: round; stroke-width: 1.6; opacity: .8; }

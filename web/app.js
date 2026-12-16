@@ -126,6 +126,45 @@ async function revealBox(kind, id, { anchor = null, dir = 1 } = {}) {
   G.boxes.set(id, { id, kind, lane: kind === 'table' ? 'db' : 'external', col: a ? a.col + dir : 0, order: S.order++, members: [] });
 }
 
+// Domain concepts: a model as what it means (its links and rules), not as a table or
+// a list of methods. Shown when directly relevant (an input or a record written), and
+// expanded one association at a time by the reader.
+const conceptCache = new Map();
+async function conceptData(cid) {
+  if (!conceptCache.has(cid)) conceptCache.set(cid, api('meaning', { id: cid }).catch(() => null));
+  return conceptCache.get(cid);
+}
+async function revealConcept(cid, { anchor = null, dir = 1 } = {}) {
+  const id = `concept:${cid}`;
+  if (G.boxes.has(id)) return;
+  const [d] = await Promise.all([conceptData(cid), loadEntityAllRevs(cid)]);
+  if (!d?.id) return;
+  const a = anchor && (G.boxes.get(anchor) || G.boxes.get(G.methods.get(anchor)?.cls));
+  G.boxes.set(id, { id, kind: 'concept', ent: cid, data: d, col: a ? a.col + dir : 0, order: S.order++, members: [] });
+}
+const conceptLinks = (d) => [...(d?.fields || []).filter((f) => f.link).map((f) => ({ name: f.name, type: f.type, kind: 'belongs_to' })), ...(d?.links || []).filter((l) => l.type)];
+function renderConceptBox(b, el) {
+  const px = b.w * S.cam.z;
+  const lod = px > 150 ? 'contract' : 'name';
+  const fs = Math.max(9, Math.min(14, b.w / 19));
+  el.style.fontSize = `${fs}px`;
+  el.className = `card concept lod-${lod} ${S.focus === b.id ? 'focus' : ''}`;
+  const links = conceptLinks(b.data);
+  const key = `${lod}|${links.length}|${[...G.boxes.keys()].filter((k) => k.startsWith('concept:')).join()}`;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  const name = b.ent.split('::').pop();
+  const head = `<div class="hd" data-act="meaning"><span class="cicon">◆</span><span class="nm">${esc(name)}</span><span class="lod">${b.data?.kind === 'record' ? 'record' : 'concept'}</span></div>`;
+  if (lod === 'name' || lod === 'block') { el.innerHTML = head; return; }
+  const rows = links.slice(0, 6).map((l) => {
+    const shown = G.boxes.has(`concept:${l.type}`);
+    return `<div class="crow ${shown ? 'shown' : ''}" data-act="expandConcept" data-arg="${esc(l.type)}" data-ports="assoc:${esc(l.name)}" title="${shown ? '' : 'Show '}${esc(l.type)}"><span class="cn">${esc(l.name)}</span><span class="ct">${l.kind === 'has_many' || l.kind === 'has_and_belongs_to_many' ? 'many ' : ''}${esc(l.type.split('::').pop())}</span><span class="dot"></span></div>`;
+  }).join('');
+  const more = links.length > 6 ? `<div class="crow more">+${links.length - 6} more links</div>` : '';
+  const rules = b.data?.rules?.length ? `<div class="crules" data-act="meaning">${b.data.rules.length} rule${b.data.rules.length > 1 ? 's' : ''} · ${esc(b.data.rules[b.data.rules.length - 1].text)}</div>` : '';
+  el.innerHTML = head + `<div class="body">${rows}${more}${rules}</div>`;
+}
+
 function removeNode(id) {
   if (G.methods.has(id)) {
     const m = G.methods.get(id);
@@ -189,7 +228,9 @@ async function openMethod(mid, { neighbors = true } = {}) {
     // own-class helpers are inlined in the story; reveal the components it reaches
     for (const t of storyTargets(d.story || [])) if (n++ < 8) await revealMethod(t, { anchor: mid, dir: 1, silent: true });
     // the records it is handed (input types proven from what callers pass)
-    for (const t of new Set((d.ops || []).filter((o) => o.k === 'READ' && o.inferred === 'callers' && o.table).map((o) => o.table))) await revealBox('table', `table:${t}`, { anchor: mid });
+    const ins = (d.ops || []).filter((o) => o.k === 'INPUT' && o.type).map((o) => o.type);
+    const writes = [...(d.ops || []).filter((o) => o.k === 'WRITE' && o.model), ...(d.summary?.writes || [])].map((o) => o.model).filter(Boolean);
+    for (const t of new Set([...ins, ...writes])) await revealConcept(t, { anchor: mid, dir: -1 });
     await showEntries(mid);
   }
   await relayout({ fit: true });
@@ -198,19 +239,23 @@ async function openMethod(mid, { neighbors = true } = {}) {
 // ------------------------------------------------------------------- edges
 // Edges are derived from the IR of visible methods for the active projection.
 const PROJ = {
-  execution: new Set(['invoke', 'async', 'lifecycle', 'external']),
+  execution: new Set(['invoke', 'async', 'lifecycle', 'external', 'input', 'assoc']),
   data: new Set(['data', 'async']),
   state: new Set(['write', 'read', 'lifecycle']),
   failure: new Set(['error', 'invoke']),
-  all: new Set(['invoke', 'async', 'lifecycle', 'external', 'data', 'write', 'read', 'error']),
+  all: new Set(['invoke', 'async', 'lifecycle', 'external', 'data', 'write', 'read', 'error', 'input', 'assoc']),
 };
 
 function edgesFor(d, rev) {
   const out = [];
   if (!d) return out;
   const vis = (id) => G.methods.has(id);
+  const cv = (t) => t && G.boxes.has(`concept:${t}`);
   for (const o of d.ops) {
     const port = `op:${o.i}`;
+    if (o.k === 'INPUT' && cv(o.type)) out.push({ from: `concept:${o.type}`, fp: 'out', to: d.id, tp: port, kind: 'input', label: o.label });
+    if (o.k === 'WRITE' && cv(o.model)) out.push({ from: d.id, fp: port, to: `concept:${o.model}`, tp: 'in', kind: 'write', label: (o.attrs || []).map((a) => a.replace(/_id$/, '')).join(', ') || o.persist || '' });
+    if (o.k === 'READ' && cv(o.model) && !o.inferred) out.push({ from: `concept:${o.model}`, fp: 'out', to: d.id, tp: port, kind: 'read' });
     if (o.k === 'CALL' && o.target && vis(o.target)) {
       out.push({ from: d.id, fp: port, to: o.target, tp: 'in', kind: 'invoke' });
       if ((o.defs && o.defs.length) || d.ops.some((r) => r.k === 'RETURN' && r.from === o.i)) {
@@ -241,6 +286,7 @@ function edgesFor(d, rev) {
   if (sm) {
     const has = new Set(out.map((e) => `${e.to}|${e.kind}`));
     for (const x of sm.calls) if (vis(x.target) && !vis(x.via) && !has.has(`${x.target}|invoke`)) { out.push({ from: d.id, fp: `sum:${x.target}`, to: x.target, tp: 'in', kind: 'invoke', label: `via ${shortName(x.via)}` }); has.add(`${x.target}|invoke`); }
+    for (const x of sm.writes || []) if (cv(x.model) && !vis(x.via) && !has.has(`concept:${x.model}|write`)) { out.push({ from: d.id, fp: 'out', to: `concept:${x.model}`, tp: 'in', kind: 'write', label: `${(x.attrs || []).map((a) => a.replace(/_id$/, '')).join(', ') || x.persist || ''}` }); has.add(`concept:${x.model}|write`); }
     for (const x of sm.spawns) if (x.target && vis(x.target) && !vis(x.via) && !has.has(`${x.target}|async`)) { out.push({ from: d.id, fp: `sum:${x.target}`, to: x.target, tp: 'in', kind: 'async', label: `payload: ${(x.payload || []).join(', ')} (via ${shortName(x.via)})` }); has.add(`${x.target}|async`); }
   }
   return out;
@@ -260,6 +306,12 @@ function computeEdges() {
     if (S.view === 'before') B.forEach((e) => pairs.push([e, 'same']));
     else if (S.view === 'after') H.forEach((e) => pairs.push([e, 'same']));
     else { H.forEach((e) => pairs.push([e, bk.has(sk(e)) ? 'same' : 'added'])); B.forEach((e) => { if (!hk.has(sk(e))) pairs.push([e, 'removed']); }); }
+  }
+  // domain relationships between visible concepts
+  for (const b of G.boxes.values()) {
+    if (b.kind !== 'concept') continue;
+    for (const l of conceptLinks(b.data)) if (G.boxes.has(`concept:${l.type}`) && `concept:${l.type}` !== b.id)
+      pairs.push([{ from: b.id, fp: `assoc:${l.name}`, to: `concept:${l.type}`, tp: 'in', kind: 'assoc', label: l.name }, 'same']);
   }
   if (S.entries && G.methods.has(S.entries.target)) for (const e of S.entries.list) {
     if (!e.via.length || !G.methods.has(e.entry)) continue; // direct calls already have their edge
@@ -415,6 +467,7 @@ function txnRoles() {
 }
 
 function laneOf(b) {
+  if (b.kind === 'concept') return LENSES[S.lens].of({ ...b, id: b.ent }, eData(b.ent));
   if (b.kind === 'table') return 'db';
   if (b.kind === 'external') return 'external';
   return LENSES[S.lens].of(b, eData(b.id));
@@ -491,6 +544,9 @@ function layout(edges) {
     } else if (b.kind === 'table') {
       const cols = (b.columns || []).length || 4;
       b.w = 250; b.h = 44 + Math.ceil(Math.min(cols, 24) / 2) * 15 + 10;
+    } else if (b.kind === 'concept') {
+      const n = Math.min(conceptLinks(b.data).length, 6) + (conceptLinks(b.data).length > 6 ? 1 : 0);
+      b.w = 240; b.h = 40 + n * 22 + (b.data?.rules?.length ? 26 : 0) + 8;
     } else { b.w = 230; b.h = 64; }
   }
   // columns and lanes, in stable order
@@ -728,6 +784,7 @@ function renderLeafBox(b) {
   const el = nodeEl(b.id, 'card');
   place(el, b);
   el.style.zIndex = 2;
+  if (b.kind === 'concept') return renderConceptBox(b, el);
   const [lod, fs] = pickLOD(b.w, 'stub', lodZ());
   el.style.fontSize = `${fs}px`;
   b._fs = fs;
@@ -811,7 +868,7 @@ function cardHTML(m, d, lod, st) {
 function purposeHTML(d, lod) {
   const P = d.purpose;
   if (!P) return '';
-  const ty = (x) => x.type ? `<span class="pty${x.guess === 'callers' ? ' known' : ''}" data-meaning="${esc(x.type)}" title="${x.guess === 'callers' ? `What is this? (type from what callers pass: ${esc((x.from || []).join(', '))})` : 'What is this? (type guessed from the name)'}">${esc(x.type.split('::').pop())}${x.many ? 's' : ''}${x.guess === 'callers' ? '' : '?'}</span>` : '';
+  const ty = (x) => x.type ? `<span class="pty${x.guess === 'callers' ? ' known' : ''}" data-meaning="${esc(x.type)}" title="${x.guess === 'callers' ? `What is this? (type from what callers pass: ${esc((x.callers || []).join(', ') || 'association')})` : 'What is this? (type guessed from the name)'}">${esc(x.type.split('::').pop())}${x.many ? 's' : ''}${x.guess === 'callers' ? '' : '?'}</span>` : '';
   const head = `<div class="phead">${esc(P.headline.split(' · ')[0])}${P.inputs[0] ? ` <span class="pin">${esc(P.inputs[0].name)}</span>${ty(P.inputs[0])}` : ''}</div>`;
   if (lod === 'gist') {
     const names = P.steps.filter((x) => x.name).map((x) => esc(x.name));
@@ -1241,7 +1298,7 @@ function onCamera() {
   renderMapLabels();
   scaleLaneLabels();
   // re-render only cards whose LOD or collapse state changed
-  const sig = [...G.methods.values()].map((m) => pickLOD(m.w || 1, m.tier || 'stub', lodZ())[0]).join() + [...G.boxes.values()].map(boxCollapsed).join();
+  const sig = [...G.methods.values()].map((m) => pickLOD(m.w || 1, m.tier || 'stub', lodZ())[0]).join() + [...G.boxes.values()].map(boxCollapsed).join() + [...G.boxes.values()].filter((b) => b.kind === 'concept').map((b) => b.w * S.cam.z > 150).join();
   if (sig !== lastLOD) { lastLOD = sig; renderAll(); scheduleEdges(); }
   else for (const m of G.methods.values()) { const el = nodesEl.querySelector(`[data-node="${CSS.escape(m.id)}"]`); if (el) el.style.fontSize = `${pickLOD(m.w, m.tier, lodZ())[1]}px`; }
   writeHashSoon();
@@ -1451,6 +1508,13 @@ nodesEl.addEventListener('click', async (ev) => {
       if (S.focus === id && act === 'focus') { fitAll(true, [id]); return; }
       S.focus = id; S.valueHL = null; if (S.trace && !S.trace.methods.includes(id)) S.trace = null; return relayout({ anchor: id });
     case 'focusbox': S.focus = id; return relayout({ anchor: id });
+    case 'meaning': S.focus = id; openMeaning(G.boxes.get(id)?.ent || id); return relayout({ anchor: id });
+    case 'expandConcept': {
+      const cid = `concept:${arg}`;
+      if (G.boxes.has(cid)) { S.focus = cid; return relayout({ anchor: cid }); }
+      await revealConcept(arg, { anchor: id, dir: 0 });
+      return relayout({ anchor: id });
+    }
     case 'lodp': case 'lodm': { const m = G.methods.get(id); m.bias = Math.max(-2, Math.min(3, m.bias + (act === 'lodp' ? 1 : -1))); S.focus = S.focus || id; return relayout({ anchor: id }); }
     case 'sx': { // open/close one block of the story
       const m = G.methods.get(id); m.sx ||= {};

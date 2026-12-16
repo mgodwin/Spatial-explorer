@@ -71,7 +71,9 @@ export function meaning(idx, root, id) {
   let src = [];
   try { src = fs.readFileSync(path.join(root, file), 'utf8').split('\n'); } catch {}
   const loc = locale(root);
-  const R = e.rails || {};
+  // a model's own declarations plus those of the concerns it includes
+  const mods = [e, ...(e.include_ids || []).map((x) => idx.entities.get(x)).filter((x) => x && !x.ar && !x.table)];
+  const R = { ...(e.rails || {}), associations: mods.flatMap((x) => x.rails?.associations || []), validations: mods.flatMap((x) => (x.rails?.validations || []).map((v) => ({ ...v, owner: x.id }))), callbacks: mods.flatMap((x) => x.rails?.callbacks || []) };
   const at = (line, f = file) => ({ file: f, line });
 
   // the comment right above the class line, skipping schema annotations
@@ -97,9 +99,11 @@ export function meaning(idx, root, id) {
   for (const v of R.validations || []) {
     if (v.kind === 'validates') for (const r of validatesRules(v)) rules.push({ text: r, ...at(v.line, v.file) });
     for (const mname of v.methods || []) {
-      const m = idx.methods.get(`${id}#${mname}`);
+      const m = idx.methods.get(`${v.owner || id}#${mname}`) || idx.methods.get(`${id}#${mname}`);
       if (!m) continue;
-      const lines = src.slice(m.loc[0] - 1, m.loc[2]);
+      let msrc = src;
+      if (m.file !== file) { try { msrc = fs.readFileSync(path.join(root, m.file), 'utf8').split('\n'); } catch { continue; } }
+      const lines = msrc.slice(m.loc[0] - 1, m.loc[2]);
       let guard = null;
       lines.forEach((l, i) => {
         const g = /^\s*(if|elsif|unless)\s+(.+)$/.exec(l);
@@ -109,7 +113,7 @@ export function meaning(idx, root, id) {
         if (!ea) return;
         const msg = message(ea[2], loc, model);
         const cond = ea[3] ? `${ea[3] === 'if' ? 'fails when' : 'fails unless'} ${when(ea[4])}` : guard ? `fails ${guard}` : '';
-        rules.push({ text: `${ea[1] === 'base' ? '' : words(ea[1]) + ' '}${msg || 'is invalid'}`.trim(), cond, ...at(m.loc[0] + i) });
+        rules.push({ text: `${ea[1] === 'base' ? '' : words(ea[1]) + ' '}${msg || 'is invalid'}`.trim(), cond, ...at(m.loc[0] + i, m.file) });
       });
     }
   }

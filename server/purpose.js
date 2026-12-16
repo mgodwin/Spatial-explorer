@@ -123,7 +123,7 @@ export function purpose(idx, mid) {
   };
   scan(m);
   if (/#call$|#perform$/.test(mid)) scan(idx.methods.get(mid.replace(/#\w+$/, '#initialize')));
-  const inputs = (m.params || []).map((p) => ({ name: words(p.name), ...(p.type ? { type: p.type, guess: 'callers', from: p.type_from } : guessType(idx, p.name) || {}) }));
+  const inputs = (m.params || []).map((p) => ({ name: words(p.name), ...(p.type ? { type: p.type, guess: 'callers', callers: p.type_from } : guessType(idx, p.name) || {}) }));
 
   // steps: each top-level helper block becomes a named step with its effects;
   // direct effects in the method body are steps of their own.
