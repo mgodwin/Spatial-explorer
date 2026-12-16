@@ -101,9 +101,9 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 
 /* class containers */
 .cls { position: absolute; border-radius: 12px; background: transparent; border: 1px solid var(--border-strong); transition: left .34s cubic-bezier(.2,.7,.2,1), top .34s cubic-bezier(.2,.7,.2,1), width .34s, height .34s; }
-.cls > .ch { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 10px; font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; cursor: pointer; color: var(--ink); }
-.cls > .ch .kind { font-size: 9px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); }
-.cls > .ch .hidden { margin-left: auto; font-size: 10px; font-weight: 500; color: var(--ink-3); border-radius: 4px; padding: 1px 6px; cursor: pointer; background: var(--hover); }
+.cls > .ch { display: flex; align-items: center; gap: .5em; padding: 0 .8em; font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; cursor: pointer; color: var(--ink); }
+.cls > .ch .kind { font-size: .7em; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); }
+.cls > .ch .hidden { margin-left: auto; font-size: .78em; font-weight: 500; color: var(--ink-3); border-radius: 4px; padding: 1px 6px; cursor: pointer; background: var(--hover); }
 .cls > .ch .hidden:hover { color: var(--select); background: var(--select-soft); }
 .cls.collapsed { background: var(--surface); box-shadow: var(--shadow); }
 .cls.collapsed > .ch { display: none; }
@@ -419,7 +419,7 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .card .hd .nm { flex-shrink: 0; }
 .card .hd .entry { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* what it does */
-.purpose { padding: 2px 4px 6px; display: flex; flex-direction: column; gap: .35em; }
+.purpose { padding: .3em .65em .55em; display: flex; flex-direction: column; gap: .35em; }
 .phead { font-weight: 650; font-size: 1.15em; text-transform: capitalize; }
 .phead .pin { font-weight: 500; text-transform: none; color: var(--ink-2, #555); }
 .pty { margin-left: .35em; font: 500 .75em var(--mono, monospace); color: var(--ink-3, #888); border: 1px solid var(--border, #ddd); border-radius: 4px; padding: 0 .3em; text-transform: none; }
@@ -472,3 +472,21 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .card.concept .crules { margin: .35em .6em 0; padding-top: .35em; border-top: 1px solid var(--border); font-size: .85em; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 #edges .e.input { stroke: var(--c-data); stroke-width: 1.5; }
 #edges .e.assoc { stroke: var(--c-write); stroke-dasharray: 1 4; stroke-linecap: round; stroke-width: 1.6; opacity: .8; }
+/* detail / scope controls */
+#detailbar { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface, #fff); font-size: 12px; }
+#detailbar .lbl { color: var(--ink-3); margin: 0 4px 0 6px; font-size: 11px; }
+#detailbar button { border: 0; background: transparent; padding: 3px 7px; border-radius: 6px; color: var(--ink-2); cursor: pointer; font: inherit; }
+#detailbar button.on { background: var(--ink); color: var(--surface, #fff); }
+#detailbar .lvl { min-width: 6.5em; text-align: center; color: var(--ink); font-weight: 600; }
+.card.fixed { box-shadow: 0 0 0 1.5px var(--c-write), 0 2px 10px rgba(0,0,0,.06); }
+.card.measuring { transition: none !important; }
+.purpose.contract .csec { display: grid; grid-template-columns: 4.6em 1fr; gap: .4em; align-items: baseline; }
+.purpose.contract .clbl { font: 600 .72em var(--sans); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); }
+.purpose.contract .clbl.write { color: var(--c-write); } .purpose.contract .clbl.spawn { color: var(--c-async); } .purpose.contract .clbl.in { color: var(--c-data); } .purpose.contract .clbl.ext { color: var(--c-external); }
+.card.concept .cabout { color: var(--ink-2, #555); line-height: 1.35; margin: .15em 0 .35em; padding: 0 .6em; }
+.card.concept .crules { white-space: normal; line-height: 1.3; padding: .15em .6em; color: var(--ink-2, #555); }
+.phead.ann { text-transform: none; }
+.amark { font-size: .6em; color: var(--select); margin-left: .35em; vertical-align: super; cursor: help; }
+.pexpl { color: var(--ink-2, #555); line-height: 1.35; }
+.prole { color: var(--ink-3); }
+.pcond { display: flex; gap: .4em; align-items: baseline; color: var(--ink); }

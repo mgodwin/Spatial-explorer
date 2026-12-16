@@ -20,7 +20,10 @@ const stage = $('#stage'), world = $('#world'), nodesEl = $('#nodes'), lanesEl =
 
 // ------------------------------------------------------------------ state
 const S = {
-  detailZ: 0.55, // detail level: zooming in only magnifies; zooming out below it compresses. Alt/Option+scroll zooms semantically.
+  detailZ: 0.55, // legacy (unused by method cards)
+  detail: 'auto',  // auto: fidelity follows the screen space each card has; manual: fixed level
+  fid: 2,          // requested level in manual mode (index into FID)
+  scope: 'uniform', // uniform: every card gets the level; focus: the focus gets more, the rest less
   repo: null, head: 'WORKTREE', base: null,
   pr: null,               // semantic diff payload
   view: 'diff',           // before | diff | after (PR mode)
@@ -107,6 +110,7 @@ async function ensureClass(cid, anchorBox, dir) {
 async function revealMethod(mid, { anchor = null, dir = 1, focus = false, silent = false } = {}) {
   if (!mid) return;
   await loadMethodAllRevs(mid);
+  loadAnn(mid, false);
   const d = mData(mid);
   if (!d) { toast(`No indexed method ${mid}`); return; }
   const cid = d.owner;
@@ -143,26 +147,61 @@ async function revealConcept(cid, { anchor = null, dir = 1 } = {}) {
   G.boxes.set(id, { id, kind: 'concept', ent: cid, data: d, col: a ? a.col + dir : 0, order: S.order++, members: [] });
 }
 const conceptLinks = (d) => [...(d?.fields || []).filter((f) => f.link).map((f) => ({ name: f.name, type: f.type, kind: 'belongs_to' })), ...(d?.links || []).filter((l) => l.type)];
-function renderConceptBox(b, el) {
-  const px = b.w * S.cam.z;
-  const lod = px > 150 ? 'contract' : 'name';
-  const fs = Math.max(9, Math.min(14, b.w / 19));
-  el.style.fontSize = `${fs}px`;
-  el.className = `card concept lod-${lod} ${S.focus === b.id ? 'focus' : ''}`;
+function conceptLevel(b) {
+  if (b.fix != null) return b.fix;
+  const base = S.detail === 'manual' ? S.fid : autoLevel(b.fid);
+  if (S.scope !== 'focus' || !S.focus) return base;
+  return S.focus === b.id ? Math.min(5, base + 1) : Math.max(0, Math.min(base - 1, 2));
+}
+// Concept card content by fidelity: name -> purpose (what it is) -> links -> rules.
+function conceptRows(b, L) {
   const links = conceptLinks(b.data);
-  const key = `${lod}|${links.length}|${[...G.boxes.keys()].filter((k) => k.startsWith('concept:')).join()}`;
-  if (el.dataset.key === key) return;
-  el.dataset.key = key;
+  const max = L >= 3 ? 10 : 5;
+  return { links, shown: L >= 2 ? links.slice(0, max) : [], more: L >= 2 ? Math.max(0, links.length - max) : 0, about: L >= 1 ? (b.data?.about || b.data?.summary || conceptGist(b.data)) : '', rules: L >= 2 ? (b.data?.rules || []).slice(0, L >= 3 ? 6 : 2) : [] };
+}
+function conceptGist(d) {
+  const bt = (d?.fields || []).filter((f) => f.link).map((f) => f.name.replace(/_id$/, '').replace(/_/g, ' '));
+  if (bt.length >= 2) return `Links ${bt.slice(0, -1).join(', ')} and ${bt.at(-1)}`;
+  return '';
+}
+function conceptSize(b) {
+  const L = Math.min(b.fid ?? 0, 3), fs = FID_FONT[L], k = b.k || 1;
+  const w = Math.max(FID_W[Math.min(L, 2)], Math.round(b.ent.split('::').pop().length * fs * 0.62 + 40 + fs * 4));
+  const key = `concept|${b.id}|${L}|${w}|${G.boxes.size}`;
+  if (measureCache.has(key)) return [Math.round(w * k), Math.round(measureCache.get(key) * k)];
+  const el = measurer();
+  el.style.width = `${w}px`; el.style.fontSize = `${fs}px`;
+  el.className = `card concept measuring fid-${FID[L]}`;
+  el.innerHTML = conceptHTML(b, L);
+  const h = Math.ceil(el.scrollHeight + 4);
+  measureCache.set(key, h);
+  return [Math.round(w * k), Math.round(h * k)];
+}
+
+function conceptHTML(b, L, tiny = false) {
+  const r = conceptRows(b, L);
   const name = b.ent.split('::').pop();
   const head = `<div class="hd" data-act="meaning"><span class="cicon">◆</span><span class="nm">${esc(name)}</span><span class="lod">${b.data?.kind === 'record' ? 'record' : 'concept'}</span></div>`;
-  if (lod === 'name' || lod === 'block') { el.innerHTML = head; return; }
-  const rows = links.slice(0, 6).map((l) => {
+  if (L === 0 || tiny) return head;
+  const about = r.about ? `<div class="cabout">${esc(r.about)}</div>` : '';
+  const rows = r.shown.map((l) => {
     const shown = G.boxes.has(`concept:${l.type}`);
     return `<div class="crow ${shown ? 'shown' : ''}" data-act="expandConcept" data-arg="${esc(l.type)}" data-ports="assoc:${esc(l.name)}" title="${shown ? '' : 'Show '}${esc(l.type)}"><span class="cn">${esc(l.name)}</span><span class="ct">${l.kind === 'has_many' || l.kind === 'has_and_belongs_to_many' ? 'many ' : ''}${esc(l.type.split('::').pop())}</span><span class="dot"></span></div>`;
   }).join('');
-  const more = links.length > 6 ? `<div class="crow more">+${links.length - 6} more links</div>` : '';
-  const rules = b.data?.rules?.length ? `<div class="crules" data-act="meaning">${b.data.rules.length} rule${b.data.rules.length > 1 ? 's' : ''} · ${esc(b.data.rules[b.data.rules.length - 1].text)}</div>` : '';
-  el.innerHTML = head + `<div class="body">${rows}${more}${rules}</div>`;
+  const more = r.more ? `<div class="crow more" data-act="lodp">+${r.more} more links</div>` : '';
+  const rules = r.rules.map((x) => `<div class="crules" data-act="meaning">${esc(x.text)}</div>`).join('');
+  const body = about + rows + more + rules;
+  return body ? head + `<div class="body">${body}</div>` : head;
+}
+function renderConceptBox(b, el) {
+  const L = Math.min(b.fid ?? 0, 3), fs = fontOf(b);
+  const tiny = fs * S.cam.z < 5.5;
+  el.style.fontSize = `${fs}px`;
+  el.className = `card concept fid-${FID[L]} ${b.fix != null ? 'fixed' : ''} ${S.focus === b.id ? 'focus' : ''}`;
+  const key = `${L}|${tiny}|${b.w}|${[...G.boxes.keys()].filter((k) => k.startsWith('concept:')).join()}`;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.innerHTML = conceptHTML(b, L, tiny);
 }
 
 function removeNode(id) {
@@ -222,6 +261,7 @@ function entryLabel(id) { return S.entries?.list.find((e) => e.entry === id); }
 
 async function openMethod(mid, { neighbors = true } = {}) {
   await revealMethod(mid, { focus: true, silent: true });
+  setTimeout(() => wantAnn([mid, ...[...G.methods.keys()].filter((k) => k !== mid).slice(0, 8)], true), 0);
   const d = pm(mid, headRev());
   if (neighbors && d) {
     let n = 0;
@@ -353,6 +393,8 @@ function significance(id) {
 }
 
 function assignTiers(edges) {
+  assignLevels();
+  return;
   const dist = graphDistances(edges);
   const n = G.methods.size;
   for (const m of G.methods.values()) {
@@ -371,7 +413,97 @@ function assignTiers(edges) {
   }
 }
 
+// ---------------------------------------------------------------- fidelity
+// Three independent things: the camera (position, magnification), the fidelity of each
+// card (how much it says), and focus (which cards deserve more). A level is a different
+// answer, not more of the same: what it is for -> what it takes, changes and starts ->
+// how it decides -> the operations -> the code. Each level has its own type size in
+// world units; in Auto a card takes the richest level whose text is readable at the
+// current magnification, so zooming in reveals more exactly when there is room for it.
+// Cards are sized to what they actually show (measured), never padded.
+const FID = ['name', 'purpose', 'contract', 'behavior', 'implementation', 'source'];
+const FID_LOD = ['name', 'gist', 'contract', 'flow', 'expr', 'source'];
+// A card keeps roughly the same world footprint at every level; deeper levels set their
+// text smaller in world units, so they only appear once magnification makes that text
+// readable. Zooming in is then exploring one object whose inside gets richer, not a
+// card that balloons and shoves its neighbours away.
+const FID_FONT = [22, 22, 12.8, 7.8, 5.3, 3.9];
+const FID_W = [240, 300, 320, 340, 360, 380];
+const FID_MAXH = [64, 230, 300, 400, 380, 380];
+const READ_UP = 11.5, READ_DOWN = 9.8;
+// A level chosen explicitly (Manual, a pin, or the focus boost) may be richer than the
+// current magnification can show; such a card is scaled up once, when the choice is
+// made, so its text is readable right away. Zooming never rescales it afterwards.
+const cLevel = (n) => (n.kind === 'concept' ? Math.min(n.fid ?? 0, 3) : (n.fid ?? 2));
+const fontOf = (n) => FID_FONT[cLevel(n)] * (n.k || 1); // on-screen px to gain / keep a level (hysteresis)
+function autoLevel(cur) {
+  const z = S.cam.z;
+  let L = 0;
+  for (let i = FID.length - 1; i > 0; i--) {
+    const need = i <= (cur ?? -1) ? READ_DOWN : READ_UP;
+    if (FID_FONT[i] * z >= need) { L = i; break; }
+  }
+  return L;
+}
+function levelFor(m) {
+  if (m.fix != null) return m.fix;
+  const base = S.detail === 'manual' ? S.fid : autoLevel(m.fid);
+  if (S.scope !== 'focus' || !S.focus) return base;
+  const inFocus = S.focus === m.id || (G.boxes.has(S.focus) && G.methods.get(m.id)?.cls === S.focus);
+  return inFocus ? Math.min(5, base + 1) : Math.max(0, Math.min(base - 1, 2));
+}
+const TIER_OF = ['stub', 'stub', 'contract', 'flow', 'flow', 'source'];
+function assignLevels() {
+  let changed = false;
+  const scale = (n, L, prev) => {
+    const explicit = n.fix != null || S.detail === 'manual' || L > autoLevel(prev);
+    const FL = FID_FONT[n.kind === 'concept' ? Math.min(L, 3) : L];
+    if (!explicit) n.k = 1;
+    else if (L !== prev || S.rescale || n.k == null) n.k = Math.round(100 * Math.max(1, READ_UP / (FL * S.cam.z))) / 100;
+  };
+  for (const m of G.methods.values()) {
+    const L = levelFor(m), prev = m.fid, k0 = m.k;
+    scale(m, L, prev);
+    if (L !== prev || m.k !== k0) { m.fid = L; changed = true; }
+    m.tier = TIER_OF[L];
+  }
+  for (const b of G.boxes.values()) {
+    if (b.kind !== 'concept') continue;
+    const L = conceptLevel(b), prev = b.fid, k0 = b.k;
+    scale(b, L, prev);
+    if (L !== prev || b.k !== k0) { b.fid = L; changed = true; }
+  }
+  S.rescale = false;
+  return changed;
+}
+// measured content heights: rendered off-screen at the level's width and type size
+const measureCache = new Map();
+let measureEl = null;
+function measurer() {
+  if (!measureEl) { measureEl = document.createElement('div'); measureEl.className = 'card measuring'; measureEl.style.cssText = 'position:absolute;left:-99999px;top:0;visibility:hidden;height:auto;'; nodesEl.appendChild(measureEl); }
+  return measureEl;
+}
+function measureCard(m, L) {
+  const d = mData(m.id);
+  const k = `${m.id}|${L}|${!!d}|${S.pr?.head || ''}|${S.view}|${d?.purpose?.steps?.length || 0}|${JSON.stringify(m.sx || {})}`;
+  if (measureCache.has(k)) return measureCache.get(k);
+  let h;
+  if (L === 5) h = 40 + 15.5 * ((d?.lines || 10) + (S.pr ? 6 : 0)) / (14 / FID_FONT[5]) + 12;
+  else {
+    measurer();
+    measureEl.style.width = `${FID_W[L]}px`;
+    measureEl.style.fontSize = `${FID_FONT[L]}px`;
+    measureEl.className = `card measuring lod-${FID_LOD[L]}`;
+    measureEl.innerHTML = cardHTML(m, d, FID_LOD[L], diffStatus(m.id));
+    h = measureEl.scrollHeight + 4;
+  }
+  h = Math.max(L === 0 ? 34 : 48, Math.min(FID_MAXH[L], Math.ceil(h)));
+  measureCache.set(k, h);
+  return h;
+}
+
 function methodSize(m) {
+  if (m.fid != null) return [Math.round(FID_W[m.fid] * (m.k || 1)), Math.round(measureCard(m, m.fid) * (m.k || 1))];
   const d = mData(m.id);
   const nOps = d ? d.ops.filter((o) => !(o.attr_read || (o.k === 'READ' && o.assoc && !o.defs?.length) || (o.opaque && !o.defs?.length))).length : 6;
   const lines = d ? d.lines : 10;
@@ -532,7 +664,9 @@ function layout(edges) {
   // sizes
   for (const b of G.boxes.values()) {
     if (b.kind === 'class') {
-      let w = 220, h = CLSHEAD;
+      // the header is part of the same object: its type scales with the members' fidelity
+      b.hf = Math.round(10 * Math.max(3, ...b.members.map((x) => fontOf(G.methods.get(x)) * 0.72))) / 10;
+      let w = 220, h = Math.round(b.hf * 2.3 + 4);
       b.members.sort((x, y) => G.methods.get(x).order - G.methods.get(y).order);
       for (const mid of b.members) {
         const m = G.methods.get(mid);
@@ -545,8 +679,7 @@ function layout(edges) {
       const cols = (b.columns || []).length || 4;
       b.w = 250; b.h = 44 + Math.ceil(Math.min(cols, 24) / 2) * 15 + 10;
     } else if (b.kind === 'concept') {
-      const n = Math.min(conceptLinks(b.data).length, 6) + (conceptLinks(b.data).length > 6 ? 1 : 0);
-      b.w = 240; b.h = 40 + n * 22 + (b.data?.rules?.length ? 26 : 0) + 8;
+      [b.w, b.h] = conceptSize(b);
     } else { b.w = 230; b.h = 64; }
   }
   // columns and lanes, in stable order
@@ -614,8 +747,11 @@ async function relayout({ fit = false, anchor = S.focus } = {}) {
   EDGES = computeEdges();
   layout(EDGES);
   $('#empty').style.display = G.boxes.size ? 'none' : '';
-  if (fit) fitAll(false);
-  else if (before) {
+  if (fit) {
+    // bounded: fit, re-pick levels for the new magnification, fit once more
+    fitAll(false);
+    if (assignLevels()) { EDGES = computeEdges(); layout(EDGES); fitAll(false); }
+  } else if (before) {
     const p = nodeRect(anchor);
     if (p) { S.cam.x = before.sx - p.x * S.cam.z; S.cam.y = before.sy - p.y * S.cam.z; }
   }
@@ -629,6 +765,7 @@ async function relayout({ fit = false, anchor = S.focus } = {}) {
   writeHash();
   renderPanel();
   updateCrumbs();
+  scheduleFidelity(); // settles levels for the final camera (no fit, so it converges)
 }
 function anchorScreen(id) {
   const r = id && nodeRect(id);
@@ -770,13 +907,13 @@ function renderBox(b) {
   const collapsed = boxCollapsed(b);
   const st = S.pr ? (S.pr.entities[b.id] === 'added' ? 'st-added' : S.pr.classChanges[b.id] ? 'st-changed' : '') : '';
   el.className = `cls ${collapsed ? 'collapsed' : ''} ${S.focus === b.id ? 'focus' : ''} ${st}`;
-  const key = `${collapsed}|${hidden}|${b.w}|${b.h}|${S.cam.z < 0.12}`;
+  const key = `${collapsed}|${hidden}|${b.w}|${b.h}|${b.hf}|${S.cam.z < 0.12}`;
   if (el.dataset.key === key) return;
   el.dataset.key = key;
   const kind = e ? (e.ar ? 'model' : e.kind) : 'class';
   const nm = b.id.split('::').pop();
   const fsz = Math.min(b.h * 0.3, 18 / S.cam.z, (b.w * 0.9) / Math.max(4, nm.length * 0.62));
-  el.innerHTML = `<div class="ch" data-act="focusbox"><span class="kind">${esc(kind)}</span><span>${esc(b.id)}</span>${hidden > 0 ? `<span class="hidden" data-act="hidden" title="Members not on canvas (selective exploration)">+${hidden} hidden</span>` : ''}</div>
+  el.innerHTML = `<div class="ch" data-act="focusbox" style="font-size:${b.hf || 12}px;height:${Math.round((b.hf || 12) * 2.3)}px"><span class="kind">${esc(kind)}</span><span>${esc(b.id)}</span>${hidden > 0 ? `<span class="hidden" data-act="hidden" title="Members not on canvas (selective exploration)">+${hidden} hidden</span>` : ''}</div>
     <div class="block" data-act="focusbox" title="${esc(b.id)}" style="font-size:${fsz}px">${esc(nm)}</div>`;
 }
 
@@ -818,10 +955,12 @@ function renderCard(m) {
   if (hide) return;
   place(el, m);
   el.style.zIndex = 3;
-  const [lod, fs] = pickLOD(m.w, m.tier, lodZ());
+  const L = m.fid ?? 2;
+  const tiny = fontOf(m) * S.cam.z < 5.5; // too small to read anything: a labeled block
+  const lod = tiny ? 'block' : FID_LOD[L], fs = fontOf(m);
   const st = diffStatus(m.id);
   const ghost = S.pr && ((S.view === 'after' && st === 'removed') || (S.view === 'before' && st === 'added'));
-  el.className = `card lod-${lod} ${S.trace ? (onTrace(m.id) ? 'on-trace' : 'off-trace') : ''} ${S.focus === m.id ? 'focus' : ''} ${m.pinned ? 'pinned' : ''} ${st ? 'st-' + st : ''} ${ghost ? 'ghost' : ''}`;
+  el.className = `card lod-${lod} fid-${FID[L]} ${m.fix != null ? 'fixed' : ''} ${S.trace ? (onTrace(m.id) ? 'on-trace' : 'off-trace') : ''} ${S.focus === m.id ? 'focus' : ''} ${m.pinned ? 'pinned' : ''} ${st ? 'st-' + st : ''} ${ghost ? 'ghost' : ''}`;
   el.style.fontSize = `${fs}px`;
   const vh = S.valueHL && S.valueHL.method === m.id ? [...S.valueHL.ops].join(',') : '';
   const key = `${lod}|${m.tier}|${S.view}|${S.projection}|${vh}|${S.selPort?.node === m.id ? S.selPort.port : ''}|${!!mData(m.id)}|${m.w}x${m.h}|${JSON.stringify(m.sx || {})}${m.sxMinor ? 'M' : ''}|${S.pr?.head || ''}|${S.trace?.key || ''}`;
@@ -831,7 +970,11 @@ function renderCard(m) {
   el.classList.toggle('enter', !!el.dataset.lod && el.dataset.lod !== lod);
   el.dataset.lod = lod;
   const d = mData(m.id);
+  // keep the reader's place in a scrolled code region across unrelated re-renders
+  const prevBody = el.querySelector('.body');
+  if (prevBody?.scrollTop) m.scrollY = prevBody.scrollTop;
   el.innerHTML = cardHTML(m, d, lod, st);
+  if (m.scrollY && (lod === 'source' || lod === 'expr')) { const b2 = el.querySelector('.body'); if (b2) b2.scrollTop = m.scrollY; }
   if (lod === 'source') fillSource(el, m, d);
   const body = $('.body', el); if (body) { body.scrollTop = scroll; body.addEventListener('scroll', scheduleEdges, { passive: true }); }
 }
@@ -859,37 +1002,86 @@ function cardHTML(m, d, lod, st) {
   const why = (l) => d.purpose && d.purpose.steps.length ? purposeHTML(d, l) : storyCardHTML(m, d, l);
   if (lod === 'gist') return head + `<div class="body">${why('gist')}</div>`;
   if (lod === 'contract') return head + `<div class="body">${why('contract')}</div>`;
-  if (lod === 'flow' || lod === 'expr') return head + `<div class="body">${why('flow')}</div>`;
+  if (lod === 'flow') return head + `<div class="body">${why('flow')}</div>`;
+  if (lod === 'expr') return head + `<div class="body">${flowHTML(m, d, true)}</div>`;
   return head + `<div class="body"><div class="src">loading source…</div></div>`;
 }
 
 // "What it does": headline, the names it works with, and its steps with what each
 // changes or starts. Built server-side from the IR (server/purpose.js).
+// ---- semantic annotations (Haiku, lazy, cached by source+dependency fingerprint) ----
+// Zoom/pan only ever reads the cache (mode=cached). Generation happens on explicit
+// actions: opening a method, focusing a card, or the card's "explain" control.
+const ANN = new Map(); // id -> annotation | {missing} | {pending} | {error}
+async function loadAnn(id, generate = false) {
+  const cur = ANN.get(id);
+  if (cur && (cur.headline || cur.pending || (cur.error && !generate) || (cur.missing && !generate))) return cur;
+  ANN.set(id, { ...(cur || {}), pending: generate });
+  const a = await api('annotate', { id, rev: headRev(), mode: generate ? 'generate' : 'cached' }).catch((e) => ({ error: String(e) }));
+  ANN.set(id, a);
+  if (a.headline) { measureCache.clear(); annRelayoutSoon(); }
+  else if (generate && a.error) { renderPanel(); if (!loadAnn.warned) { loadAnn.warned = true; toast(a.error === 'no-credentials' ? 'Summaries need Anthropic credentials (ant auth login); showing static analysis only' : `Summary unavailable: ${a.error}`); } }
+  return a;
+}
+let annT = null;
+function annRelayoutSoon() { clearTimeout(annT); annT = setTimeout(() => relayoutAt(lastPointer), 120); }
+function wantAnn(ids, generate) { for (const id of ids) if (id && G.methods.has(id)) loadAnn(id, generate); }
+const ann = (id) => { const a = ANN.get(id); return a?.headline ? a : null; };
+function annMark(a) {
+  const ev = (a.evidence || []).map((e) => `${e.file}:${e.line} ${e.claim}`).join('\n');
+  return `<span class="amark" title="Summary by ${esc(a.model || 'Claude')} from the code below. ${esc(ev)}${a.unsure ? `\nUnsure: ${esc(a.unsure)}` : ''}">✦</span>`;
+}
+
 function purposeHTML(d, lod) {
   const P = d.purpose;
   if (!P) return '';
   const ty = (x) => x.type ? `<span class="pty${x.guess === 'callers' ? ' known' : ''}" data-meaning="${esc(x.type)}" title="${x.guess === 'callers' ? `What is this? (type from what callers pass: ${esc((x.callers || []).join(', ') || 'association')})` : 'What is this? (type guessed from the name)'}">${esc(x.type.split('::').pop())}${x.many ? 's' : ''}${x.guess === 'callers' ? '' : '?'}</span>` : '';
-  const head = `<div class="phead">${esc(P.headline.split(' · ')[0])}${P.inputs[0] ? ` <span class="pin">${esc(P.inputs[0].name)}</span>${ty(P.inputs[0])}` : ''}</div>`;
+  const A = ann(d.id);
+  const role = (name) => A?.inputs?.find((x) => x.name === name)?.role;
+  const head = A
+    ? `<div class="phead ann">${esc(A.headline)}${annMark(A)}</div>`
+    : `<div class="phead">${esc(P.headline.split(' · ')[0])}${P.inputs[0] ? ` <span class="pin">${esc(P.inputs[0].name)}</span>${ty(P.inputs[0])}` : ''}</div>`;
+  if (lod === 'gist' && A) {
+    return `<div class="purpose gist">${head}<div class="pexpl">${esc(A.explanation)}</div></div>`;
+  }
   if (lod === 'gist') {
     const names = P.steps.filter((x) => x.name).map((x) => esc(x.name));
-    return head + (names.length ? `<div class="psteps-g">${names.slice(0, 4).join(' <span class="parr">›</span> ')}${names.length > 4 ? ' …' : ''}</div>` : '');
+    return `<div class="purpose gist">${head}${names.length ? `<div class="psteps-g">${names.slice(0, 4).join(' <span class="parr">›</span> ')}${names.length > 4 ? ' …' : ''}</div>` : ''}</div>`;
   }
   const al = P.aliases.slice(0, 3).map((a) => `<span class="pal"><b>${esc(a.name)}</b>${ty(a)} = ${esc(a.from)}</span>`).join('');
+  if (lod === 'contract') {
+    // what it takes, what it changes now, what it starts for later, what it calls out to
+    const all = P.steps.flatMap((x) => x.effects || []);
+    const uniq = (xs) => xs.filter((e, i) => xs.findIndex((y) => y.text === e.text) === i);
+    const now = uniq(all.filter((e) => e.kind === 'write'));
+    const later = uniq(all.filter((e) => e.kind === 'spawn'));
+    const ext = uniq(all.filter((e) => e.kind === 'external'));
+    const decs = P.steps.filter((x) => x.question).length;
+    const ins = P.inputs.filter((x) => x.name !== 'options' || P.inputs.length === 1);
+    const sec = (label, cls, items) => items.length ? `<div class="csec"><span class="clbl ${cls}">${label}</span><div>${items.slice(0, 4).map((e) => `<div class="pfx">${esc(e.text.replace(/^later: /, ''))}</div>`).join('')}${items.length > 4 ? `<div class="pfx more">+${items.length - 4}</div>` : ''}</div></div>` : '';
+    return `<div class="purpose contract">${head}${A ? `<div class="pexpl">${esc(A.explanation)}</div>` : ''}
+      ${ins.length ? `<div class="csec"><span class="clbl in">takes</span><div>${ins.map((x) => `<div class="pfx">${esc(x.name)}${ty(x)}${role(x.name) ? `<span class="prole"> ${esc(role(x.name))}</span>` : ''}</div>`).join('')}</div></div>` : ''}
+      ${sec('changes', 'write', now)}${sec('later', 'spawn', later)}${sec('calls out', 'ext', ext)}
+      ${decs ? `<div class="pfx more">${decs} decision${decs > 1 ? 's' : ''} inside</div>` : ''}</div>`;
+  }
+  const full = lod === 'flow';
   const fxRow = (e) => {
     const down = e.target && mData(e.target)?.purpose;
     const why = down ? down.steps.filter((x) => x.name).slice(0, 3).map((x) => x.name).join(', ') : '';
     return `<div class="pfx"><i class="fxd ${e.kind === 'external' ? 'ext' : e.kind}"></i>${esc(e.text)}${why ? `<span class="pwhy"> — ${esc(why)}</span>` : ''}</div>`;
   };
-  const rows = P.steps.slice(0, 5).map((x, i) => {
+  const rows = P.steps.slice(0, full ? 12 : 5).map((x, i) => {
     if (x.question) {
       const br = x.branches.map((b) => `<div class="pbr"><span class="pwhen ${b.when}">${b.when}</span>${esc(b.items.join(', ') || '—')}${b.more ? ` +${b.more}` : ''}</div>`).join('');
       return `<div class="pstep"><span class="pn dec">◇</span><div><div class="pname">${esc(x.question)}</div>${br}</div></div>`;
     }
     const async = x.effects.length && x.effects.every((e) => e.kind === 'spawn');
-    const fx = x.effects.slice(0, 2).map(fxRow).join('') + (x.effects.length > 2 ? `<div class="pfx more">+${x.effects.length - 2} more</div>` : '');
+    const cap = full ? 5 : 2;
+    const fx = x.effects.slice(0, cap).map(fxRow).join('') + (x.effects.length > cap ? `<div class="pfx more">+${x.effects.length - cap} more</div>` : '');
     return `<div class="pstep"><span class="pn">${i + 1}</span><div><div class="pname">${esc(x.name || 'then')}${async ? '<span class="pasync">later</span>' : ''}</div>${fx}</div></div>`;
   }).join('');
-  return `<div class="purpose">${head}${al ? `<div class="paliases">${al}</div>` : ''}${rows}${P.steps.length > 5 || P.more ? `<div class="pfx more">+${P.steps.length - 5 + P.more} more steps</div>` : ''}</div>`;
+  const conds = A && full ? (A.conditions || []).slice(0, 4).map((c) => `<div class="pcond"><span class="pn dec">◇</span>${esc(c.text)}</div>`).join('') : '';
+  return `<div class="purpose">${head}${A ? `<div class="pexpl">${esc(A.explanation)}</div>` : ''}${al ? `<div class="paliases">${al}</div>` : ''}${conds}${rows}${P.steps.length > 5 || P.more ? `<div class="pfx more">+${P.steps.length - 5 + P.more} more steps</div>` : ''}</div>`;
 }
 
 // Gist: the contract compressed to its few most consequential facts, in large type,
@@ -1298,10 +1490,38 @@ function onCamera() {
   renderMapLabels();
   scaleLaneLabels();
   // re-render only cards whose LOD or collapse state changed
-  const sig = [...G.methods.values()].map((m) => pickLOD(m.w || 1, m.tier || 'stub', lodZ())[0]).join() + [...G.boxes.values()].map(boxCollapsed).join() + [...G.boxes.values()].filter((b) => b.kind === 'concept').map((b) => b.w * S.cam.z > 150).join();
+  if (S.detail === 'auto' || S.scope === 'focus') scheduleFidelity();
+  const sig = [...G.methods.values()].map((m) => (fontOf(m) * S.cam.z < 5.5 ? 'b' : m.fid)).join() + [...G.boxes.values()].map(boxCollapsed).join() + [...G.boxes.values()].filter((b) => b.kind === 'concept').map((b) => (fontOf(b) * S.cam.z < 5.5 ? 'b' : b.fid)).join();
   if (sig !== lastLOD) { lastLOD = sig; renderAll(); scheduleEdges(); }
-  else for (const m of G.methods.values()) { const el = nodesEl.querySelector(`[data-node="${CSS.escape(m.id)}"]`); if (el) el.style.fontSize = `${pickLOD(m.w, m.tier, lodZ())[1]}px`; }
   writeHashSoon();
+}
+// Level changes during a gesture are applied after a short pause, keeping the point
+// under the pointer (or the screen centre) fixed, so the card grows around your gaze.
+let fidT = null;
+function scheduleFidelity() {
+  clearTimeout(fidT);
+  fidT = setTimeout(() => {
+    const before = new Map([...G.methods.values()].map((m) => [m.id, m.fid]));
+    for (const m of G.methods.values()) before.set(m.id, levelFor(m));
+    if ([...G.methods.values()].every((m) => before.get(m.id) === m.fid)) return;
+    relayoutAt(lastPointer);
+  }, 140);
+}
+async function relayoutAt(pt) {
+  const r = stage.getBoundingClientRect();
+  const px = pt && pt.x ? pt : { x: r.width / 2, y: r.height / 2 };
+  const el = document.elementFromPoint(px.x + r.left, px.y + r.top)?.closest('[data-node]');
+  const id = el?.dataset.node;
+  const rect = id && nodeRect(id);
+  const wx = (px.x - S.cam.x) / S.cam.z, wy = (px.y - S.cam.y) / S.cam.z;
+  const frac = rect ? { fx: (wx - rect.x) / rect.w, fy: (wy - rect.y) / rect.h } : null;
+  await relayout({ anchor: null });
+  const after = id && nodeRect(id);
+  if (after && frac) {
+    S.cam.x = px.x - (after.x + Math.max(0, Math.min(1, frac.fx)) * after.w) * S.cam.z;
+    S.cam.y = px.y - (after.y + Math.max(0, Math.min(1, frac.fy)) * after.h) * S.cam.z;
+    applyCamera();
+  }
 }
 
 // Map-style labels: when a class or method is too small to carry readable text,
@@ -1323,7 +1543,7 @@ function renderMapLabels() {
   for (const m of G.methods.values()) {
     const b = G.boxes.get(m.cls);
     if (m.x == null || !b || boxCollapsed(b)) continue;
-    if (pickLOD(m.w, m.tier, lodZ())[0] !== 'block') continue;
+    if (fontOf(m) * S.cam.z >= 5.5) continue;
     const [sx, sy] = toS(m.x + m.w / 2, m.y + m.h / 2);
     const st = diffStatus(m.id);
     items.push({ id: m.id, sx, sy, t: shortName(m.id), k: 'm', pri: S.focus === m.id ? 0 : st ? 1 : 3, st: st ? `st-${st}` : '', bw: m.w * z, bh: m.h * z });
@@ -1392,13 +1612,14 @@ function updateCrumbs() {
 
 function zoomAt(sx, sy, factor) {
   const z0 = S.cam.z, z1 = Math.max(0.04, Math.min(6, z0 * factor));
+  lastPointer = { x: sx, y: sy }; // fidelity changes keep this point fixed
   S.cam.x = sx - ((sx - S.cam.x) * z1) / z0;
   S.cam.y = sy - ((sy - S.cam.y) * z1) / z0;
   S.cam.z = z1;
   onCamera();
 }
 
-let zoomIdle = null, lastPointer = { x: 0, y: 0 };
+let zoomIdle = null, lastPointer = { x: 0, y: 0 }, altAcc = 0;
 stage.addEventListener('wheel', (ev) => {
   const r = stage.getBoundingClientRect();
   const sx = ev.clientX - r.left, sy = ev.clientY - r.top;
@@ -1410,10 +1631,10 @@ stage.addEventListener('wheel', (ev) => {
     if (!atTop && !atBot) return;
   }
   ev.preventDefault();
-  if (ev.altKey) { // semantic zoom: camera and detail move together
-    zoomAt(sx, sy, Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.012 : 0.0022)));
-    S.detailZ = S.cam.z;
-    return onCamera();
+  if (ev.altKey) { // detail without moving the camera
+    altAcc += ev.deltaY;
+    if (Math.abs(altAcc) > 60) { const step = altAcc < 0 ? 1 : -1; altAcc = 0; lastPointer = { x: sx, y: sy }; setDetail('manual', Math.max(0, Math.min(5, (S.detail === 'manual' ? S.fid : (G.methods.get(S.focus)?.fid ?? 2)) + step))); }
+    return;
   }
   if (ev.ctrlKey || ev.metaKey || !ev.deltaX && Math.abs(ev.deltaY) >= 50 && ev.deltaMode === 0 && !ev.shiftKey && Number.isInteger(ev.deltaY)) {
     // pinch (ctrlKey) or mouse wheel → zoom
@@ -1435,9 +1656,7 @@ function autoFocusUnderPointer() {
   const m = G.methods.get(id);
   if (!m) return;
   const sw = m.w * S.cam.z, vw = stage.clientWidth;
-  if (sw > vw * 0.42 && S.focus !== id) { S.focus = id; relayout({ anchor: id }); }
-  else if (S.focus === id && sw > vw * 0.62 && m.tier === 'flow' && el.dataset.lod === 'source') { m.bias = Math.max(m.bias, 1); relayout({ anchor: id }); }
-  else if (S.focus === id && sw > vw * 0.55 && m.tier === 'flow' && el.dataset.lod !== 'source') { m.bias = Math.max(m.bias, 1); relayout({ anchor: id }); }
+  return; // focus is explicit now (click); zoom never changes it
 }
 
 let drag = null;
@@ -1506,7 +1725,7 @@ nodesEl.addEventListener('click', async (ev) => {
   switch (act) {
     case 'focus': case undefined:
       if (S.focus === id && act === 'focus') { fitAll(true, [id]); return; }
-      S.focus = id; S.valueHL = null; if (S.trace && !S.trace.methods.includes(id)) S.trace = null; return relayout({ anchor: id });
+      S.focus = id; S.valueHL = null; if (S.trace && !S.trace.methods.includes(id)) S.trace = null; wantAnn([id], true); return relayout({ anchor: id });
     case 'focusbox': S.focus = id; return relayout({ anchor: id });
     case 'meaning': S.focus = id; openMeaning(G.boxes.get(id)?.ent || id); return relayout({ anchor: id });
     case 'expandConcept': {
@@ -1515,7 +1734,7 @@ nodesEl.addEventListener('click', async (ev) => {
       await revealConcept(arg, { anchor: id, dir: 0 });
       return relayout({ anchor: id });
     }
-    case 'lodp': case 'lodm': { const m = G.methods.get(id); m.bias = Math.max(-2, Math.min(3, m.bias + (act === 'lodp' ? 1 : -1))); S.focus = S.focus || id; return relayout({ anchor: id }); }
+    case 'lodp': case 'lodm': { const m = G.methods.get(id) || G.boxes.get(id); m.fix = Math.max(0, Math.min(5, (m.fix ?? m.fid ?? 2) + (act === 'lodp' ? 1 : -1))); S.rescale = true; return relayout({ anchor: id }); }
     case 'sx': { // open/close one block of the story
       const m = G.methods.get(id); m.sx ||= {};
       const isOpen = t.parentElement.classList.contains('open');
@@ -1523,7 +1742,7 @@ nodesEl.addEventListener('click', async (ev) => {
       renderCard(m); return scheduleEdges();
     }
     case 'sxminor': { const m = G.methods.get(id); m.sxMinor = !m.sxMinor; renderCard(m); return scheduleEdges(); }
-    case 'pin': { const m = G.methods.get(id); m.pinned = !m.pinned; return relayout({ anchor: id }); }
+    case 'pin': { const m = G.methods.get(id) || G.boxes.get(id); m.pinned = m.fix == null; m.fix = m.pinned ? m.fid : null; S.rescale = true; syncDetailBar(); return relayout({ anchor: id }); }
     case 'close': removeNode(id); return relayout({ anchor: S.focus });
     case 'hidden': return showHiddenMembers(id, t);
     case 'callers': return revealCallers(id, t);
@@ -1545,8 +1764,22 @@ nodesEl.addEventListener('dblclick', (ev) => {
   const el = ev.target.closest('.card[data-node]');
   if (!el || ev.target.closest('.body')) return;
   const m = G.methods.get(el.dataset.node);
-  if (m) { S.focus = m.id; m.bias = Math.min(3, m.bias + 1); relayout({ anchor: m.id }).then(() => setTimeout(() => fitAll(true, [m.id]), 380)); }
+  if (m) inspect(m.id);
 });
+// Inspect: bring one card to comfortable reading size, centred, without changing levels
+function inspect(id) {
+  const m = G.methods.get(id);
+  if (!m) return;
+  S.focus = id;
+  const vw = stage.clientWidth - ($('#panel').hidden ? 0 : 380), vh = stage.clientHeight;
+  const z = Math.min(14 / fontOf(m), (vw * 0.92) / m.w, Math.max(14 / fontOf(m) * 0.75, (vh * 0.9) / m.h));
+  S.cam.z = z;
+  S.cam.x = vw / 2 - (m.x + m.w / 2) * z;
+  S.cam.y = Math.max(20, vh / 2 - (m.y + m.h / 2) * z) - Math.max(0, (m.h * z - vh) / 2 + 20) * 0;
+  if (m.h * z > vh) S.cam.y = 24 - m.y * z;
+  world.classList.add('anim'); applyCamera(); renderAll(); scheduleEdges();
+  setTimeout(() => world.classList.remove('anim'), 400);
+}
 
 async function opClick(mid, i, el) {
   const d = mData(mid);
@@ -1954,6 +2187,30 @@ $('#explode').onclick = () => {
   setTimeout(() => world.classList.remove('anim'), 400);
 };
 $('#fit').onclick = () => fitAll();
+// Detail (Auto/Manual + level) and Scope (Uniform/Focus): independent of the camera
+function setDetail(mode, level) {
+  S.detail = mode; S.rescale = true;
+  if (level != null) S.fid = level;
+  syncDetailBar();
+  relayoutAt(lastPointer);
+}
+function setScope(scope) { S.scope = scope; S.rescale = true; syncDetailBar(); relayoutAt(lastPointer); }
+function syncDetailBar() {
+  const bar = $('#detailbar');
+  if (!bar) return;
+  bar.querySelector('[data-mode="auto"]').classList.toggle('on', S.detail === 'auto');
+  bar.querySelector('[data-mode="manual"]').classList.toggle('on', S.detail === 'manual');
+  bar.querySelector('.lvl').textContent = S.detail === 'manual' ? FID[S.fid] : 'by space';
+  bar.querySelector('[data-scope="uniform"]').classList.toggle('on', S.scope === 'uniform');
+  bar.querySelector('[data-scope="focus"]').classList.toggle('on', S.scope === 'focus');
+}
+$('#detailbar')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.mode) setDetail(b.dataset.mode);
+  else if (b.dataset.step) setDetail('manual', Math.max(0, Math.min(5, (S.detail === 'manual' ? S.fid : 2) + +b.dataset.step)));
+  else if (b.dataset.scope) setScope(b.dataset.scope);
+});
 $('#clear').onclick = () => { G.boxes.clear(); G.methods.clear(); S.focus = null; S.valueHL = null; S.trace = null; relayout(); };
 window.addEventListener('keydown', (e) => {
   if (e.target.closest('input, dialog')) return;
@@ -1961,8 +2218,12 @@ window.addEventListener('keydown', (e) => {
   if (e.key === '/') { e.preventDefault(); sInput.focus(); sInput.select(); }
   else if (e.key === 'f') fitAll();
   else if (e.key === 'Escape') { S.focus = null; S.valueHL = null; S.selPort = null; S.trace = null; closePopover(); relayout(); }
-  else if ((e.key === ']' || e.key === '[') && m) { m.bias = Math.max(-2, Math.min(3, m.bias + (e.key === ']' ? 1 : -1))); relayout({ anchor: m.id }); }
-  else if (e.key === 'p' && m) { m.pinned = !m.pinned; relayout({ anchor: m.id }); }
+  else if ((e.key === ']' || e.key === '[') && m && !e.shiftKey) { m.fix = Math.max(0, Math.min(5, (m.fix ?? m.fid ?? 2) + (e.key === ']' ? 1 : -1))); S.rescale = true; relayout({ anchor: m.id }); }
+  else if (e.key === ']' || e.key === '[' || e.key === '}' || e.key === '{') { setDetail('manual', Math.max(0, Math.min(5, S.fid + (e.key === ']' || e.key === '}' ? 1 : -1)))); }
+  else if (e.key === 'a') setDetail(S.detail === 'auto' ? 'manual' : 'auto');
+  else if (e.key === 's') setScope(S.scope === 'focus' ? 'uniform' : 'focus');
+  else if (e.key === 'i' && m) inspect(m.id);
+  else if (e.key === 'p' && m) { m.pinned = m.fix == null; m.fix = m.pinned ? m.fid : null; S.rescale = true; relayout({ anchor: m.id }); }
   else if (e.key === 'z' && S.focus) fitAll(true, [S.focus]);
   else if ((e.key === 'Backspace' || e.key === 'Delete') && S.focus) { removeNode(S.focus); relayout(); }
 });
@@ -1983,7 +2244,8 @@ function writeHash() {
   h.set('proj', S.projection);
   if (S.lens !== 'folders') h.set('lens', S.lens);
   if (S.orient) h.set('orient', S.orient);
-  if (S.detailZ !== 0.55) h.set('d', S.detailZ.toFixed(2));
+  if (S.detail !== 'auto') h.set('detail', `${S.detail}:${S.fid}`);
+  if (S.scope !== 'uniform') h.set('scope', S.scope);
   h.set('cam', `${Math.round(S.cam.x)},${Math.round(S.cam.y)},${S.cam.z.toFixed(3)}`);
   history.replaceState(null, '', `#${h}`);
 }
@@ -1999,7 +2261,9 @@ async function boot() {
   S.dirs = info.dirs;
   $('#suggest').innerHTML = `<div class="muted">${esc(S.repo)} · ${info.stats.files} files · ${info.stats.entities} classes/modules · ${info.stats.methods} methods · ${info.stats.ops} IR ops · ${info.tables} tables (indexed in ${info.stats.ms} ms)</div>`;
   if (h.get('proj')) { S.projection = h.get('proj'); syncProjectionButtons(); }
-  if (h.get('d')) S.detailZ = +h.get('d');
+  if (h.get('detail')) { const [mo, lv] = h.get('detail').split(':'); S.detail = mo === 'manual' ? 'manual' : 'auto'; if (lv) S.fid = +lv; }
+  if (h.get('scope')) S.scope = h.get('scope') === 'focus' ? 'focus' : 'uniform';
+  syncDetailBar();
   if (h.get('orient')) S.orient = h.get('orient');
   if (h.get('lens')) { S.lens = h.get('lens'); $('#lens').value = S.lens; await ensureDomains(); }
   syncOrient();
@@ -2027,4 +2291,4 @@ async function boot() {
   window.__ready = true;
 }
 boot().catch((e) => { console.error(e); toast(String(e.message || e)); });
-window.app = { traceFrom, S, G, fitAll, relayout, revealMethod, followValue, revealConsumers, zoomAt, onCamera, openClass, openMethod, revealWrite, revealBox }; // automation / debugging
+window.app = { traceFrom, S, G, fitAll, relayout, revealMethod, followValue, revealConsumers, zoomAt, onCamera, openClass, openMethod, revealWrite, revealBox, levelFor: (id) => levelFor(G.methods.get(id)), scheduleFidelity, setDetail, setScope, inspect, nodeRect: (id) => nodeRect(id), act: (el) => el.click() }; // automation / debugging

@@ -10,7 +10,7 @@ page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
 await page.goto(`http://localhost:4173/#${hash}`, { waitUntil: 'networkidle0', timeout: 120000 });
 await page.waitForFunction('window.__ready === true', { timeout: 120000 }).catch(() => logs.push('not ready'));
 await new Promise((r) => setTimeout(r, 900));
-if (script) { await page.evaluate(script); await new Promise((r) => setTimeout(r, 1200)); }
+if (script) { await page.evaluate(script); await new Promise((r) => setTimeout(r, +(process.env.WAIT || 1200))); }
 await page.screenshot({ path: out });
 console.log(logs.join('\n'));
 await browser.close();

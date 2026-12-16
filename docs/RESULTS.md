@@ -462,3 +462,51 @@ or an LLM grounded on these facts), and processes that use the concept.
   READs of that table. Mastodon: 16 parameters typed, 15 reads resolved; MoveService#call
   `migration` → AccountMigration from both callers. Also fixed: associations inside
   `with_options` blocks (most of Account's) were not indexed.
+
+## Fidelity, camera and focus as separate controls (Dec 16)
+
+Camera (pan/zoom), fidelity (what a card shows) and focus (who gets more) are now
+independent. Controls: **Detail Auto | Manual** (with −/+ for the manual level),
+**Scope All | Focus**, and per-card overrides (−/+ on a card, or pin).
+
+- Levels: name → purpose → contract → behavior → implementation → source.
+- A card keeps roughly the same world footprint at every level; deeper levels set
+  their type smaller in world units. Auto picks the richest level whose text is
+  readable at the current magnification (11.5 px to gain a level, 9.8 px to keep it),
+  so zooming in fills the same object with more, instead of ballooning it.
+- Cards are measured off-screen at their level's width and sized to what they show.
+- An explicitly chosen level (Manual, a pin, the Focus boost) that is richer than the
+  zoom can show scales that card up once, when chosen, so it is readable at once.
+  Zooming never rescales it afterwards.
+- Level changes keep the point under the pointer fixed. Nothing auto-fits after a
+  fidelity change.
+- Implementation/source regions are bounded and scroll on their own (plain wheel);
+  pinch still zooms the canvas; scroll position survives re-renders.
+  Double-click or `i` inspects a card at reading size.
+- Concept cards (AccountMigration, Account) follow the same levels:
+  name → what it is → links → rules.
+
+Checks (`node test/fidelity.mjs`, real Chromium, Mastodon MoveService): all 8 pass.
+1. Manual: zoom 0.3→2.4 and pan leave levels and layout untouched.
+2. Uniform: every card moves to the requested level.
+3. Focus: focused MoveWorker at behavior (local vs remote decision), others at purpose.
+4. Two workers pinned at source for side-by-side comparison, rest at purpose.
+5. Auto zoom 0.39→5.2: levels rise monotonically (purpose at 0.58, contract 1.06,
+   behavior 1.57, implementation 2.34, source 3.49); point under the pointer drifts 0%.
+6. Zooming back out keeps selection, revealed concepts and per-card overrides.
+7. AccountMigration shows its links (account, target account) and 6 rules.
+
+## Per-node annotations (Haiku), lazy and fingerprinted
+
+`server/annotate.js`, `/api/annotate?id=…&mode=cached|generate`. For one method, Haiku
+gets the method's file (numbered), the static purpose card, callers, the source of the
+jobs/methods it hands off to, facts about its input concepts, a test that names the
+class, and the README head (~6–7k tokens; ≈$0.0007 per method on Haiku 5.5). It
+returns a domain headline, one-sentence explanation, input roles, outputs, conditions,
+async/external effects, concepts, line-cited evidence and an "unsure" field.
+The cache key hashes all of that material, so an annotation is invalidated exactly when
+the method or any dependency changes. Zoom/pan only reads the cache; generation happens
+when a method is opened or a card is focused. Without credentials the cards show the
+deterministic layer and a one-time notice. Annotated text carries a ✦ whose tooltip
+lists the model, evidence lines and anything it was unsure about.
+Not yet verified live from this sandbox (no credentials here).

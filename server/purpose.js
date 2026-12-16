@@ -118,6 +118,9 @@ export function purpose(idx, mid) {
         const a = (idx.entities.get(pp.type)?.rails?.associations || []).find((x) => x.name === am[2]);
         if (a) t = { type: a.class_name || a.name.replace(/(^|_)(\w)/g, (_, __, c) => c.toUpperCase()), guess: 'callers' };
       }
+      // Model.find(...) / Model.new(...) / Model.find_by(...) states the type outright
+      const fm = !t && /^([A-Z][\w:]*)\.(find|find_by!?|find_or_create_by!?|new|create!?|where\b[^.]*\.first!?)\b/.exec(rhs);
+      if (fm && idx.entities.has(fm[1])) t = { type: fm[1], guess: 'callers' };
       aliases.push({ name: words(name), from: phrase(rhs), ...(t || guessType(idx, name) || {}) });
     }
   };
