@@ -52,7 +52,8 @@ async function resolveRev(repo, rev) {
 }
 
 async function getIndex(repo, rev) {
-  if (!REPOS[repo]) throw new Error(`unknown repo ${repo}`);
+  if (!REPOS[repo]) Object.assign(REPOS, loadRepos()); // pick up repos cloned after start
+  if (!REPOS[repo]) throw new Error(`unknown repo ${repo}: add it to repos.json (paths are relative to ${ROOT})`);
   const sha = await resolveRev(repo, rev);
   const key = `${repo}@${sha}`;
   if (!indexes.has(key)) indexes.set(key, buildIndex(repo, sha).catch((e) => { indexes.delete(key); throw e; }));
@@ -281,6 +282,7 @@ async function handle(req, res) {
   const rev = q.rev;
   switch (p) {
     case '/api/repos': {
+      Object.assign(REPOS, loadRepos());
       const out = [];
       for (const [name, dir] of Object.entries(REPOS)) out.push({ name, dir });
       return json(res, out);
