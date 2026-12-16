@@ -20,6 +20,7 @@ const stage = $('#stage'), world = $('#world'), nodesEl = $('#nodes'), lanesEl =
 
 // ------------------------------------------------------------------ state
 const S = {
+  vertical: true, // top-down layers by call depth; groups are vertical bands
   detailZ: 0.55, // detail level: zooming in only magnifies; zooming out below it compresses. Alt/Option+scroll zooms semantically.
   repo: null, head: 'WORKTREE', base: null,
   pr: null,               // semantic diff payload
@@ -423,6 +424,43 @@ function laneOrder(a, b) {
 }
 
 const COLGAP = 150, LANEGAP = 46, LANEPAD = 44, STACKGAP = 26, CLSPAD = 10, CLSHEAD = 32, MEMGAP = 10;
+// Top-down layering: rows are call depth (entry points on top, then what they
+// call, down to data and external systems); groups of the active lens are
+// vertical bands across those rows. Generic: depth comes from the call graph.
+const ROWGAP = 90, BANDGAP = 40, BANDPAD = 24, CELLGAP = 24;
+function layoutVertical(boxes, cols) {
+  const lanes = [...new Set(boxes.map((b) => b.lane))].sort(laneOrder);
+  const cell = groupBy(boxes, (b) => `${b.lane}|${b.col}`);
+  // a crowded cell wraps into rows of up to 3 boxes
+  const cellSize = new Map();
+  for (const [k, bs] of cell) {
+    const per = bs.length > 4 ? 3 : bs.length > 1 ? 2 : 1;
+    let w = 0, h = 0, rowW = 0, rowH = 0;
+    bs.forEach((b, i) => {
+      if (i % per === 0 && i) { w = Math.max(w, rowW - CELLGAP); h += rowH + CELLGAP; rowW = 0; rowH = 0; }
+      b.cx = rowW; b.cy = h; rowW += b.w + CELLGAP; rowH = Math.max(rowH, b.h);
+    });
+    cellSize.set(k, { w: Math.max(w, rowW - CELLGAP), h: h + rowH });
+  }
+  const bandW = new Map(lanes.map((l) => [l, Math.max(260, ...cols.map((c) => cellSize.get(`${l}|${c}`)?.w || 0))]));
+  const rowH = new Map(cols.map((c) => [c, Math.max(0, ...lanes.map((l) => cellSize.get(`${l}|${c}`)?.h || 0))]));
+  const rowY = new Map(); let y = BANDPAD + 34;
+  for (const c of cols) { rowY.set(c, y); y += rowH.get(c) + ROWGAP; }
+  const totalH = y - ROWGAP + BANDPAD;
+  S.laneRects = []; let x = 0;
+  for (const l of lanes) {
+    const bw = bandW.get(l) + 2 * BANDPAD;
+    for (const c of cols) {
+      const bs = cell.get(`${l}|${c}`) || [];
+      const cs = cellSize.get(`${l}|${c}`);
+      for (const b of bs) { b.x = x + BANDPAD + (bandW.get(l) - cs.w) / 2 + b.cx; b.y = rowY.get(c) + b.cy; }
+    }
+    S.laneRects.push({ lane: l, x, y: 0, w: bw, h: totalH });
+    x += bw + BANDGAP;
+  }
+  for (const m of G.methods.values()) { const b = G.boxes.get(m.cls); m.x = b.x + m.dx; m.y = b.y + m.dy; }
+}
+
 function layout(edges) {
   assignTiers(edges);
   // sizes
@@ -446,6 +484,7 @@ function layout(edges) {
   const boxes = [...G.boxes.values()].sort((a, b) => a.order - b.order);
   for (const b of boxes) b.lane = laneOf(b);
   const cols = [...new Set(boxes.map((b) => b.col))].sort((a, b) => a - b);
+  if (S.vertical) return layoutVertical(boxes, cols);
   // a tall (lane, column) stack wraps into sub-columns so fan-outs stay compact
   const cell = groupBy(boxes, (b) => `${b.lane}|${b.col}`);
   const colW = new Map(cols.map((c) => [c, 0]));
@@ -571,7 +610,7 @@ function renderAll() {
 }
 function scaleLaneLabels() {
   const s = Math.max(1, Math.min(6, 1 / S.cam.z));
-  for (const el of $$('.lane .lname', lanesEl)) el.style.transform = `scale(${s})`;
+  for (const el of $$('.lane .lname', lanesEl)) { el.style.transform = `scale(${s})`; if (S.vertical) { el.style.maxWidth = `${el.parentElement.offsetWidth / s - 24}px`; el.style.overflow = 'hidden'; el.style.textOverflow = 'ellipsis'; el.style.whiteSpace = 'nowrap'; el.style.display = 'block'; } }
   // folder lens: deep folder names fade out as you zoom out, enclosing folders fade in
   // label the smallest folder regions that are still big enough to read on screen;
   // as you zoom out, children get too small and their enclosing folder takes over
@@ -1026,6 +1065,18 @@ function drawEdges() {
       const t = G.methods.get(e.to), bx = t.x + t.w;
       const by = b.y, bulge = 26 + Math.min(60, Math.abs(by - a.y) / 6);
       d = `M${a.x},${a.y} C${a.x + bulge},${a.y} ${bx + bulge},${by} ${bx + 2},${by}`;
+    }
+    else if (S.vertical) {
+      // top-down: leave the bottom of the caller, enter the top of the callee
+      const ra = (a.collapsed && G.boxes.get(a.collapsed)) || nodeRect(e.from), rb = (b.collapsed && G.boxes.get(b.collapsed)) || nodeRect(e.to);
+      const ax = ra.x + ra.w / 2, ay = ra.y + ra.h, bx = rb.x + rb.w / 2, by = rb.y;
+      if (by > ay + 20) { const dy = Math.max(30, (by - ay) / 2); d = `M${ax},${ay} C${ax},${ay + dy} ${bx},${by - dy} ${bx},${by - 2}`; }
+      else { // same row or upward: go around the side
+        const sx = bx > ax ? ra.x + ra.w : ra.x, tx = bx > ax ? rb.x : rb.x + rb.w, ty = rb.y + Math.min(rb.h / 2, 24), sy = ra.y + Math.min(ra.h / 2, 24);
+        const dx = Math.max(40, Math.abs(tx - sx) / 2) * (bx > ax ? 1 : -1);
+        d = `M${sx},${sy} C${sx + dx},${sy} ${tx - dx},${ty} ${tx},${ty}`;
+      }
+      a.x = ax; a.y = ay; b.x = bx; b.y = by;
     }
     else if (b.x > a.x + 20) {
       const bb = bundle && bundles.get(bundle);

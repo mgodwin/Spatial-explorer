@@ -408,3 +408,12 @@ jobs. On Mastodon:
   controller filters (ApplicationController#require_functional!) are run by the
   framework. The Rails adapter now labels these as weak, and they are shown only when
   nothing stronger reaches the code.
+
+## Top-down layers (Dec 16)
+
+Mark: "shouldn't the grouping hierarchy make sense, e.g. in a web app layers are like
+top down". The layout now runs top to bottom by call depth: entry points on top, then
+what they call, down to models and external systems. The active lens's groups are
+vertical bands across those rows. Depth comes from the call graph, so this is not
+Rails-specific. Edges leave a card from the bottom and enter the next card from the top.
+`S.vertical = false` restores the old left-to-right layout.
