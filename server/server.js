@@ -1,7 +1,8 @@
 // Spatial Software Explorer — server.
 // Holds behavioral-IR indexes in memory (one per repo@rev), answers lazy
 // neighborhood queries, serves source text, and computes semantic diffs.
-import { flowNode, upstream, docComment } from './flow.js';
+import { uiSearch } from './ui.js';
+import { flowNode, upstream, docComment, entries, prSummary } from './flow.js';
 import { buildStory, registeredAs } from './story.js';
 import { purpose } from './purpose.js';
 import { meaning } from './meaning.js';
@@ -368,6 +369,19 @@ async function handle(req, res) {
       if (!node) return json(res, { error: 'unknown method' });
       const pane = buildPane(idx, q.id);
       return json(res, { ...node, rows: pane?.rows || [], iface: pane?.iface, doc: docComment(idx, REPOS[repo], q.id) });
+    }
+    case '/api/flow/entries': {
+      const idx = await getIndex(repo, rev);
+      const q2 = (q.q || '').toLowerCase().split(/\s+/).filter(Boolean);
+      return json(res, entries(idx, REPOS[repo]).filter((e) => q2.every((w) => `${e.text} ${e.id}`.toLowerCase().includes(w))).slice(0, 12));
+    }
+    case '/api/flow/ui': {
+      const idx = await getIndex(repo, rev);
+      return json(res, uiSearch(REPOS[repo], q.q || '', entries(idx, REPOS[repo])));
+    }
+    case '/api/flow/pr': {
+      const head = await getIndex(repo, q.sha), base = await getIndex(repo, `${q.sha}^`);
+      return json(res, prSummary(head, base, REPOS[repo], head.sha));
     }
     case '/api/flow/up': {
       const idx = await getIndex(repo, rev);

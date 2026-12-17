@@ -15,6 +15,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const camel = (s) => s.replace(/(^|_)(\w)/g, (_, __, c) => c.toUpperCase());
 const singular = (s) => (s.endsWith('ies') ? s.slice(0, -3) + 'y' : s.endsWith('ses') ? s.slice(0, -2) : s.endsWith('s') && !s.endsWith('ss') ? s.slice(0, -1) : s);
@@ -27,11 +28,58 @@ const BUILTIN_VALIDATORS = new Set(['presence', 'uniqueness', 'length', 'format'
 // Order in which Rails runs a save's callbacks
 const PHASES = ['before_validation', 'validate', 'after_validation', 'before_save', 'around_save', 'before_create', 'before_update', 'around_create', 'around_update', 'after_create', 'after_update', 'after_save', 'after_commit', 'after_rollback'];
 
+// config/routes.rb read statically (indexer/routes.rb walks the DSL's AST; nothing runs).
+// Map "Controller#action" -> [{verb, path, file, line}]. Read from the working tree.
+const ROUTES = new Map();
+function routesFor(repoRoot) {
+  if (ROUTES.has(repoRoot)) return ROUTES.get(repoRoot);
+  let r = null;
+  try {
+    const raw = execFileSync('ruby', [path.join(path.dirname(new URL(import.meta.url).pathname), '../indexer/routes.rb'), repoRoot], { encoding: 'utf8', maxBuffer: 1 << 26 });
+    const d = JSON.parse(raw);
+    r = { byAction: new Map(), controllers: new Set(), count: d.routes.length, skipped: d.skipped };
+    for (const x of d.routes) {
+      const k = `${x.controller}#${x.action}`;
+      if (!r.byAction.has(k)) r.byAction.set(k, []);
+      r.byAction.get(k).push(x);
+      r.controllers.add(x.controller);
+    }
+    console.log(`routes: ${d.routes.length} read from config/routes`);
+  } catch (e) { console.log('routes: none', String(e.message).slice(0, 80)); }
+  ROUTES.set(repoRoot, r);
+  return r;
+}
+
 export function flowIndex(idx, repoRoot) {
   if (idx._flow) return idx._flow;
   const t0 = Date.now();
   const src = new Map();
-  const read = (f) => { if (!src.has(f)) { try { src.set(f, fs.readFileSync(path.join(repoRoot, f), 'utf8').split('\n')); } catch { src.set(f, []); } } return src.get(f); };
+  const atRev = idx.sha && idx.sha !== 'WORKTREE';
+  if (atRev) {
+    // one git call for every file we may read at this revision
+    const want = new Set(['config/routes.rb']);
+    for (const e of idx.entities.values()) for (const f of e.files || []) want.add(f);
+    for (const m of idx.methods.values()) want.add(m.file);
+    try { for (const f of execFileSync('git', ['-C', repoRoot, 'ls-tree', '-r', '--name-only', idx.sha, 'lib/tasks'], { encoding: 'utf8' }).split('\n')) if (f.endsWith('.rake')) want.add(f); } catch {}
+    const list = [...want].filter(Boolean);
+    const buf = execFileSync('git', ['-C', repoRoot, 'cat-file', '--batch'], { input: list.map((f) => `${idx.sha}:${f}`).join('\n') + '\n', maxBuffer: 1 << 30 });
+    let pos = 0;
+    for (const f of list) {
+      const nl = buf.indexOf(10, pos);
+      const header = buf.toString('utf8', pos, nl);
+      pos = nl + 1;
+      if (/ missing$/.test(header)) { src.set(f, []); continue; }
+      const size = +header.split(' ')[2];
+      src.set(f, buf.toString('utf8', pos, pos + size).split('\n'));
+      pos += size + 1;
+    }
+  }
+  const read = (f) => {
+    if (!src.has(f)) {
+      try { src.set(f, (atRev ? execFileSync('git', ['-C', repoRoot, 'show', `${idx.sha}:${f}`], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] }) : fs.readFileSync(path.join(repoRoot, f), 'utf8')).split('\n')); } catch { src.set(f, []); }
+    }
+    return src.get(f);
+  };
 
   const models = new Set([...idx.entities.values()].filter((e) => e.ar || e.table).map((e) => e.id));
   const isClass = (id) => idx.entities.has(id);
@@ -229,11 +277,28 @@ export function flowIndex(idx, repoRoot) {
     if (ms.length) macroCallbacks.set(id, ms);
   }
 
+  // association options that act like callbacks: counter_cache and dependent
+  const assocHooks = new Map();
+  for (const id of models) {
+    const hs = [];
+    for (const a of [id, ...idx.ancestors(id)]) for (const as of idx.entities.get(a)?.rails?.associations || []) {
+      const ln = as.file ? read(as.file)[as.line - 1] || '' : '';
+      const cc = /counter_cache:\s*:?(\w+)/.exec(ln) || (/counter_cache:\s*true/.test(ln) ? [0, `${id.split('::').pop().replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase()}s_count`] : null);
+      const tgt = as.class_name || camel(as.name);
+      if (as.kind === 'belongs_to' && cc) {
+        hs.push({ on: 'create', event: 'after_create', file: as.file, line: as.line, label: `counter_cache: adds 1 to ${tgt}.${cc[1]}` });
+        hs.push({ on: 'destroy', event: 'after_destroy', file: as.file, line: as.line, label: `counter_cache: subtracts 1 from ${tgt}.${cc[1]}` });
+      }
+      if (as.dependent && /many|has_one/.test(as.kind)) hs.push({ on: 'destroy', event: 'before_destroy', file: as.file, line: as.line, label: `dependent: ${as.dependent} on ${as.name}${as.dependent === 'destroy' ? ' (each runs its own destroy callbacks)' : as.dependent === 'delete_all' ? ' (no callbacks)' : ''}` });
+    }
+    if (hs.length) assocHooks.set(id, hs);
+  }
+
   // which callbacks fire for a persistence op, in Rails order
-  const phasesFor = (o) => {
+  const phasesFor = (o, created = false) => {
     const p = o.persist || '';
     const ev = new Set(['validation', 'save']);
-    if (/create|insert|new/.test(p) || o.sem?.constructs) ev.add('create');
+    if (/create|insert|new/.test(p) || o.sem?.constructs || (created && /^save!?$/.test(p))) ev.add('create');
     else if (/destroy/.test(p)) { ev.clear(); ev.add('destroy'); }
     else ev.add('update');
     if (o.sem && o.sem.validations === false) ev.delete('validation');
@@ -249,15 +314,16 @@ export function flowIndex(idx, repoRoot) {
     return false;
   };
   const order = (e) => { const i = PHASES.findIndex((p) => e.startsWith(p) || (p === 'validate' && e === 'validate')); return i < 0 ? 99 : i; };
-  const impliedFor = (model, o) => {
+  const impliedFor = (model, o, created = false) => {
     if (o.sem && o.sem.callbacks === false) return [];
-    const ev = phasesFor(o);
+    const ev = phasesFor(o, created);
     const out = [];
     for (const cb of idx.callbacks.get(model) || []) {
       if (!fires(cb.event, cb.on, ev)) continue;
       out.push({ to: cb.target, event: cb.event, file: cb.file, line: cb.line, label: cb.method, cond: cb.if ? `if ${cb.if}` : cb.unless ? `unless ${cb.unless}` : null, unknown: !cb.target });
     }
     for (const v of validatorEdges.get(model) || []) if (ev.has('validation') && (!v.on || ev.has(v.on))) out.push({ to: v.target, event: 'validate', file: v.file, line: v.line, label: v.label, cond: v.cond });
+    for (const a of assocHooks.get(model) || []) if (ev.has(a.on)) out.push({ to: null, note: true, event: a.event, file: a.file, line: a.line, label: a.label });
     for (const mc of macroCallbacks.get(model) || []) if (fires(mc.event, null, ev)) out.push({ to: null, block: { file: mc.file, line: mc.line, owner: mc.owner }, event: mc.event, file: mc.declFile, line: mc.declLine, label: `${mc.event} block from \`${mc.macro}\` (${mc.owner})` });
     return out.sort((a, b) => order(a.event) - order(b.event));
   };
@@ -275,6 +341,7 @@ export function flowIndex(idx, repoRoot) {
   for (const m of idx.methods.values()) {
     const env = paramEnv(m);
     const edges = [];
+    const fresh = new Set(); // variables holding a record that is not saved yet (X.new, build)
     const line = (o) => o.loc?.[0] ?? m.loc[0];
     for (const o of m.ops) {
       if (o.k === 'INPUT' || o.k === 'DECIDE' || o.k === 'RETURN' || o.k === 'REGION') continue;
@@ -310,26 +377,62 @@ export function flowIndex(idx, repoRoot) {
         if (t) { model = t.type; conf = t.conf === 'exact' ? 'typed' : t.conf; }
         void recvExpr;
       }
+      if (o.defs?.length && /(^|\.)(new|build|find_or_initialize_by|first_or_initialize)\b/.test(chain((o.expr || '').replace(/^@?\w+\s*\|?\|?=\s*/, '')).join('.'))) for (const d of o.defs) fresh.add(d);
       if (o.defs?.length) {
-        const t = o.k === 'WRITE' && model ? { type: model, many: false, conf } : typeOfExpr(o.expr || '', env, m) || (target && byName(o.defs[0]));
+        const rhs = (o.expr || '').replace(/^@?\w+\s*\|?\|?=\s*/, '');
+        const t = o.k === 'WRITE' && model ? { type: model, many: false, conf } : typeOfExpr(rhs, env, m) || (target && byName(o.defs[0]));
         record(t);
       }
       if (o.k === 'WRITE' && o.state === 'ivar') continue;
       if (target) {
-        if (target !== m.id) edges.push({ kind: 'call', to: target, line: line(o), op: o.i, label: o.label, conf });
+        if (!recvT && o.recv && o.recv !== 'self') recvT = typeOfExpr(o.recv, env, m);
+        if (target !== m.id) edges.push({ kind: 'call', to: target, line: line(o), op: o.i, label: o.label, conf, self: !o.recv || o.recv === 'self', name: o.name || nameOf(target), recvType: recvT && !recvT.many ? recvT.type : null });
         resolved += conf === 'exact' ? 0 : 1;
+      } else if (o.k === 'CALL' && !o.recv && o.name) {
+        edges.push({ kind: 'call', to: null, line: line(o), op: o.i, label: o.label, self: true, name: o.name, abstract: true });
       } else if (o.unknown && o.k === 'CALL' && !o.framework && o.recv && /[!]$/.test(o.name || '')) {
         unresolved++;
         edges.push({ kind: 'unknown', line: line(o), op: o.i, label: o.label });
       }
       if (model && models.has(model) && o.k === 'WRITE' && o.persist) {
         edges.push({ kind: 'write', model, line: line(o), op: o.i, label: o.label, persist: o.persist, conf });
-        for (const c of impliedFor(model, o)) edges.push({ kind: 'implied', ...c, at: line(o), model, op: o.i, persist: o.persist, line: line(o), declLine: c.line, declFile: c.file });
+        const created = /^[A-Z][\w:]*\.new\b/.test((o.recv || '').trim()) || fresh.has((o.recv || '').trim());
+        if (created) edges[edges.length - 1].persist = `${o.persist} (new record)`;
+        for (const c of impliedFor(model, o, created)) edges.push({ kind: 'implied', ...c, at: line(o), model, op: o.i, persist: o.persist, line: line(o), declLine: c.line, declFile: c.file });
       }
     }
     out.set(m.id, edges);
-    for (const e of edges) if (e.to && (e.kind === 'call' || e.kind === 'later' || e.kind === 'implied')) addIn(e.to, { from: m.id, kind: e.kind, line: e.line, op: e.op, label: e.label, event: e.event, model: e.model, conf: e.conf });
   }
+  // calls on self also reach subclasses' versions (template methods: Base#save calls process_action!)
+  let overrides = 0;
+  for (const [mid, edges] of out) {
+    const m = idx.methods.get(mid);
+    const add = [];
+    for (const e of edges) {
+      if (e.kind !== 'call' || !e.self || !e.name) continue;
+      for (const d of hosts.get(m.owner) || []) {
+        const impl = `${d}#${e.name}`;
+        if (impl !== e.to && idx.methods.has(impl) && idx.methods.get(impl).owner === d) { add.push({ ...e, to: impl, conf: 'override', label: `${e.label} (as ${d.split('::').pop()})` }); overrides++; }
+      }
+    }
+    out.set(mid, edges.filter((e) => e.to || !e.abstract).concat(add));
+  }
+  // framework code that saves your models: Devise's sign-up creates the resource model
+  const routes = read('config/routes.rb');
+  const deviseModels = routes.map((l) => /devise_for\s+:(\w+)/.exec(l)?.[1]).filter(Boolean).map((n) => camel(singular(n))).filter((c) => models.has(c));
+  for (const e of idx.entities.values()) {
+    if (!/^Devise::RegistrationsController/.test(e.superclass || '') || !deviseModels.length) continue;
+    const mid = `${e.id}#create`, m = idx.methods.get(mid);
+    if (!m) continue;
+    const sup = m.ops.find((o) => o.k === 'CALL' && o.name === 'super') || m.ops.find((o) => /super/.test(o.expr || o.label || ''));
+    const ln = sup?.loc?.[0] ?? m.loc[0];
+    const model = deviseModels[0];
+    const fake = { persist: 'save', sem: { constructs: true } };
+    const edges = out.get(mid);
+    edges.push({ kind: 'write', model, line: ln, op: sup?.i ?? -1, label: `super (Devise saves the new ${model})`, persist: 'save (Devise, new record)', conf: 'framework' });
+    for (const c of impliedFor(model, fake, true)) edges.push({ kind: 'implied', ...c, at: ln, model, op: sup?.i ?? -1, persist: 'save (Devise, new record)', line: ln, declLine: c.line, declFile: c.file, framework: 'Devise' });
+  }
+  for (const [mid, edges] of out) for (const e of edges) if (e.to && (e.kind === 'call' || e.kind === 'later' || e.kind === 'implied')) addIn(e.to, { from: mid, kind: e.kind, line: e.line, op: e.op, label: e.label, event: e.event, model: e.model, conf: e.conf, self: e.self, recvType: e.recvType, as: e.conf === 'override' ? ownerOf(e.to) : null });
 
   // ---- rake tasks: roots read from lib/tasks/*.rake --------------------------------
   const rake = [];
@@ -352,11 +455,15 @@ export function flowIndex(idx, repoRoot) {
         const target = isClass(c[1]) && idx.findMethod(c[1], c[2], !inst);
         if (target) { rake.push({ task: task.id, file: rel, line: i + 1, to: target }); addIn(target, { from: task.id, kind: 'call', line: i + 1, label: c[0], file: rel }); }
       }
+      for (const c of ln.matchAll(/\b([A-Z][\w:]*)\.(new|create!?|create_with)\b/g)) {
+        if (!models.has(c[1])) continue;
+        for (const cb of impliedFor(c[1], { persist: 'create' }, true)) if (cb.to) { rake.push({ task: task.id, file: rel, line: i + 1, to: cb.to }); addIn(cb.to, { from: task.id, kind: 'implied', line: i + 1, label: c[0], model: c[1], event: cb.event, file: rel }); }
+      }
     });
   }
 
-  idx._flow = { out, inn, typeOfExpr, rake, stats: { resolved, unresolved, ms: Date.now() - t0 }, read, macroDefs };
-  console.log(`flow index: ${resolved} calls typed, ${rake.length} rake call sites, ${Date.now() - t0}ms`);
+  idx._flow = { out, inn, typeOfExpr, rake, impliedFor, stats: { resolved, unresolved, ms: Date.now() - t0 }, read, macroDefs, routes: routesFor(repoRoot) };
+  console.log(`flow index: ${overrides} override edges, ${resolved} calls typed, ${rake.length} rake call sites, ${Date.now() - t0}ms`);
   return idx._flow;
 }
 
@@ -369,12 +476,27 @@ export function rootLabel(idx, id, hasCallers) {
   const [cls, act] = id.split('#');
   if (/^Mastodon::CLI::/.test(cls) || /::CLI\b/.test(cls)) return { kind: 'cli', text: `tootctl ${snake(cls.split('::').pop())} ${act || ''}`.replace(/_/g, '-').trim() };
   if (/^ActivityPub::Activity::/.test(cls) && act === 'perform') return { kind: 'federation', text: `another server sends ${cls.split('::').pop()}` };
+  if (/^Devise::RegistrationsController/.test(e?.superclass || '') && act === 'create') {
+    const dp = idx._flow?.read('config/routes.rb').map((l) => /devise_for\s+:\w+.*path:\s*'([^']+)'/.exec(l)?.[1]).find(Boolean) || 'users';
+    return { kind: 'http', text: `POST /${dp} (sign-up form, via Devise)` };
+  }
   if (e?.lane === 'http' && cls.endsWith('Controller') && act) {
     if (idx.methods.get(id)?.visibility !== 'public') return { kind: 'http', text: `before ${cls.replace(/Controller$/, '')} actions (${act})`, weak: true };
+    const R = idx._flow?.routes;
+    const hit = R?.byAction.get(id);
+    if (hit) {
+      // prefer the API route when the same action is routed twice
+      const best = hit.find((x) => x.verb !== 'GET' || hit.every((y) => y.verb === 'GET')) || hit[0];
+      return { kind: 'http', text: `${best.verb} ${best.path}`, api: /^\/api\//.test(best.path), routed: `${best.file}:${best.line}`, more: hit.length - 1 };
+    }
+    // routes were read and nothing routes to this public method: not an endpoint
+    if (R && R.count > 20 && R.controllers.has(cls)) return { kind: 'http', text: `${cls.replace(/Controller$/, '')}#${act} (no route points here)`, weak: true };
     const base = '/' + cls.replace(/Controller$/, '').split('::').map(snake).join('/');
-    const member = ['show', 'edit', 'update', 'destroy'].includes(act);
-    const p = VERB[act] ? base + (member ? '/:id' : '') + (act === 'new' || act === 'edit' ? `/${act}` : '') : `${base}/${act}`;
-    return { kind: 'http', text: `${VERB[act] || 'POST'} ${p}`, api: /^\/api\//.test(p) };
+    // member routes take an :id only if the controller reads one (singular resources don't)
+    const usesId = (e?.files || []).some((f) => idx._flow?.read(f).some((l) => /params\[:id\]/.test(l)));
+    const member = usesId && (['show', 'edit', 'update', 'destroy'].includes(act) || !VERB[act]);
+    const p = base + (member ? '/:id' : '') + (VERB[act] ? (act === 'new' || act === 'edit' ? `/${act}` : '') : `/${act}`);
+    return { kind: 'http', text: `${VERB[act] || 'POST'} ${p}`, api: /^\/api\//.test(p), convention: true };
   }
   if (/^Scheduler::/.test(cls) && act === 'perform') return { kind: 'scheduled', text: `scheduled: ${cls.split('::').pop().replace(/Scheduler$/, '')}` };
   if (e?.lane === 'job' && act === 'perform' && !hasCallers) return { kind: 'job', text: `${cls.split('::').pop()} (enqueued by name elsewhere)`, weak: true };
@@ -383,49 +505,69 @@ export function rootLabel(idx, id, hasCallers) {
   return null;
 }
 
-export function upstream(idx, repoRoot, mid, { maxNodes = 600, maxDepth = 14 } = {}) {
+export function upstream(idx, repoRoot, mid, { maxNodes = 900, maxDepth = 14 } = {}) {
   const F = flowIndex(idx, repoRoot);
-  const parent = new Map([[mid, null]]);
-  const depth = new Map([[mid, 0]]);
-  const roots = [];
-  let q = [mid];
-  let unreached = 0;
-  while (q.length && parent.size < maxNodes) {
-    const next = [];
-    for (const id of q) {
-      const ins = (F.inn.get(id) || []).filter((e) => e.from !== id);
-      const lab = rootLabel(idx, id, ins.length > 0);
-      const strong = lab && !lab.weak && lab.kind !== 'job';
-      if (id !== mid && (strong || !ins.length)) {
-        roots.push({ id, label: lab || { kind: 'unknown', text: 'nothing in the app calls this (called dynamically?)', weak: true } });
-        if (strong) continue;
+  const isA = (c, d) => c === d || idx.ancestors(c).includes(d);
+  const key = (id, need) => `${id}|${need || ''}`;
+  const idOf = (st) => st.slice(0, st.lastIndexOf('|'));
+  let explored = 0, truncated = false;
+  const roots = [], links = [], nodes = new Set(), seenRoot = new Set();
+  const lab0 = rootLabel(idx, mid, true);
+  // one walk per direct caller, so an entry point that reaches here two different ways shows both
+  const first = (F.inn.get(mid) || []).filter((e) => e.from !== mid);
+  const seeds = [...new Map(first.map((e) => [e.from, e])).values()];
+  for (const seed of seeds) {
+    const parent = new Map([[key(mid, null), null]]);
+    const depth = new Map([[key(mid, null), 0]]);
+    const s0 = key(seed.from, seed.as || null);
+    parent.set(s0, { to: key(mid, null), toId: mid, ...seed });
+    depth.set(s0, 1);
+    let q = [[seed.from, seed.as || null]];
+    const budget = Math.max(150, Math.floor(maxNodes / Math.max(1, seeds.length) * 2));
+    while (q.length && parent.size < budget) {
+      const next = [];
+      for (const [id, need] of q) {
+        const k0 = key(id, need);
+        const ins = (F.inn.get(id) || []).filter((e) => e.from !== id);
+        const lab = rootLabel(idx, id, ins.length > 0);
+        const strong = lab && !lab.weak && lab.kind !== 'job';
+        if (strong || !ins.length) {
+          const sk = `${id}|${seed.from}`;
+          if (!seenRoot.has(sk)) {
+            seenRoot.add(sk);
+            const ps = []; let c = k0; while (c) { ps.push(c); c = parent.get(c)?.to; }
+            const p = ps.map(idOf);
+            const steps = ps.slice(0, -1).map((x) => parent.get(x));
+            p.forEach((x) => nodes.add(x));
+            for (let i = 0; i < ps.length - 1; i++) { const pe = parent.get(ps[i]); links.push({ from: p[i], to: p[i + 1], kind: pe.kind, line: pe.line, label: pe.label, event: pe.event, model: pe.model, conf: pe.conf, file: pe.file }); }
+            roots.push({ id, label: lab || { kind: 'unknown', text: `${id.split('::').pop()}: no caller found in the app (called by name or by the framework?)`, weak: true }, path: p, async: steps.some((e) => e?.kind === 'later'), implied: steps.some((e) => e?.kind === 'implied'), likely: steps.some((e) => e?.conf === 'name' || e?.conf === 'override'), hops: p.length - 1 });
+          }
+          if (strong) continue;
+        }
+        if (depth.get(k0) >= maxDepth) { truncated = true; continue; }
+        for (const e of ins) {
+          if (need && e.as && !isA(need, e.as) && !isA(e.as, need)) continue;
+          if (need && !e.self && !e.as && e.recvType && !isA(e.recvType, need)) continue;
+          const n2 = e.as ? e.as : e.self ? need : null;
+          const k2 = key(e.from, n2);
+          if (parent.has(k2)) continue;
+          parent.set(k2, { to: k0, toId: id, ...e });
+          depth.set(k2, depth.get(k0) + 1);
+          next.push([e.from, n2]);
+        }
       }
-      if (depth.get(id) >= maxDepth) { unreached++; continue; }
-      for (const e of ins) {
-        if (parent.has(e.from)) continue;
-        parent.set(e.from, { to: id, ...e });
-        depth.set(e.from, depth.get(id) + 1);
-        next.push(e.from);
-      }
+      q = next;
     }
-    q = next;
+    if (parent.size >= budget) truncated = true;
+    explored += parent.size;
   }
-  const pathOf = (r) => { const p = [r]; let c = r; while (parent.get(c)) { c = parent.get(c).to; p.push(c); } return p; };
-  const strongRoots = roots.filter((r) => !r.label.weak);
-  const shown = strongRoots.length ? strongRoots.concat(roots.filter((r) => r.label.weak && r.label.kind !== 'unknown')) : roots;
-  const nodes = new Set(), links = [];
-  const out = shown.map((r) => {
-    const p = pathOf(r.id);
-    p.forEach((x) => nodes.add(x));
-    const steps = p.slice(0, -1).map((x) => parent.get(x));
-    return { ...r, path: p, async: steps.some((e) => e?.kind === 'later'), implied: steps.some((e) => e?.kind === 'implied'), likely: steps.some((e) => e?.conf === 'name'), hops: p.length - 1 };
-  });
-  for (const n of nodes) { const pe = parent.get(n); if (pe) links.push({ from: n, to: pe.to, kind: pe.kind, line: pe.line, label: pe.label, event: pe.event, model: pe.model, conf: pe.conf, file: pe.file }); }
-  // rake tasks are not methods: give the client what it needs to draw them
+  const seenL = new Set();
+  const uniqLinks = links.filter((l) => { const k = `${l.from}>${l.to}`; if (seenL.has(k)) return false; seenL.add(k); return true; });
+  roots.sort((a, b) => !!a.label.weak - !!b.label.weak || a.hops - b.hops);
   const tasks = Object.fromEntries([...nodes].filter((n) => n.startsWith('rake:')).map((n) => [n, F.rake.find((r) => r.task === n)]));
   const byKind = {};
-  for (const r of out) (byKind[r.label.kind] ||= []).push(r.id);
-  return { id: mid, roots: out, byKind, links, nodes: [...nodes], tasks, truncated: parent.size >= maxNodes || unreached > 0, explored: parent.size };
+  for (const r of roots) (byKind[r.label.kind] ||= []).push(r.id);
+  return { id: mid, self: lab0 && !lab0.weak ? lab0 : null, roots, byKind, links: uniqLinks, nodes: [...nodes], tasks, truncated, explored };
 }
 
 // ---- downstream -----------------------------------------------------------------------
@@ -449,6 +591,7 @@ export function reach(idx, repoRoot, mid, { maxNodes = 400 } = {}) {
         if (e.kind === 'later') key(e.mail ? 'mail' : 'job', e.mail ? (e.to || e.cls) : ownerOf(e.to));
         if (e.kind === 'implied') key('callback', `${e.model}.${e.label}`);
         if (e.kind === 'unknown') r.unknown++;
+        if (e.conf === 'override') continue; // a subclass's version runs only when self is that subclass
         if (e.to && !seen.has(e.to)) { seen.set(e.to, { later, via: id }); next.push(e.to); }
       }
     }
@@ -491,4 +634,63 @@ export function docComment(idx, repoRoot, id) {
   for (const x of out) { if (/^@\w+/.test(x.trim()) || /^(rubocop|frozen_string)/.test(x)) break; prose.push(x); }
   const t = prose.join(' ').trim();
   return t || null;
+}
+
+// Every entry point in the app, for starting from the UI: routes, commands, tasks, activities.
+export function entries(idx, repoRoot) {
+  const F = flowIndex(idx, repoRoot);
+  if (idx._entries) return idx._entries;
+  const out = [];
+  for (const id of idx.methods.keys()) {
+    const l = rootLabel(idx, id, (F.inn.get(id) || []).length > 0);
+    if (l && !l.weak && l.kind !== 'job') out.push({ id, kind: l.kind, text: l.text });
+  }
+  for (const t of new Set(F.rake.map((r) => r.task))) out.push({ id: t, kind: 'rake', text: `rake ${t.slice(5)}` });
+  return (idx._entries = out);
+}
+
+// What a commit changes in behavior: methods it touches, and the implied behavior of the
+// models it touches (callbacks, validations, counter caches, dependents), before vs after.
+export function prSummary(head, base, repoRoot, sha) {
+  const git = (...a) => execFileSync('git', ['-C', repoRoot, ...a], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  const subject = git('log', '-1', '--format=%s', sha).trim();
+  const diff = git('diff', '-U0', `${sha}^`, sha, '--', 'app', 'lib');
+  const hunks = []; // {file, old:[a,b], neu:[a,b]}
+  let file = null;
+  for (const l of diff.split('\n')) {
+    const f = /^\+\+\+ b\/(.+)$/.exec(l); if (f) { file = f[1]; continue; }
+    const h = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(l);
+    if (h && file) { const oa = +h[1], on = h[2] === undefined ? 1 : +h[2], na = +h[3], nn = h[4] === undefined ? 1 : +h[4]; hunks.push({ file, old: [oa, oa + Math.max(on, 1) - 1], neu: [na, na + Math.max(nn, 1) - 1], added: nn, removed: on }); }
+  }
+  const touches = (m, side) => hunks.some((h) => h.file === m.file && h[side][0] <= m.loc[2] && h[side][1] >= m.loc[0]);
+  const changed = [], removed = [];
+  for (const m of head.methods.values()) if (touches(m, 'neu')) changed.push({ id: m.id, added: !base.methods.has(m.id) });
+  for (const m of base.methods.values()) if (!head.methods.has(m.id) && touches(m, 'old')) removed.push({ id: m.id });
+  // implied behavior of touched models, before and after
+  const Fh = flowIndex(head, repoRoot), Fb = flowIndex(base, repoRoot);
+  const files = new Set(hunks.map((h) => h.file));
+  const models = [...head.entities.values()].filter((e) => (e.ar || e.table) && e.files.some((f) => files.has(f))).map((e) => e.id);
+  const behavior = [];
+  for (const model of models) {
+    const hooks = (idx, F) => {
+      const out = new Map();
+      for (const ev of ['create', 'update', 'destroy']) {
+        const fake = ev === 'destroy' ? { persist: 'destroy' } : { persist: ev === 'create' ? 'create' : 'update' };
+        for (const c of F.impliedFor(model, fake, ev === 'create')) out.set(`${ev}|${c.event}|${c.label}`, { on: ev, event: c.event, label: c.label, to: c.to, file: c.file, line: c.line });
+      }
+      return out;
+    };
+    const a = hooks(base, Fb), b = hooks(head, Fh);
+    const added = [...b].filter(([k]) => !a.has(k)).map(([, v]) => v), gone = [...a].filter(([k]) => !b.has(k)).map(([, v]) => v);
+    if (!added.length && !gone.length) continue;
+    // where that model is written, by event: the entry points the change reaches
+    const writers = (ev) => {
+      const ids = [];
+      for (const [mid, es] of Fh.out) if (es.some((e) => e.kind === 'write' && e.model === model && (ev === 'destroy' ? /destroy/.test(e.persist) : ev === 'create' ? /create|new record|insert/.test(e.persist) : !/destroy|create|new record/.test(e.persist)))) ids.push(mid);
+      return ids;
+    };
+    const evs = [...new Set([...added, ...gone].map((x) => x.on))];
+    behavior.push({ model, added, removed: gone, writers: Object.fromEntries(evs.map((ev) => [ev, writers(ev).slice(0, 30)])) });
+  }
+  return { sha, subject, hunks, changed, removed, behavior };
 }

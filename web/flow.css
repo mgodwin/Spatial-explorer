@@ -151,3 +151,43 @@ body.rail-open #stage { left: 340px; }
 .r-note { padding: 10px 16px 16px; color: var(--ink-3); font-size: 11px; line-height: 1.5; }
 .surprise { margin: 8px 0 0; padding: 7px 9px; border-radius: 7px; background: #fff8e6; border: 1px solid #f5dfa3; color: #6b4e00; font-size: 11.5px; line-height: 1.45; }
 :root.dark .surprise { background: rgba(250,204,21,.08); border-color: rgba(250,204,21,.25); color: #facc15; }
+
+.g-row.note { cursor: default; } .g-row.note .nm { color: var(--ink-2); font-style: normal; }
+
+/* compressed ways in */
+.fc.stack { width: 250px; border: 1px dashed var(--border-strong); background: var(--surface-2); cursor: pointer; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; box-shadow: 3px 3px 0 -1px var(--surface-2), 3px 3px 0 0 var(--border), 6px 6px 0 -1px var(--surface-2), 6px 6px 0 0 var(--border); }
+.fc.stack:hover { border-color: var(--select); }
+.st-h { font-weight: 650; font-size: 12px; }
+.st-kinds { display: flex; flex-wrap: wrap; gap: 3px; }
+.kchip { font-size: 10px; font-weight: 600; padding: 0 6px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); }
+.kchip.k-http { color: #2563eb; } .kchip.k-federation { color: #0d9488; } .kchip.k-cli { color: #7c3aed; } .kchip.k-rake { color: #b45309; } .kchip.k-scheduled { color: #be185d; } .kchip.k-unknown { color: var(--ink-3); }
+.st-ex { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-go { font-size: 10.5px; color: var(--select); font-weight: 600; }
+#flines path.stackl { stroke: var(--border-strong); stroke-dasharray: 3 3; }
+
+/* reviewing a PR */
+.fc.changed { box-shadow: 0 0 0 3px var(--chg-soft), var(--shadow); border-color: var(--chg); }
+.fc.changed.focus { box-shadow: 0 0 0 4px var(--chg-soft), 0 0 0 1px var(--chg); }
+.fc-tag.chg { color: #854d0e; background: var(--chg-soft); border: 1px solid #fde047; }
+.code .cl.pr { background: var(--add-soft); } .code .cl.pr .n { color: var(--add); font-weight: 700; }
+.pr-box { padding: 12px 16px 12px; border-bottom: 1px solid var(--border); background: #fffdf2; }
+:root.dark .pr-box { background: rgba(250,204,21,.05); }
+.pr-h { font-size: 11px; font-weight: 700; color: #854d0e; letter-spacing: .03em; text-transform: uppercase; }
+.pr-s { font-size: 12.5px; font-weight: 600; margin: 3px 0 6px; line-height: 1.4; }
+.pr-sec { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-3); margin-top: 8px; }
+.pr-ev { font-size: 11.5px; font-weight: 600; margin-top: 5px; }
+.pr-row { font-size: 11.5px; padding: 2px 0 2px 8px; font-family: var(--mono); cursor: default; }
+.pr-row[data-a] { cursor: pointer; } .pr-row[data-a]:hover { color: var(--select); }
+.pr-row.add { color: var(--add); } .pr-row.rem { color: var(--rem); text-decoration: line-through; text-decoration-thickness: 1px; }
+.pr-row.on { color: var(--select); }
+.pr-src { font-family: var(--sans); font-size: 10px; color: var(--ink-3); text-decoration: none; display: inline-block; }
+.pr-w { font-size: 11px; color: var(--ink-2); padding: 3px 0 0 8px; line-height: 1.8; }
+.pr-new, .pr-mod { font-family: var(--sans); font-size: 9.5px; font-weight: 700; padding: 0 5px; border-radius: 6px; }
+.pr-new { color: var(--add); border: 1px solid var(--add); } .pr-mod { color: #854d0e; border: 1px solid #fde047; background: var(--chg-soft); }
+.r-ui { padding: 14px 16px; background: #f3f6ff; border-bottom: 1px solid var(--border); }
+.r-ui .k { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #3b5bdb; font-weight: 600; margin-bottom: 8px; }
+.r-ui .s { position: relative; padding-left: 22px; margin: 6px 0; line-height: 1.4; }
+.r-ui .s .n { position: absolute; left: 0; top: 1px; width: 15px; height: 15px; border-radius: 50%; background: #3b5bdb; color: #fff; font-size: 9px; display: grid; place-items: center; }
+.r-ui .cd { font-family: var(--mono); font-size: 10px; color: var(--ink-3); word-break: break-all; }
+.r-ui code { font-family: var(--mono); font-size: 11px; }
+@media (prefers-color-scheme: dark) { .r-ui { background: #1b2236; } }
