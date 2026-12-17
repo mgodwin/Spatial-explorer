@@ -581,3 +581,15 @@ records and their callbacks are no longer revealed as neighbour cards; error edg
 `push_bulk` counts as starting a job. Inspect now centres tall cards vertically.
 Limitations: condition wording is mechanical ("local, no public key, no keypairs?"), not domain phrasing;
 some association appends are attributed to the wrong model (MoveWorker#rewrite_follows! shows "Account new record").
+
+## Method panes: interface card + pseudocode + Why (Dec 17, from the design canvas)
+
+Double-click a method card (or select it and press Enter) to open it as a pane on the right; Shift+double-click still inspects on the canvas. Esc closes. `#pane=A,B` in the URL restores open panes.
+
+- **Interface card** (server/pane.js, deterministic): name; in = parameters plus instance variables read before being set (rewrite_follows! "reads @source_account, @target_account"); lookups done before anything else ("looks up Account ×2"); out = job → "nothing · runs as a background job", else fields / tail value / "result of X"; a rescue around the whole method becomes an out note ("returns true on RecordNotFound"); callers ("queued by MoveService").
+- **Pseudocode body**: rows from the method's own IR ops, not inlined helpers. If / Otherwise (else of the same decision), For each, In one transaction, If it fails with. Guards fold to one row. Own helpers are one row each that open their own pane; other components only when they have effects (predicates and readers are plumbing). Tags = records written / jobs started / external systems of the callee.
+- **"Say more than the code" rule**: top lookups move to the interface; repeated calls fold (update_count! ×2); 3+ consecutive single-line helpers merge into one group row (expand to see/open each); unresolved chained lookups are counted in the footer and shown in the </> view instead of as rows (unresolved calls with arguments or a bang stay as rows).
+- **Claude layer** (only when a pane opens, cached under .cache/pane per material hash): one call relabels rows (ids fixed, cannot add/remove) and writes a one/two-sentence summary + plain "out". Without credentials the pane shows the deterministic labels.
+- **Why** (per row, on demand): `git log -L a,b:file` on the row's lines (a condition includes its branches), formatting commits dropped (rubocop/lint/style), then one Claude call with source, callee source and commit messages → why + confidence (confident / likely / unclear purpose) + basis + history sentence. Cached under .cache/why. History shows even without credentials.
+- Sweep over 262 Mastodon methods: 0 errors, 4.3 rows per pane on average (max 29). MoveWorker#perform reads: If both local → rewrite follows, update_count ×2; Otherwise → queue follow unfollows; group(copy notes, carry blocks, carry mutes); raise saved error. Why on its condition returns the same 4 commits found by hand (#11980, #12301, #19998, #24808).
+- Not built yet: the "not carried over" gap check, PR-diff highlighting of interface cards, lines from the canvas card to the first pane.

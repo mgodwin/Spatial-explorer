@@ -11,6 +11,7 @@ import { inferArgTypes } from './argtypes.js';
 import { traceValue } from './trace.js';
 import { computeDomains } from './domains.js';
 import { entryPoints } from './entry.js';
+import { buildPane, relabel, why } from './pane.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -353,6 +354,16 @@ async function handle(req, res) {
     case '/api/annotate': {
       const idx = await getIndex(repo, rev);
       return json(res, await annotate(idx, repo, REPOS[repo], q.id, { generate: q.mode === 'generate' }));
+    }
+    case '/api/pane': {
+      const idx = await getIndex(repo, rev);
+      const pane = buildPane(idx, q.id);
+      if (!pane) return json(res, { error: 'unknown method' });
+      return json(res, { ...pane, labels: await relabel(idx, repo, REPOS[repo], q.id, { generate: q.mode === 'generate' }) });
+    }
+    case '/api/why': {
+      const idx = await getIndex(repo, rev);
+      return json(res, await why(idx, repo, REPOS[repo], q.id, q.row, { generate: q.mode !== 'cached', rev: idx.sha }));
     }
     case '/api/explain': {
       const idx = await getIndex(repo, rev);

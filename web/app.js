@@ -14,6 +14,7 @@ import { dedupEdges, prSeed } from './core.js';
 import { regionHTML, regionSpan } from './region.js';
 import { storyHTML, effectsHTML, fullLines, mergeStories, storyTargets, markCrossings } from './story.js';
 import { highlightLine, esc } from './highlight.js';
+import { initPanes, openPanes, paneIds, panesOpen } from './panes.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1730,6 +1731,7 @@ function zoomAt(sx, sy, factor) {
 
 let zoomIdle = null, lastPointer = { x: 0, y: 0 }, altAcc = 0;
 stage.addEventListener('wheel', (ev) => {
+  if (ev.target.closest?.('#panes')) return; // panes scroll natively
   const r = stage.getBoundingClientRect();
   const sx = ev.clientX - r.left, sy = ev.clientY - r.top;
   lastPointer = { x: sx, y: sy };
@@ -1770,7 +1772,7 @@ function autoFocusUnderPointer() {
 
 let drag = null;
 stage.addEventListener('pointerdown', (ev) => {
-  if (ev.button !== 0 || ev.target.closest('#panel, .popover, button, input')) return;
+  if (ev.button !== 0 || ev.target.closest('#panel, #panes, .popover, button, input')) return;
   if (ev.target.closest('[data-act]') && !ev.target.closest('.cls .ch, .card .hd')) return;
   drag = { x: ev.clientX, y: ev.clientY, cx: S.cam.x, cy: S.cam.y, moved: false, id: ev.pointerId };
 });
@@ -1782,7 +1784,7 @@ window.addEventListener('pointermove', (ev) => {
   S.cam.x = drag.cx + dx; S.cam.y = drag.cy + dy; onCamera();
 });
 window.addEventListener('pointerup', (ev) => {
-  if (drag && !drag.moved && !ev.target.closest('[data-node], #panel, .popover, #bar')) { S.focus = null; S.valueHL = null; S.trace = null; relayout(); }
+  if (drag && !drag.moved && !ev.target.closest('[data-node], #panel, #panes, .popover, #bar')) { S.focus = null; S.valueHL = null; S.trace = null; relayout(); }
   if (drag?.moved) stage.dataset.justDragged = '1';
   drag = null; stage.classList.remove('panning');
   setTimeout(() => delete stage.dataset.justDragged, 0);
@@ -1883,7 +1885,8 @@ nodesEl.addEventListener('dblclick', (ev) => {
   const el = ev.target.closest('.card[data-node]');
   if (!el || ev.target.closest('.body')) return;
   const m = G.methods.get(el.dataset.node);
-  if (m) inspect(m.id);
+  if (!m) return;
+  if (ev.shiftKey) inspect(m.id); else openPanes([m.id]); // double-click opens the method as panes; shift = inspect on canvas
 });
 // Inspect: bring one card to comfortable reading size, centred, without changing levels
 function inspect(id) {
@@ -2403,6 +2406,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'a') setDetail(S.detail === 'auto' ? 'manual' : 'auto');
   else if (e.key === 's') setScope(S.scope === 'focus' ? 'uniform' : 'focus');
   else if (e.key === 'i' && m) inspect(m.id);
+  else if (e.key === 'Enter' && m && !panesOpen()) openPanes([m.id]);
   else if (e.key === 'p' && m) { m.pinned = m.fix == null; m.fix = m.pinned ? m.fid : null; S.rescale = true; relayout({ anchor: m.id }); }
   else if (e.key === 'z' && S.focus) fitAll(true, [S.focus]);
   else if ((e.key === 'Backspace' || e.key === 'Delete') && S.focus) { removeNode(S.focus); relayout(); }
@@ -2410,6 +2414,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('resize', () => onCamera());
 
 $('#legend').remove();
+initPanes({ stage, api, onChange: () => writeHashSoon() });
 
 // --------------------------------------------------------------- URL state
 // #repo=shop&open=CheckoutService&pr=HEAD~2..HEAD~1&view=diff&focus=..&z=..
@@ -2426,6 +2431,7 @@ function writeHash() {
   if (S.orient) h.set('orient', S.orient);
   if (S.detail !== 'auto') h.set('detail', `${S.detail}:${S.fid}`);
   if (S.scope !== 'uniform') h.set('scope', S.scope);
+  if (panesOpen()) h.set('pane', paneIds().join(','));
   h.set('cam', `${Math.round(S.cam.x)},${Math.round(S.cam.y)},${S.cam.z.toFixed(3)}`);
   history.replaceState(null, '', `#${h}`);
 }
@@ -2466,6 +2472,7 @@ async function boot() {
   if (h.get('explode')) setTimeout(() => $('#explode').click(), 500);
   if (h.get('cam')) { const [x, y, z] = h.get('cam').split(',').map(Number); S.cam = { x, y, z }; }
   await relayout({ fit: !h.get('cam') && G.boxes.size > 0 });
+  if (h.get('pane')) openPanes(h.get('pane').split(',').filter(Boolean));
   if (h.get('follow')) { const [mid, p] = h.get('follow').split('|'); followValue(mid, p); }
   if (h.get('consumers')) { const [mid, f] = h.get('consumers').split('|'); await revealConsumers(mid, f, document.body); }
   loadPrimer(false);

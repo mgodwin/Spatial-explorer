@@ -572,3 +572,71 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 @keyframes aishimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 .ai { color: var(--ink); }
 .cabout.ai, .pexpl.ai { border-left: 2px solid var(--select-soft); padding-left: .45em; }
+
+/* ---------- method panes (web/panes.js): interface card + pseudocode, callees open to the right ---------- */
+#panes { position: absolute; top: 8px; bottom: 8px; right: 8px; max-width: calc(100% - 16px); overflow-x: auto; overflow-y: hidden; z-index: 6; pointer-events: none; padding: 8px; border-radius: 14px; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(3px); }
+#panes .pn-track { position: relative; height: 100%; }
+#panes .pn-cols { display: flex; gap: 72px; height: 100%; align-items: flex-start; }
+#panes .pn-lines { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 2; }
+#panes .pn-lines path { fill: none; stroke: var(--c-invoke); stroke-width: 1.6; }
+#panes .pn-lines circle { fill: var(--c-invoke); }
+#panes .pn { pointer-events: auto; width: 540px; flex: none; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; font-size: 13px; color: var(--ink); scrollbar-width: thin; }
+#panes .pn-if { background: var(--surface); border: 1.5px solid var(--border-strong); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 5px; box-shadow: var(--shadow); }
+#panes .pn-name { display: flex; align-items: center; font-family: var(--mono); font-weight: 600; font-size: 13.5px; }
+#panes .pn-x-btn { margin-left: auto; border: 0; background: transparent; color: var(--ink-3); font-size: 16px; padding: 0 4px; }
+#panes .pn-io { display: flex; gap: 10px; align-items: baseline; line-height: 1.4; }
+#panes .pn-k { width: 26px; flex: none; font-size: 11px; font-weight: 600; color: var(--ink-3); }
+#panes .pn-joint { width: 0; height: 16px; border-left: 1.6px solid var(--ink-4); margin-left: 50%; flex: none; }
+#panes .pn:not(.last) .pn-joint, #panes .pn:not(.last) .pn-if { }
+#panes .pn-body { background: var(--surface); border: 1.5px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-lg); flex: none; }
+#panes .pn[data-pane="0"] .pn-body { border-color: var(--select); }
+#panes .pn-hd { display: flex; align-items: center; gap: 8px; padding: 7px 10px 7px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); border-radius: 10px 10px 0 0; }
+#panes .pn-file { font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
+#panes .pn-tg { margin-left: auto; display: flex; gap: 4px; }
+#panes .pn-tg button { padding: 2px 8px; font-size: 11px; color: var(--ink-2); }
+#panes .pn-tg button.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+#panes .pn-sum { padding: 10px 14px; line-height: 1.5; border-bottom: 1px solid var(--hover); }
+#panes .ai { color: var(--select); font-size: 10px; }
+#panes .pn-wait { color: var(--ink-3); font-size: 12px; padding: 4px 0; }
+#panes .pn-rows { padding: 8px 8px 10px; }
+#panes .pn-row { display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 3px 8px 3px calc(8px + var(--d) * 22px); border-radius: 6px; position: relative; }
+#panes .pn-row:hover { background: var(--hover); }
+#panes .pn-row.opens { cursor: pointer; }
+#panes .pn-row.sel { background: var(--select-soft); }
+#panes .pn-open { width: 10px; flex: none; color: var(--ink-3); font-size: 11px; }
+#panes .pn-main { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+#panes .pn-main b { font-weight: 600; }
+#panes .pn-kw { font-weight: 700; color: var(--ink-3); }
+#panes .pn-cond { color: var(--ink); }
+#panes .pn-code { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
+#panes .pn-q { color: var(--ink-2); margin-left: 6px; font-size: 12.5px; }
+#panes .pn-x { color: var(--ink-3); font-size: 11.5px; }
+#panes .pn-tag { flex: none; font-size: 10px; padding: 0 5px; border-radius: 4px; border: 1.5px solid var(--c-write); color: var(--c-write); white-space: nowrap; line-height: 15px; }
+#panes .pn-tag.job { border-style: dashed; border-color: var(--c-async); color: var(--c-async); }
+#panes .pn-tag.external { border-color: var(--c-external); color: var(--c-external); }
+#panes .pn-whyb { margin-left: auto; padding: 1px 7px; font-size: 11px; color: var(--ink-2); visibility: hidden; }
+#panes .pn-row:hover .pn-whyb, #panes .pn-whyb.on { visibility: visible; }
+#panes .pn-whyb.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+#panes .pn-ln { flex: none; min-width: 38px; text-align: right; font-family: var(--mono); font-size: 10px; color: var(--ink-3); }
+#panes .pn-whyb + .pn-ln { margin-left: 0; }
+#panes .pn-row:not(:has(.pn-whyb)) .pn-ln { margin-left: auto; }
+#panes .pn-kids { position: relative; }
+#panes .pn-kids::before { content: ''; position: absolute; left: calc(14px + var(--d) * 22px); top: 0; bottom: 4px; border-left: 1.5px solid var(--border); }
+#panes .pn-why { margin: 2px 8px 8px calc(30px + var(--d) * 22px); padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 12.5px; line-height: 1.5; }
+#panes .pn-why p { margin: 4px 0; }
+#panes .pn-wh { display: flex; }
+#panes .pn-badge { font-size: 10.5px; font-weight: 600; padding: 1px 8px; border-radius: 10px; }
+#panes .pn-badge.confident { background: var(--ink); color: var(--surface); }
+#panes .pn-badge.likely { border: 1.5px solid var(--ink); }
+#panes .pn-badge.unclear { border: 1.5px dashed var(--ink-4); color: var(--ink-2); }
+#panes .pn-basis { color: var(--ink-3); font-size: 11px; margin-top: 4px; }
+#panes .pn-hist { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+#panes .pn-hh { font-size: 11px; font-weight: 700; color: var(--ink-3); }
+#panes .pn-ev { display: flex; gap: 10px; align-items: baseline; margin: 3px 0; }
+#panes .pn-ev .d { font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); flex: none; width: 72px; }
+#panes .pn-ev .p { font-size: 11px; color: var(--ink-2); flex: none; width: 52px; }
+#panes .pn-foot { padding: 0 14px 10px; font-size: 11.5px; color: var(--ink-3); }
+#panes .pn-src { padding: 8px 0; font-size: 11.5px; overflow-x: auto; }
+#panes .pn-sl { display: flex; gap: 12px; white-space: pre; padding: 0 12px; line-height: 1.55; }
+#panes .pn-sl code { font-family: var(--mono); }
+.panes-open #panel { display: none; }
