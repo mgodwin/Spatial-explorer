@@ -640,3 +640,5 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 #panes .pn-sl { display: flex; gap: 12px; white-space: pre; padding: 0 12px; line-height: 1.55; }
 #panes .pn-sl code { font-family: var(--mono); }
 .panes-open #panel { display: none; }
+
+.pn-flow { font-size: 11px; margin-left: 6px; color: var(--select); text-decoration: none; }

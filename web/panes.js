@@ -156,7 +156,7 @@ function paneHTML(id, i) {
     <div class="pn-joint"></div>
     <div class="pn-body">
       <div class="pn-hd"><span class="pn-file">${esc(d.iface.file)}:${esc(lnTxt(d.iface.lines))}</span>
-        <span class="pn-tg"><button data-view="list" class="${view === 'list' ? 'on' : ''}" title="Steps">≡</button><button data-view="code" class="${view === 'code' ? 'on' : ''}" title="Source">&lt;/&gt;</button></span></div>
+        <span class="pn-tg"><button data-view="list" class="${view === 'list' ? 'on' : ''}" title="Steps">≡</button><button data-view="code" class="${view === 'code' ? 'on' : ''}" title="Source">&lt;/&gt;</button><a class="pn-flow" href="flow.html?repo=${encodeURIComponent(ctx.repo?.() || new URLSearchParams(location.hash.slice(1)).get('repo') || '')}&m=${encodeURIComponent(id)}" target="_blank" title="Open its flow: ways in on the left, everything it runs on the right">Flow ↗</a></span></div>
       ${sum}
       ${body}
     </div>

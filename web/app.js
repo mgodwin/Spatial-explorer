@@ -2414,7 +2414,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('resize', () => onCamera());
 
 $('#legend').remove();
-initPanes({ stage, api, onChange: () => writeHashSoon() });
+initPanes({ stage, api, repo: () => S.repo, onChange: () => writeHashSoon() });
 
 // --------------------------------------------------------------- URL state
 // #repo=shop&open=CheckoutService&pr=HEAD~2..HEAD~1&view=diff&focus=..&z=..

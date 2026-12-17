@@ -1,0 +1,631 @@
+// Flow view. One method in the middle. To its right, everything of the app's own code
+// that runs because of it: direct calls (solid), what the framework runs for you when a
+// record is saved (dotted, from the exact line that saves), and work handed to jobs and
+// mailers (dashed, "later"). To its left, how the app gets there, traced back to the
+// entry points: HTTP routes, the command line, rake tasks, other servers, schedules.
+//
+// Zoom is only the camera. − and + change one card's detail (name, purpose, steps,
+// source). </> flips a card to its real file. ▸ opens what a card runs; ◎ re-centers on
+// a card and lists its ways in. Everything comes from /api/flow/*, built from the IR.
+
+import { highlightLine, esc } from './highlight.js';
+
+const qs = new URLSearchParams(location.search);
+const S = {
+  repo: qs.get('repo') || 'mastodon',
+  rev: qs.get('rev') || '',
+  focus: null,
+  data: new Map(),       // method id -> /api/flow/node
+  src: new Map(),        // file -> lines
+  level: new Map(),      // card key -> 0 name | 1 purpose | 2 steps | 3 source
+  prevLevel: new Map(),
+  open: new Map(),       // card key -> Set of child keys shown to its right
+  up: null,
+  pinned: new Set(),
+  railOpen: true,
+  kindsOff: new Set(),
+  hist: [],
+  cam: { x: 0, y: 0, k: 1 },
+  placed: new Map(),     // key -> {x, y, w, h, side, depth}
+};
+const $ = (s) => document.querySelector(s);
+const world = $('#world'), cardsEl = $('#fcards'), svg = $('#flines'), stage = $('#stage'), rail = $('#rail');
+const api = (p, params) => fetch(`/api/${p}?` + new URLSearchParams({ repo: S.repo, ...(S.rev ? { rev: S.rev } : {}), ...params })).then((r) => r.json());
+
+const ownerOf = (t) => t.replace(/[#.][^#.]+$/, '');
+const shortOwner = (id) => ownerOf(id).split('::').pop();
+const nameOf = (t) => t.slice(ownerOf(t).length + 1);
+const short = (id) => (id.startsWith('rake:') ? id : `${shortOwner(id)}${id.slice(ownerOf(id).length)}`);
+const lvl = (k, d = 0) => (S.level.has(k) ? S.level.get(k) : d);
+const isCheck = (e) => e.kind === 'call' && /\?$/.test(e.to) && (e.reach?.methods ?? 0) <= 3 && !e.reach?.write?.length && !e.reach?.job?.length;
+const PH = (ev) => (/before|validat|validate/.test(ev) ? 'Before it is written' : /after_commit|commit|rollback/.test(ev) ? 'After the transaction commits' : 'After it is written');
+
+// ---------------------------------------------------------------- loading
+async function node(id) {
+  if (!S.data.has(id)) S.data.set(id, api('flow/node', { id }).then((d) => { S.data.set(id, d); return d; }));
+  return S.data.get(id);
+}
+const loaded = (id) => { const d = S.data.get(id); return d && !(d instanceof Promise) ? d : null; };
+async function source(file) {
+  if (!S.src.has(file)) S.src.set(file, fetch(`/api/source?` + new URLSearchParams({ repo: S.repo, path: file, ...(S.rev ? { rev: S.rev } : {}) })).then((r) => r.text()).then((t) => { const L = t.split('\n'); S.src.set(file, L); return L; }));
+  return S.src.get(file);
+}
+const srcNow = (f) => { const s = S.src.get(f); return Array.isArray(s) ? s : null; };
+
+// ---------------------------------------------------------------- history (Esc)
+const snap = () => JSON.stringify({ focus: S.focus, open: [...S.open].map(([k, v]) => [k, [...v]]), level: [...S.level], pinned: [...S.pinned] });
+function remember() { S.hist.push(snap()); if (S.hist.length > 80) S.hist.shift(); }
+async function back() {
+  const s = S.hist.pop();
+  if (!s) return;
+  const o = JSON.parse(s);
+  const refocus = o.focus !== S.focus;
+  S.open = new Map(o.open.map(([k, v]) => [k, new Set(v)]));
+  S.level = new Map(o.level);
+  S.pinned = new Set(o.pinned);
+  if (refocus) { S.focus = o.focus; S.up = await api('flow/up', { id: S.focus }); history.replaceState(null, '', `?repo=${S.repo}&m=${encodeURIComponent(S.focus)}`); }
+  await render();
+}
+
+// ---------------------------------------------------------------- focus
+async function focusOn(id, { keep = false } = {}) {
+  if (S.focus && !keep) remember();
+  S.focus = id;
+  S.open = new Map(); S.level = new Map(); S.pinned = new Set();
+  history.replaceState(null, '', `?repo=${S.repo}&m=${encodeURIComponent(id)}`);
+  document.title = `${short(id)} · Flow`;
+  const [d, up] = await Promise.all([node(id), api('flow/up', { id })]);
+  if (d.error) { cardsEl.innerHTML = `<div class="fc" style="left:40px;top:40px;padding:12px">Unknown method ${esc(id)}</div>`; return; }
+  S.up = up;
+  S.level.set(id, 2);
+  openAll(id, d);
+  // pin one path per kind of entry point, the shortest of each, so the left side starts useful
+  const seen = new Set();
+  for (const r of [...up.roots].sort((a, b) => a.async - b.async || a.hops - b.hops)) {
+    if (seen.has(r.label.kind) || r.label.weak) continue;
+    seen.add(r.label.kind);
+    S.pinned.add(r.id);
+    if (seen.size >= 4) break;
+  }
+  await render({ center: true });
+}
+
+// open every child of a method card: calls (not tiny checks), save groups, jobs
+function openAll(key, d) {
+  const set = S.open.get(key) || new Set();
+  for (const e of d.edges) {
+    const k = childKey(key, e);
+    if (!k) continue;
+    if (e.kind === 'call' && isCheck(e)) continue;
+    set.add(k);
+  }
+  S.open.set(key, set);
+}
+function childKey(parent, e) {
+  if (e.kind === 'call' || (e.kind === 'later' && e.to)) return e.to;
+  if (e.kind === 'later' && e.mail) return `mail:${parent}:${e.line}`;
+  if (e.kind === 'implied') return `grp:${parent}:${e.at}:${e.model}`;
+  return null;
+}
+
+// ---------------------------------------------------------------- tree building
+// downstream: key -> [{key, edge}] ; upstream: key -> [{key, link}] (callers)
+function downTree() {
+  const kids = new Map(), depth = new Map([[S.focus, 0]]), extra = [];
+  const order = [S.focus];
+  for (let i = 0; i < order.length; i++) {
+    const k = order[i];
+    const set = S.open.get(k);
+    if (!set?.size) continue;
+    const list = [];
+    for (const e of edgesOf(k)) {
+      const ck = e.childKey;
+      if (!set.has(ck)) continue;
+      if (list.some((x) => x.key === ck)) { if (e.line !== list.find((x) => x.key === ck).edge.line) extra.push({ from: k, to: ck, edge: e }); continue; }
+      if (depth.has(ck) || ck === S.focus) { extra.push({ from: k, to: ck, edge: e }); continue; }
+      depth.set(ck, depth.get(k) + 1);
+      list.push({ key: ck, edge: e });
+      order.push(ck);
+    }
+    kids.set(k, list);
+  }
+  return { kids, depth, extra };
+}
+// the edges a card can open, with their child keys
+function edgesOf(k) {
+  if (k.startsWith('grp:')) {
+    const [, parent, at, model] = /^grp:(.+):(\d+):(.+)$/.exec(k);
+    const d = loaded(parent);
+    return (d?.edges || []).filter((e) => e.kind === 'implied' && String(e.at) === at && e.model === model)
+      .map((e) => ({ ...e, childKey: e.to || (e.block ? `blk:${e.block.file}:${e.block.line}` : null) })).filter((e) => e.childKey);
+  }
+  if (k.startsWith('mail:')) {
+    const m = mailEdge(k);
+    return (m?.candidates || []).map((c) => ({ kind: 'call', to: c, childKey: c, line: m.line }));
+  }
+  if (k.startsWith('blk:') || k.startsWith('rake:')) return [];
+  const d = loaded(k);
+  if (!d) return [];
+  return d.edges.map((e) => ({ ...e, childKey: childKey(k, e) })).filter((e) => e.childKey);
+}
+function mailEdge(k) { const [, parent, line] = /^mail:(.+):(\d+)$/.exec(k); return loaded(parent)?.edges.find((e) => e.kind === 'later' && e.mail && String(e.line) === line); }
+
+function upTree() {
+  const kids = new Map(), depth = new Map([[S.focus, 0]]);
+  if (!S.up) return { kids, depth };
+  const linkFrom = new Map(S.up.links.map((l) => [l.from, l]));
+  const keep = new Set();
+  for (const r of S.up.roots) if (S.pinned.has(r.id) && !S.kindsOff.has(r.label.kind)) for (const n of r.path) keep.add(n);
+  for (const n of keep) {
+    const l = linkFrom.get(n);
+    if (!l) continue;
+    if (!kids.has(l.to)) kids.set(l.to, []);
+    if (!kids.get(l.to).some((x) => x.key === n)) kids.get(l.to).push({ key: n, link: l });
+  }
+  const walk = (k, d) => { for (const c of kids.get(k) || []) { depth.set(c.key, d + 1); walk(c.key, d + 1); } };
+  walk(S.focus, 0);
+  return { kids, depth };
+}
+
+// ---------------------------------------------------------------- rendering cards
+const rootOf = (id) => S.up?.roots.find((r) => r.id === id);
+function badge(cls, text, title = '') { return `<span class="rb ${cls}" title="${esc(title)}">${text}</span>`; }
+function reachHTML(r, { compact = false } = {}) {
+  if (!r) return '';
+  const out = [];
+  const nm = (s) => s.split('::').pop();
+  if (r.write?.length) out.push(badge('db', `⛁ ${r.write.slice(0, compact ? 1 : 2).map((w) => nm(w.name)).join(', ')}${r.write.length > (compact ? 1 : 2) ? ` +${r.write.length - (compact ? 1 : 2)}` : ''}`, 'Records written: ' + r.write.map((w) => nm(w.name) + (w.later ? ' (later, in a job)' : '')).join(', ')));
+  if (r.job?.length) out.push(badge('job', `⏱ ${r.job.length === 1 ? nm(r.job[0].name) : r.job.length + ' jobs'}`, 'Background jobs started: ' + r.job.map((j) => nm(j.name)).join(', ')));
+  if (r.mail?.length) out.push(badge('mail', '✉ email', 'Sends email later'));
+  if (r.http) out.push(badge('http', '↗ HTTP', r.httpLater ? 'Makes HTTP requests (in a background job)' : 'Makes HTTP requests'));
+  if (r.redis) out.push(badge('redis', '≋ Redis', 'Reads or writes Redis'));
+  if (r.callback && !compact) out.push(badge('cb', `⚡ ${r.callback}`, 'Callbacks and validations that run because records are saved'));
+  if (r.methods) out.push(badge(`n ${r.methods >= 40 ? 'heavy' : ''}`, `${r.methods} method${r.methods === 1 ? '' : 's'}${r.truncated ? '+' : ''}`, 'Methods of this app that can run because of this one'));
+  if (r.unknown && !compact) out.push(badge('n', `? ${r.unknown}`, 'Calls the index could not resolve (dynamic or untyped)'));
+  return out.length ? `<div class="reach">${out.join('')}</div>` : '';
+}
+function sigHTML(id, d, l = 1) {
+  if (id.startsWith('rake:')) return `<b>${esc(id.slice(5))}</b>`;
+  const own = ownerOf(id), sep = id.slice(own.length, own.length + 1);
+  const params = l >= 1 ? (d?.sig || '').replace(/^[^(]*/, '') : (d?.sig || '').includes('(') ? '(…)' : '';
+  return `<span class="ow">${esc(own)}${sep === '.' ? ' (class method)' : ''}</span><span class="mn"><b>${esc(nameOf(id))}</b><span class="ar">${esc(params).replace(/\[([^\]]+)\]/g, '<span class="opt">[$1]</span>')}</span></span>`;
+}
+function btns(k, { code = true, open = true, ways = true } = {}) {
+  const l = lvl(k);
+  const set = S.open.get(k);
+  return `<div class="fc-btns">
+    <button data-a="minus" ${l <= 0 ? 'disabled' : ''} title="Less detail">−</button>
+    <button data-a="plus" ${l >= 3 ? 'disabled' : ''} title="More detail">+</button>
+    ${code ? `<button data-a="code" class="${l === 3 ? 'on' : ''}" title="Show the real file">&lt;/&gt;</button>` : ''}
+    ${open ? `<button data-a="open" class="${set?.size ? 'on' : ''}" title="Open everything it runs">▸</button>` : ''}
+    ${ways && k !== S.focus ? `<button data-a="ways" title="Center on this and show its ways in">◎</button>` : ''}
+  </div>`;
+}
+
+function methodCard(k, side) {
+  const d = loaded(k);
+  const l = lvl(k);
+  const root = side === 'up' ? rootOf(k) : null;
+  const isJob = d?.lane === 'job' && /#perform$/.test(k);
+  const cls = ['fc', `l${l}`, k === S.focus ? 'focus' : '', root ? `root k-${root.label.kind}` : '', isJob && side === 'down' ? 'job' : ''].join(' ');
+  let h = `<div class="${cls}" data-k="${esc(k)}">`;
+  h += `<div class="fc-h"><span class="fc-name" data-a="name" title="${esc(k)}">${sigHTML(k, d, l)}</span>${isJob && side === 'down' ? '<span class="fc-tag later">later</span>' : ''}${btns(k)}</div>`;
+  if (root) h += `<div class="root-label"><span class="root-kind">${esc(root.label.kind)}</span>${esc(root.label.text)}</div>`;
+  if (!d) return h + `<div class="fc-b"><span class="fc-file">loading…</span></div></div>`;
+  h += '<div class="fc-b">';
+  if (l >= 1 && d.doc) h += `<div class="fc-doc">${esc(d.doc)}</div>`;
+  if (l >= 1) h += `<div class="fc-file">${esc(d.file)}:${d.loc[0]}${d.callers ? ` · called from ${d.callers} place${d.callers === 1 ? '' : 's'}` : ''}</div>`;
+  if (side !== 'up' || k === S.focus) h += reachHTML(d.reach, { compact: l === 0 });
+  if (l === 2) h += stepsHTML(k, d);
+  if (l === 3) h += codeHTML(k, d.file, d.loc[0], d.loc[2], d.edges);
+  if (l >= 2) h += footHTML(k, d);
+  return h + '</div></div>';
+}
+function footHTML(k, d) {
+  const checks = d.edges.filter((e) => e.kind === 'call' && isCheck(e) && !S.open.get(k)?.has(e.to));
+  const unk = d.edges.filter((e) => e.kind === 'unknown');
+  if (!checks.length && !unk.length) return '';
+  let h = '<div class="fc-foot">';
+  if (checks.length) h += `<div>Checks: <span class="chips">${[...new Set(checks.map((e) => e.to))].map((t) => `<span class="chip" data-a="chip" data-t="${esc(t)}">${esc(nameOf(t))}</span>`).join('')}</span></div>`;
+  if (unk.length) h += `<div>Not resolved: ${unk.slice(0, 4).map((e) => `<code>${esc(e.label)}</code> (${e.line})`).join(', ')}${unk.length > 4 ? ` +${unk.length - 4}` : ''}</div>`;
+  return h + '</div>';
+}
+// steps (pseudocode rows from the pane builder) with handles where something runs from them
+// which edges hang off which step: exact op first, then the step's line range
+function assignEdges(k, d) {
+  const flat = [];
+  const walk = (rs) => { for (const r of rs) { if (r.k !== 'hidden') flat.push(r); walk(r.children || []); } };
+  walk(d.rows);
+  const map = new Map(flat.map((r) => [r, []]));
+  const left = [];
+  for (const e of d.edges) {
+    if (!childKey(k, e)) continue;
+    const r = flat.find((x) => x.op === e.op && !['if', 'else', 'loop'].includes(x.k));
+    if (r) map.get(r).push(e); else left.push(e);
+  }
+  const rest = [];
+  for (const e of left) {
+    const r = flat.find((x) => x.lines && !x.children && !['if', 'else', 'loop'].includes(x.k) && e.line >= x.lines[0] && e.line <= x.lines[1] && (e.kind !== 'call' || !map.get(x).some((y) => y.kind === 'call')));
+    if (r) map.get(r).push(e); else rest.push(e);
+  }
+  return { map, rest };
+}
+function stepsHTML(k, d) {
+  const iface = d.iface;
+  let h = '';
+  if (iface?.params?.length) h += `<div class="fc-in">in ${iface.params.map((p) => (p.endsWith('?') ? `[${esc(p.slice(0, -1))}]` : `<b>${esc(p)}</b>`)).join(', ')}</div>`;
+  h += '<div class="steps">';
+  const set = S.open.get(k) || new Set();
+  const { map, rest: restE } = assignEdges(k, d);
+  const row = (r, depth) => {
+    if (r.k === 'hidden') return;
+    let tx;
+    if (r.k === 'if') tx = `<span class="kw">If</span> <span class="cd">${esc(r.cond)}</span>`;
+    else if (r.k === 'else') tx = `<span class="kw">Otherwise</span>`;
+    else if (r.k === 'guard') tx = `${esc(r.text)} <span class="cd">${esc(r.cond || '')}</span>`;
+    else if (r.k === 'loop') tx = `<span class="kw">For each</span> <span class="cd">${esc(r.text || r.cond || '')}</span>`;
+    else if (r.k === 'return') tx = `<span class="kw">Return</span> <span class="cd">${esc(r.text)}</span>`;
+    else if (r.k === 'unknown') tx = `<span class="cd">${esc(r.text)}</span>`;
+    else tx = esc(r.text || r.code || r.k);
+    const es = map.get(r) || [];
+    const kinds = [...new Set(es.map((e) => e.kind))];
+    const keys = [...new Set(es.map((e) => childKey(k, e)))];
+    const isOpen = keys.some((x) => set.has(x));
+    const fx = es.find((e) => e.reach)?.reach;
+    const ln = r.lines ? r.lines[0] : '';
+    h += `<div class="st ${keys.length ? 'has' : ''} ${isOpen ? 'open' : ''}" data-l="${r.lines ? r.lines.join('-') : ''}" ${keys.length ? `data-a="row" data-keys="${esc(keys.join('|'))}"` : ''} style="padding-left:${10 + depth * 14}px">
+      <span class="ln">${ln}</span><span class="tx">${tx}${es.some((e) => e.kind === 'implied') ? ` <span class="rb cb">⚡ saves ${esc(es.find((e) => e.kind === 'implied').model.split('::').pop())}</span>` : ''}${fx && (fx.write.length || fx.job.length || fx.http || fx.mail.length) ? reachHTML(fx, { compact: true }).replace('class="reach"', 'class="reach row-reach"') : ''}</span>
+      ${keys.length ? `<span class="dot ${kinds.includes('later') ? 'later' : kinds.includes('implied') && kinds.length === 1 ? 'implied' : ''}"></span>` : ''}</div>`;
+    for (const c of r.children || []) row(c, depth + 1);
+  };
+  for (const r of d.rows) row(r, 0);
+  // anything that runs but did not land on a row (e.g. a save inside a chain)
+  const rest = restE.filter((e) => !(e.kind === 'call' && isCheck(e)));
+  const restKeys = [...new Set(rest.map((e) => childKey(k, e)))];
+  for (const ck of restKeys) {
+    const e = rest.find((x) => childKey(k, x) === ck);
+    const label = e.kind === 'implied' ? `Saving ${e.model.split('::').pop()} runs callbacks` : e.kind === 'later' ? `Start ${short(e.to || e.cls || '')} later` : short(e.to);
+    h += `<div class="st has ${set.has(ck) ? 'open' : ''}" data-l="${e.line}-${e.line}" data-a="row" data-keys="${esc(ck)}" style="padding-left:10px"><span class="ln">${e.line}</span><span class="tx">${esc(label)}</span><span class="dot ${e.kind === 'later' ? 'later' : e.kind === 'implied' ? 'implied' : ''}"></span></div>`;
+  }
+  return h + '</div>';
+}
+function codeHTML(k, file, a, b, edges = []) {
+  const L = srcNow(file);
+  if (!L) { source(file).then(() => render()); return `<div class="code"><div class="cl"><span class="n"></span>loading ${esc(file)}…</div></div>`; }
+  const set = S.open.get(k) || new Set();
+  const byLine = new Map();
+  for (const e of edges) { const ck = childKey(k, e); if (!ck || (e.kind === 'call' && isCheck(e) && !set.has(ck))) continue; (byLine.get(e.line) || byLine.set(e.line, []).get(e.line)).push(ck); }
+  let h = `<div class="code" data-a="scroll" data-from="${a}">`;
+  for (let i = 0; i < L.length; i++) {
+    const n = i + 1, ks = [...new Set(byLine.get(n) || [])];
+    const on = ks.some((x) => set.has(x));
+    h += `<div class="cl ${n >= a && n <= b ? 'in' : ''} ${ks.length ? 'has' : ''} ${on ? 'open' : ''}" data-l="${n}-${n}" ${ks.length ? `data-a="row" data-keys="${esc(ks.join('|'))}"` : ''}><span class="n">${n}</span><span>${highlightLine(L[i]) || ' '}</span>${ks.length ? `<span class="mk">${on ? '●' : '▸'}</span>` : ''}</div>`;
+  }
+  return h + '</div>';
+}
+function groupCard(k) {
+  const [, parent, at, model] = /^grp:(.+):(\d+):(.+)$/.exec(k);
+  const es = edgesOf(k);
+  const d = loaded(parent);
+  const persist = d?.edges.find((e) => e.kind === 'write' && String(e.line) === at)?.persist || es[0]?.persist || 'save';
+  const set = S.open.get(k) || new Set();
+  const creates = /create|insert|new/.test(persist);
+  let h = `<div class="fc group" data-k="${esc(k)}"><div class="g-h">${creates ? 'Creating' : 'Saving'} a ${esc(model.split('::').pop())} at line ${at} also runs<span class="sub"><code>${esc(persist)}</code> · ${creates ? 'create' : 'update'} callbacks and validations, in the order Rails runs them. The framework code in between is hidden.</span></div>`;
+  let ph = null;
+  for (const e of es) {
+    const p = PH(e.event);
+    if (p !== ph) { h += `<div class="g-ph">${p}</div>`; ph = p; }
+    const ck = e.childKey;
+    const r = e.to ? loaded(e.to)?.reach || e.reach : null;
+    const isBlock = !e.to;
+    h += `<div class="g-row ${isBlock ? 'block' : ''} ${set.has(ck) ? 'open' : ''}" data-a="row" data-keys="${esc(ck)}" data-l="g${esc(ck)}"><span class="nm">${isBlock ? esc(e.label) : esc(e.label.startsWith('valid') ? e.label : nameOf(e.to))}</span>${e.cond ? `<span class="cond">${esc(e.cond)}</span>` : ''}${r && (r.write?.length || r.job?.length || r.http || r.redis) ? reachHTML(r, { compact: true }) : ''}<span class="src">${esc((e.declFile || '').split('/').pop())}:${e.declLine}</span></div>`;
+  }
+  return h + '<div style="height:6px"></div></div>';
+}
+function blockCard(k) {
+  const [, file, line] = /^blk:(.+):(\d+)$/.exec(k);
+  const L = srcNow(file);
+  let end = +line;
+  if (L) { const ind = L[+line - 1].search(/\S/); for (let i = +line; i < L.length; i++) if (L[i].search(/\S/) === ind && /^\s*end\b/.test(L[i])) { end = i + 1; break; } }
+  return `<div class="fc l3" data-k="${esc(k)}"><div class="fc-h"><span class="fc-name"><span class="ow">block in </span><b>${esc(file.split('/').pop())}</b><span class="ar">:${line}</span></span></div><div class="fc-b"><div class="fc-doc">Defined by a class macro, so it has no method name. This is the code that runs.</div>${codeHTML(k, file, +line, end)}</div></div>`;
+}
+function mailCard(k) {
+  const m = mailEdge(k);
+  const set = S.open.get(k) || new Set();
+  return `<div class="fc job l1" data-k="${esc(k)}"><div class="fc-h"><span class="fc-name"><b>${esc(m?.cls || 'Mailer')}</b><span class="ar">.?</span></span><span class="fc-tag later">later</span></div><div class="fc-b"><div class="fc-doc">Sends an email later (<code>deliver_later</code>). Which email is picked at runtime, so here are the ones it can be:</div><div class="chips">${(m?.candidates || []).map((c) => `<span class="chip" data-a="row" data-keys="${esc(c)}" style="${set.has(c) ? 'border-color:var(--select)' : ''}">${esc(nameOf(c))}</span>`).join('')}</div></div></div>`;
+}
+function rakeCard(k) {
+  const t = S.up?.tasks?.[k];
+  const root = rootOf(k);
+  return `<div class="fc l1 root k-rake" data-k="${esc(k)}"><div class="fc-h"><span class="fc-name"><b>${esc(k.slice(5))}</b></span></div><div class="root-label"><span class="root-kind">rake</span>${esc(root?.label.text || k)}</div><div class="fc-b"><div class="fc-file">${esc(t?.file || '')}:${t?.line || ''}</div></div></div>`;
+}
+function cardHTML(k, side) {
+  if (k.startsWith('grp:')) return groupCard(k);
+  if (k.startsWith('blk:')) return blockCard(k);
+  if (k.startsWith('mail:')) return mailCard(k);
+  if (k.startsWith('rake:')) return rakeCard(k);
+  return methodCard(k, side);
+}
+
+// ---------------------------------------------------------------- layout + draw
+const GAP_X = 110, GAP_Y = 14;
+async function render({ center = false } = {}) {
+  const down = downTree(), up = upTree();
+  // load what is visible
+  const need = [...down.depth.keys(), ...up.depth.keys()].filter((k) => !/^(grp|blk|mail|rake):/.test(k) && !loaded(k));
+  for (const k of [...down.depth.keys()]) if (k.startsWith('blk:')) source(k.split(':')[1]);
+  if (need.length) Promise.all(need.map(node)).then(() => render());
+  const sideOf = new Map();
+  for (const k of up.depth.keys()) sideOf.set(k, 'up');
+  for (const k of down.depth.keys()) sideOf.set(k, 'down');
+  const keys = [...new Set([...down.depth.keys(), ...up.depth.keys()])];
+  cardsEl.innerHTML = keys.map((k) => cardHTML(k, sideOf.get(k))).join('');
+  const el = new Map([...cardsEl.children].map((c) => [c.dataset.k, c]));
+  const size = new Map(keys.map((k) => [k, { w: el.get(k).offsetWidth, h: el.get(k).offsetHeight }]));
+  // columns
+  const colX = (tree, dir) => {
+    const maxW = new Map();
+    for (const [k, d] of tree.depth) maxW.set(d, Math.max(maxW.get(d) || 0, size.get(k).w));
+    const xs = new Map([[0, 0]]);
+    for (let d = 1; maxW.has(d); d++) xs.set(d, dir > 0 ? xs.get(d - 1) + maxW.get(d - 1) + GAP_X : xs.get(d - 1) - GAP_X - maxW.get(d));
+    return xs;
+  };
+  const xd = colX(down, 1), xu = colX(up, -1);
+  const pos = new Map();
+  const sub = (tree, k) => { const cs = tree.kids.get(k) || []; const t = cs.reduce((s, c) => s + sub(tree, c.key) + GAP_Y, -GAP_Y); return Math.max(size.get(k).h, cs.length ? t : 0); };
+  const place = (tree, xs, k, y) => {
+    if (!pos.has(k)) pos.set(k, { x: xs.get(tree.depth.get(k)), y });
+    let cy = y;
+    for (const c of tree.kids.get(k) || []) { place(tree, xs, c.key, cy); cy += sub(tree, c.key) + GAP_Y; }
+  };
+  place(down, xd, S.focus, 0);
+  // upstream: a tree growing left, centered on the focus card's top
+  const upH = sub(up, S.focus);
+  let cy = Math.min(0, -(upH - size.get(S.focus).h) / 2);
+  for (const c of up.kids.get(S.focus) || []) { place(up, xu, c.key, cy); cy += sub(up, c.key) + GAP_Y; }
+  for (const [k, p] of pos) { const c = el.get(k); c.style.left = p.x + 'px'; c.style.top = p.y + 'px'; }
+  S.placed = pos;
+  // keep code windows scrolled to their method
+  for (const c of cardsEl.querySelectorAll('.code[data-from]')) {
+    const st = S.scroll?.get(c.closest('.fc').dataset.k);
+    const row = c.querySelector(`[data-l="${c.dataset.from}-${c.dataset.from}"]`);
+    c.scrollTop = st ?? Math.max(0, (row?.offsetTop || 0) - 40);
+  }
+  S.lines = { down, up };
+  drawLines();
+  if (center) fit();
+  renderRail();
+}
+
+function anchor(cardKey, line, sideRight = true, rowKey = null) {
+  const c = cardsEl.querySelector(`.fc[data-k="${CSS.escape(cardKey)}"]`);
+  if (!c) return null;
+  const wr = world.getBoundingClientRect(), k = S.cam.k;
+  const cr = c.getBoundingClientRect();
+  const x = ((sideRight ? cr.right : cr.left) - wr.left) / k;
+  let row = null;
+  if (rowKey) row = c.querySelector(`[data-l="g${CSS.escape(rowKey)}"]`);
+  if (!row && line != null) row = [...c.querySelectorAll('[data-l]')].find((r) => { const [a, b] = r.dataset.l.split('-').map(Number); return line >= a && line <= b; });
+  if (row) {
+    const rr = row.getBoundingClientRect();
+    let y = (rr.top + rr.height / 2 - wr.top) / k;
+    const scroller = row.closest('.code');
+    if (scroller) { const sr = scroller.getBoundingClientRect(); y = Math.min(Math.max(y, (sr.top - wr.top) / k + 4), (sr.bottom - wr.top) / k - 4); }
+    return { x, y, row: true };
+  }
+  return { x, y: (cr.top - wr.top) / k + 15, row: false };
+}
+function drawLines() {
+  if (!S.lines) return;
+  const { down, up } = S.lines;
+  let h = '';
+  const path = (a, b, cls, label) => {
+    const dx = Math.max(40, (b.x - a.x) / 2);
+    h += `<path class="${cls}" d="M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}"/>`;
+    if (label) { const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2; h += `<rect class="lab" x="${mx - label.length * 3 - 4}" y="${my - 7}" width="${label.length * 6 + 8}" height="13" rx="3"/><text x="${mx - label.length * 3}" y="${my + 3}" class="${cls === 'later' ? '' : 'ln'}">${esc(label)}</text>`; }
+  };
+  const target = (k) => anchor(k, null, false);
+  const draw = (from, to, e) => {
+    const a = anchor(from, e.line ?? e.at, true, from.startsWith('grp:') ? to : null), b = target(to);
+    if (!a || !b) return;
+    const kind = e.kind === 'later' ? 'later' : e.kind === 'implied' ? 'implied' : 'call';
+    const label = kind === 'later' ? 'later' : !a.row && e.line ? `line ${e.line}` : '';
+    path(a, b, kind, label);
+  };
+  for (const [k, cs] of down.kids) for (const c of cs) draw(k, c.key, k.startsWith('grp:') ? { kind: 'call', line: null } : c.edge);
+  for (const x of down.extra) draw(x.from, x.to, x.edge);
+  for (const [callee, cs] of up.kids) for (const c of cs) {
+    const a = anchor(c.key, c.link.line, true), b = target(callee);
+    if (!a || !b) continue;
+    const kind = c.link.kind === 'later' ? 'later' : c.link.kind === 'implied' ? 'implied' : 'call';
+    path(a, b, kind, kind === 'later' ? 'later' : kind === 'implied' ? `saves ${String(c.link.model || '').split('::').pop()}` : !a.row && c.link.line ? `line ${c.link.line}` : '');
+  }
+  svg.innerHTML = h;
+}
+
+// ---------------------------------------------------------------- camera
+function applyCam(smooth = false) {
+  world.style.transition = smooth ? 'transform .5s cubic-bezier(.2,.7,.2,1)' : '';
+  world.style.transform = `translate(${S.cam.x}px,${S.cam.y}px) scale(${S.cam.k})`;
+  if (smooth) setTimeout(() => { world.style.transition = ''; drawLines(); }, 520);
+}
+// bring newly opened cards into view without changing zoom
+function reveal(keys) {
+  const ps = keys.map((k) => [k, S.placed.get(k)]).filter(([, p]) => p);
+  if (!ps.length) return;
+  const r = stage.getBoundingClientRect(), k = S.cam.k;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [key, p] of ps) { const c = cardsEl.querySelector(`.fc[data-k="${CSS.escape(key)}"]`); x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + (c?.offsetWidth || 300)); y1 = Math.max(y1, p.y + Math.min(c?.offsetHeight || 200, 500)); }
+  let { x, y } = S.cam;
+  if (x + x1 * k > r.width - 30) x = r.width - 30 - x1 * k;
+  if (x + x0 * k < 30) x = 30 - x0 * k;
+  if (y + y1 * k > r.height - 30) y = r.height - 30 - y1 * k;
+  if (y + y0 * k < 30) y = 30 - y0 * k;
+  if (x !== S.cam.x || y !== S.cam.y) { S.cam.x = x; S.cam.y = y; applyCam(true); }
+}
+function centerOn(k) {
+  const p = S.placed.get(k);
+  if (!p) return;
+  const r = stage.getBoundingClientRect();
+  S.cam.x = r.width * 0.5 - (p.x + 200) * S.cam.k;
+  S.cam.y = Math.max(60, r.height * 0.18) - p.y * S.cam.k;
+  applyCam();
+}
+function fit() {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const c of cardsEl.children) { const x = c.offsetLeft, y = c.offsetTop; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + c.offsetWidth); y1 = Math.max(y1, y + c.offsetHeight); }
+  const r = stage.getBoundingClientRect();
+  S.cam.k = Math.max(0.78, Math.min(1, (r.width - 80) / (x1 - x0), (r.height - 80) / (y1 - y0)));
+  const p = S.placed.get(S.focus);
+  // fit if it all fits; otherwise keep the focus card in view, biased so the right side shows
+  const cx = (x1 - x0) * S.cam.k < r.width - 80 ? (x0 + x1) / 2 : p.x + 200;
+  S.cam.x = r.width / 2 - cx * S.cam.k;
+  S.cam.y = (y1 - y0) * S.cam.k < r.height - 80 ? r.height / 2 - ((y0 + y1) / 2) * S.cam.k : 50 - Math.min(y0, p.y) * S.cam.k;
+  applyCam();
+}
+let drag = null;
+stage.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.fc')) return;
+  drag = { x: e.clientX, y: e.clientY, cx: S.cam.x, cy: S.cam.y };
+  stage.classList.add('drag');
+  stage.setPointerCapture(e.pointerId);
+});
+stage.addEventListener('pointermove', (e) => { if (!drag) return; S.cam.x = drag.cx + e.clientX - drag.x; S.cam.y = drag.cy + e.clientY - drag.y; applyCam(); });
+stage.addEventListener('pointerup', () => { drag = null; stage.classList.remove('drag'); });
+stage.addEventListener('wheel', (e) => {
+  const sc = e.target.closest('.code');
+  if (sc && !e.ctrlKey && !e.metaKey && sc.scrollHeight > sc.clientHeight) return; // scroll the file, not the canvas
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) {
+    const r = stage.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const k2 = Math.min(2.5, Math.max(0.15, S.cam.k * Math.exp(-e.deltaY * 0.01)));
+    S.cam.x = mx - (mx - S.cam.x) * (k2 / S.cam.k); S.cam.y = my - (my - S.cam.y) * (k2 / S.cam.k); S.cam.k = k2;
+  } else { S.cam.x -= e.deltaX; S.cam.y -= e.deltaY; }
+  applyCam();
+}, { passive: false });
+cardsEl.addEventListener('scroll', (e) => {
+  if (!e.target.classList?.contains('code')) return;
+  (S.scroll ||= new Map()).set(e.target.closest('.fc').dataset.k, e.target.scrollTop);
+  drawLines();
+}, true);
+
+// ---------------------------------------------------------------- interaction
+cardsEl.addEventListener('click', async (e) => {
+  const t = e.target.closest('[data-a]');
+  const card = e.target.closest('.fc');
+  if (!t || !card) return;
+  const k = card.dataset.k, a = t.dataset.a;
+  if (a === 'name' || a === 'scroll') return;
+  remember();
+  if (a === 'minus' || a === 'plus') { const l = lvl(k); S.level.set(k, Math.max(0, Math.min(3, l + (a === 'plus' ? 1 : -1)))); }
+  if (a === 'code') { const l = lvl(k); if (l === 3) S.level.set(k, S.prevLevel.get(k) ?? 2); else { S.prevLevel.set(k, l); S.level.set(k, 3); } }
+  if (a === 'open') {
+    const set = S.open.get(k);
+    if (set?.size) S.open.delete(k);
+    else { const d = await node(k); if (d && !d.error) openAll(k, d); }
+  }
+  if (a === 'ways') { S.hist.pop(); return focusOn(k); }
+  if (a === 'chip') { const set = S.open.get(k) || new Set(); set.add(t.dataset.t); S.open.set(k, set); }
+  if (a === 'row') {
+    const set = S.open.get(k) || new Set();
+    const ks = t.dataset.keys.split('|');
+    const on = ks.some((x) => set.has(x));
+    for (const x of ks) on ? set.delete(x) : set.add(x);
+    S.open.set(k, set);
+    if (!on) for (const x of ks) if (x.startsWith('grp:')) { /* a save group opens with its rows listed */ }
+  }
+  const before = new Set(S.placed.keys());
+  await render();
+  const fresh = [...S.placed.keys()].filter((x) => !before.has(x));
+  if (a === 'row' || a === 'open' || a === 'chip') { flash(fresh); reveal([k, ...fresh]); }
+  if (a === 'plus' || a === 'code') reveal([k]);
+});
+cardsEl.addEventListener('dblclick', (e) => {
+  const card = e.target.closest('.fc');
+  if (!card || e.target.closest('button,.code,[data-a="row"]')) return;
+  const k = card.dataset.k;
+  if (/^(grp|blk|mail|rake):/.test(k) || k === S.focus) return;
+  focusOn(k);
+});
+function flash(keys) { for (const k of keys) cardsEl.querySelector(`.fc[data-k="${CSS.escape(k)}"]`)?.classList.add('flash'); }
+window.addEventListener('keydown', (e) => {
+  if (e.target.closest?.('input')) { if (e.key === 'Escape') { e.target.blur(); $('#fresults').hidden = true; } return; }
+  if (e.key === 'Escape') { e.preventDefault(); back(); }
+  if (e.key === '/') { e.preventDefault(); $('#fsearch').focus(); }
+  if (e.key === 'f') centerOn(S.focus);
+});
+
+// ---------------------------------------------------------------- ways in (left rail)
+const KIND = { http: 'HTTP endpoints', federation: 'Other servers (ActivityPub)', cli: 'Command line', rake: 'Rake tasks', scheduled: 'Schedules', job: 'Jobs started by name', view: 'Templates', mail: 'Mailers', unknown: 'No caller found' };
+const KIND1 = { http: 'HTTP endpoint', federation: 'kind of incoming activity', cli: 'tootctl command', rake: 'rake task', scheduled: 'scheduled job', job: 'job', view: 'template', mail: 'mailer', unknown: 'unreached root' };
+const PLURAL = { 'kind of incoming activity': 'kinds of incoming activity', 'tootctl command': 'tootctl commands', 'HTTP endpoint': 'HTTP endpoints', 'rake task': 'rake tasks', 'scheduled job': 'scheduled jobs' };
+const plural = (n, s) => `${n} ${n === 1 ? s : PLURAL[s] || s + 's'}`;
+function renderRail() {
+  if (!S.up || !S.railOpen) { rail.hidden = true; document.body.classList.remove('rail-open'); return; }
+  rail.hidden = false; document.body.classList.add('rail-open');
+  const up = S.up;
+  const roots = up.roots;
+  let h = `<div class="r-h"><h2>Ways in<button class="x" data-a="close" title="Hide">×</button></h2><div class="for">${esc(short(up.id))}</div>`;
+  if (!roots.length) {
+    h += `<div class="r-sum">${rootOf(up.id) ? 'This is itself an entry point.' : 'Nothing in the app calls this. It may be called dynamically (by name), from a template, or only from tests.'}</div></div>`;
+    rail.innerHTML = h; return;
+  }
+  const kinds = Object.keys(KIND).filter((k) => roots.some((r) => r.label.kind === k));
+  const n = (k) => roots.filter((r) => r.label.kind === k).length;
+  const strong = roots.filter((r) => !r.label.weak);
+  const asyncN = strong.filter((r) => r.async).length, likelyN = strong.filter((r) => r.likely).length, saveN = strong.filter((r) => r.implied).length;
+  h += `<div class="r-sum"><b>${strong.length} entry point${strong.length === 1 ? '' : 's'}</b> reach this: ${kinds.filter((k) => !['view', 'mail', 'unknown', 'job'].includes(k)).map((k) => plural(n(k), KIND1[k])).join(', ')}.`;
+  if (asyncN) h += ` ${asyncN} of them get here only through a background job.`;
+  if (saveN) h += ` ${saveN} only because a record is saved (a callback).`;
+  h += '</div>';
+  // the surprising ones: kinds in the minority
+  const main = kinds.sort((a, b) => n(b) - n(a))[0];
+  const odd = strong.filter((r) => r.label.kind !== main && ['cli', 'rake', 'federation', 'scheduled'].includes(r.label.kind));
+  if (odd.length && strong.length > 1) {
+    const ex = [...new Map(odd.map((r) => [r.label.kind, r])).values()].slice(0, 3);
+    h += `<div class="surprise">Not only ${KIND[main] === KIND.http ? 'web requests' : KIND[main].toLowerCase()}: also ${ex.map((r) => `<b>${esc(r.label.text)}</b>`).join(', ')}${odd.length > ex.length ? ` and ${odd.length - ex.length} more` : ''}.</div>`;
+  }
+  h += `<div class="r-kinds">${kinds.map((k) => `<span class="r-kind ${S.kindsOff.has(k) ? 'off' : ''}" data-a="kind" data-k="${k}">${esc(KIND[k])} ${n(k)}</span>`).join('')}</div></div>`;
+  for (const k of kinds) {
+    const rs = roots.filter((r) => r.label.kind === k).sort((a, b) => !!a.label.weak - !!b.label.weak || a.async - b.async || a.hops - b.hops);
+    h += `<div class="r-g"><div class="r-gh">${esc(KIND[k])} <span class="why">${rs.length}</span></div>`;
+    const weak = rs.filter((r) => r.label.weak), strongRs = rs.filter((r) => !r.label.weak);
+    const showWeak = S.showWeak?.has(k);
+    for (const r of showWeak ? rs : strongRs) h += `<div class="r-row ${S.pinned.has(r.id) ? 'on' : ''}" data-a="pin" data-id="${esc(r.id)}" title="${esc(r.path.map(short).join(' → '))}"><span class="t">${esc(r.label.text)}</span>${r.async ? '<span class="b later">later</span>' : ''}${r.implied ? '<span class="b save">on save</span>' : ''}${r.likely ? '<span class="b likely" title="A step on this path calls a method on a variable whose type was guessed from its name">likely</span>' : ''}<span class="h">${r.hops} step${r.hops === 1 ? '' : 's'}</span></div>`;
+    if (weak.length && !showWeak) h += `<div class="r-row" data-a="weak" data-k="${k}" style="color:var(--ink-3)"><span class="t">+ ${weak.length} more through before-action filters</span></div>`;
+    h += '</div>';
+  }
+  h += `<div class="r-note">Traced back through calls, jobs (later) and callbacks (on save) until code that nothing in the app calls: routes, commands, tasks, incoming activities. Click one to lay its path out on the left. ${up.truncated ? `Stopped after ${up.explored} methods; very long paths may be missing.` : ''}</div>`;
+  rail.innerHTML = h;
+}
+rail.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-a]');
+  if (!t) return;
+  if (t.dataset.a === 'close') { S.railOpen = false; renderRail(); return; }
+  if (t.dataset.a === 'weak') { (S.showWeak ||= new Set()).add(t.dataset.k); renderRail(); return; }
+  remember();
+  if (t.dataset.a === 'pin') { const id = t.dataset.id; S.pinned.has(id) ? S.pinned.delete(id) : S.pinned.add(id); }
+  if (t.dataset.a === 'kind') { const k = t.dataset.k; S.kindsOff.has(k) ? S.kindsOff.delete(k) : S.kindsOff.add(k); }
+  render().then(() => { if (t.dataset.a === 'pin' && S.pinned.has(t.dataset.id)) { const p = S.placed.get(t.dataset.id); if (p) { const r = stage.getBoundingClientRect(); S.cam.x = 60 - p.x * S.cam.k; S.cam.y = r.height * 0.4 - p.y * S.cam.k; applyCam(); } flash([t.dataset.id]); } });
+});
+
+// ---------------------------------------------------------------- search
+const box = $('#fsearch'), res = $('#fresults');
+let sel = 0, rows = [];
+box.addEventListener('input', async () => {
+  const q = box.value.trim();
+  if (!q) { res.hidden = true; return; }
+  rows = (await api('search', { q })).filter((r) => r.type === 'method').slice(0, 14);
+  sel = 0;
+  res.innerHTML = rows.map((r, i) => `<div class="res ${i === sel ? 'sel' : ''}" data-i="${i}"><span class="ty">method</span><span class="nm">${esc(short(r.id))}</span><span style="color:var(--ink-3);font-size:11px">${esc(r.file || '')}</span></div>`).join('');
+  res.hidden = !rows.length;
+});
+box.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length; [...res.children].forEach((c, i) => c.classList.toggle('sel', i === sel)); e.preventDefault(); }
+  if (e.key === 'Enter' && rows[sel]) { res.hidden = true; box.value = ''; box.blur(); S.railOpen = true; focusOn(rows[sel].id); }
+});
+res.addEventListener('click', (e) => { const r = e.target.closest('.res'); if (!r) return; res.hidden = true; box.value = ''; S.railOpen = true; focusOn(rows[+r.dataset.i].id); });
+
+window.flow = { S, render, focusOn, centerOn, back, applyCam, fit, reveal };
+focusOn(qs.get('m') || 'FollowService#call', { keep: true });

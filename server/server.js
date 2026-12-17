@@ -1,6 +1,7 @@
 // Spatial Software Explorer — server.
 // Holds behavioral-IR indexes in memory (one per repo@rev), answers lazy
 // neighborhood queries, serves source text, and computes semantic diffs.
+import { flowNode, upstream, docComment } from './flow.js';
 import { buildStory, registeredAs } from './story.js';
 import { purpose } from './purpose.js';
 import { meaning } from './meaning.js';
@@ -360,6 +361,17 @@ async function handle(req, res) {
       const pane = buildPane(idx, q.id);
       if (!pane) return json(res, { error: 'unknown method' });
       return json(res, { ...pane, labels: await relabel(idx, repo, REPOS[repo], q.id, { generate: q.mode === 'generate' }) });
+    }
+    case '/api/flow/node': {
+      const idx = await getIndex(repo, rev);
+      const node = flowNode(idx, REPOS[repo], q.id);
+      if (!node) return json(res, { error: 'unknown method' });
+      const pane = buildPane(idx, q.id);
+      return json(res, { ...node, rows: pane?.rows || [], iface: pane?.iface, doc: docComment(idx, REPOS[repo], q.id) });
+    }
+    case '/api/flow/up': {
+      const idx = await getIndex(repo, rev);
+      return json(res, upstream(idx, REPOS[repo], q.id));
     }
     case '/api/why': {
       const idx = await getIndex(repo, rev);

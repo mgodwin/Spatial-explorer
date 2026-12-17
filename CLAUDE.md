@@ -6,3 +6,4 @@
 - The server caches indexes in memory: restart it after changing `indexer/index.rb` (disk cache invalidates on indexer mtime).
 - Never hand-author diagrams; everything must come from the IR. Unknown operations must stay visible.
 - Record measurements, decisions and limitations in docs/RESULTS.md.
+- Flow view: `web/flow.html?repo=mastodon&m=FollowService%23call` (server/flow.js). Screenshot with `node /tmp`-style playwright scripts or `node test/flow-video.mjs out.webm` for the walkthrough.

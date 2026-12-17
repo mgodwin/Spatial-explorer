@@ -593,3 +593,26 @@ Double-click a method card (or select it and press Enter) to open it as a pane o
 - **Why** (per row, on demand): `git log -L a,b:file` on the row's lines (a condition includes its branches), formatting commits dropped (rubocop/lint/style), then one Claude call with source, callee source and commit messages → why + confidence (confident / likely / unclear purpose) + basis + history sentence. Cached under .cache/why. History shows even without credentials.
 - Sweep over 262 Mastodon methods: 0 errors, 4.3 rows per pane on average (max 29). MoveWorker#perform reads: If both local → rewrite follows, update_count ×2; Otherwise → queue follow unfollows; group(copy notes, carry blocks, carry mutes); raise saved error. Why on its condition returns the same 4 commits found by hand (#11980, #12301, #19998, #24808).
 - Not built yet: the "not carried over" gap check, PR-diff highlighting of interface cards, lines from the canvas card to the first pane.
+
+## Flow view: ways in (upstream to the roots) and everything it runs (downstream), Dec 17
+
+`web/flow.html?repo=mastodon&m=FollowService%23call` (also "Flow ↗" in a method pane header). Server: `server/flow.js`, endpoints `/api/flow/node` and `/api/flow/up`.
+
+What it shows, all deterministic from the IR plus a few Rails conventions read from source:
+- **Downstream** = all of the app's own code that runs because of a line. Three kinds of line: direct calls (solid, like go to definition); implied (dotted violet) from the exact line that saves a record to each callback and validation Rails runs for that save, grouped and ordered as Rails runs them, framework code hidden; later (dashed orange) to jobs (`perform_async`) and mailers (`deliver_later`). A mailer method chosen at runtime (`public_send(type)`) is shown as "picked at runtime" with its candidate methods, not guessed.
+- Every card and step carries what it sets off **transitively**: records written, jobs, email, HTTP, Redis, and how many methods can run. FollowService#call reaches 233 methods, 7 models, 5 jobs, email and HTTP (the HTTP is ActivityPub::DeliveryWorker → Request#perform, three hops into a job).
+- **Upstream** walks callers back to the roots (HTTP routes by controller convention, tootctl commands, rake tasks read from lib/tasks, incoming ActivityPub activities, schedulers), crossing jobs ("later") and callbacks ("on save"). Never a caller count. The rail groups roots by kind and calls out the minority kinds ("Not only web requests: also tootctl accounts migrate, another server sends FeatureRequest, scheduled: ScheduledStatuses"). Pinning a root lays its path out as cards on the left.
+- Cards: − / + per card (name → purpose (doc comment, file) → steps → source), `</>` flips to the real file scrolled to the method, ▸ opens everything a card runs, a step or code line opens just what that line runs, double-click re-centers, Esc undoes one action. Zoom is only the camera (pinch / ⌘-scroll); plain scroll pans; scroll inside a file scrolls the file.
+
+New resolution done in `flowIndex` (lazy, once per index, ~290 ms on Mastodon; queries then take 0–2 ms):
+- Receiver types for calls the indexer left open: params and ivars typed by callers or by name (`source_account` → Account, exact class names like `request` → Request), associations (`active_relationships.create_with(...).find_or_create_by!` → Follow, has_many through ancestors and concerns), and return types (`build_request(...)` returns `Request.new(...).tap {}` so `.perform` → Request#perform). 307 more calls resolved across Mastodon (268 by name, 34 typed, 5 by callers). Spot check: 25 random name-typed edges all looked right reading the call sites. Paths that rely on a name-typed step are marked "likely" in the rail.
+- Implied edges: 1,459 across Mastodon. Includes `validates ... language: true` → LanguageValidator, `validates_with FollowLimitValidator, on: :create` (respects on:), and callbacks added by concern macros (`rate_limit by: :account` → the after_create/after_rollback blocks inside RateLimitable's `class_methods`), shown with their source since they have no method name.
+- Mastodon numbers for FollowService#call: 40 entry points (38 HTTP incl. filters, 8 incoming activities, 5 tootctl, 1 schedule); 33 only through a background job. Account#follow!: 47. Follow#increment_cache_counters (a callback): 44, reached via "on save" edges.
+
+Limitations:
+- Routes are by controller convention, not read from routes.rb (custom routes show the conventional path).
+- `before_action` filters are roots only when nothing else reaches; they are listed last, folded.
+- Dynamic dispatch (`public_send`, `constantize`, ActivityPub::Activity.factory) has no edge; activity handlers become roots as "another server sends X", which is the right reading for this app but not a general rule.
+- Name-based typing can be wrong on unusual names; such edges are marked, and unresolved calls ending in `!` stay visible on the card ("Not resolved").
+- Upstream stops after 600 methods or 14 hops (it says so). Source is read from the working tree, so a non-HEAD rev may show slightly different lines.
+- Walkthrough: `node test/flow-video.mjs out.webm` (server on :4173).
