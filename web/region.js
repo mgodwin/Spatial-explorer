@@ -129,7 +129,7 @@ function nodeHTML(n, ctx, path) {
         // what it produces stays visible while collapsed: new records as data objects
         const objs = open ? '' : E.objs.slice(0, 3).map((w) => `<div class="r-obj mini"><div class="r-on"><span class="r-oi">＋</span>${ctx.gloss(shortModel(w.model))}<span class="r-ot">new record</span></div>${(w.fields || []).length ? `<div class="r-of">${w.fields.map(words).map(esc).join(' · ')}</div>` : ''}</div>`).join('');
         const reg = (n.registeredAs || []).map((r) => `<span class="r-cb" title="Rails also runs this ${esc(EVENT(r.event))} of every ${esc(r.model)}${r.if ? ` if ${esc(r.if)}` : ''}${r.unless ? ` unless ${esc(r.unless)}` : ''}">also ${esc(EVENT(r.event))}</span>`).join('');
-        const head = `<div class="r-hh" data-act="rgToggle" data-arg="${esc(path)}" title="${esc(n.target)}: click to ${open ? 'collapse' : 'expand'}"><span class="r-tw">${open ? '▾' : '▸'}</span><span class="r-hn">${ctx.gloss(title)}</span><span class="r-hid">${esc(shortName(n.target))}</span>${reg}${!open && fx ? `<span class="r-fx">${esc(fx)}</span>` : ''}<span class="r-go" data-act="reveal" data-arg="${esc(n.target)}" title="Go to definition">↗</span></div>`;
+        const head = `<div class="r-hh" data-act="rgToggle" data-arg="${esc(path)}" title="${esc(n.target)}: click to ${open ? 'collapse' : 'expand'}"><span class="r-tw">${open ? '▾' : '▸'}</span><span class="r-hn">${ctx.gloss(title)}${A?.headline ? '<span class="amark">✦</span>' : ''}</span><span class="r-hid">${esc(shortName(n.target))}</span>${reg}${!open && fx ? `<span class="r-fx">${esc(fx)}</span>` : ''}<span class="r-go" data-act="reveal" data-arg="${esc(n.target)}" title="Go to definition">↗</span></div>`;
         return `<div class="r-h ${open ? 'open' : ''}" data-ports="op:${n.op}">${head}${objs ? `<div class="r-out">${objs}</div>` : ''}${open ? `<div class="r-body">${listHTML(n.children, ctx, path + 'h')}</div>` : ''}</div>`;
       }
       const lbl = n.kind === 'loop' ? `for each ${esc(words(String(n.label || '').replace(/^for each\s+/, '').split(' in ')[0]))}`
@@ -199,7 +199,9 @@ function listHTML(xs, ctx, path) {
 export function regionHTML(story, ctx) {
   const xs = normalize(story || []);
   const reg = (ctx.registeredAs || []).map((r) => `<span class="r-cb" title="Rails runs this ${esc(EVENT(r.event))} of every ${esc(r.model)}">also runs ${esc(EVENT(r.event))}</span>`).join('');
-  const title = ctx.title ? `<div class="r-title">${ctx.gloss(ctx.title)}${reg}</div>` : reg ? `<div class="r-title">${reg}</div>` : '';
+  const mark = '<span class="amark" title="Written by Claude from the code">✦</span>';
+  const pend = !ctx.title && ctx.pending ? '<div class="aipend"><span class="amark">✦</span>writing summary…</div>' : '';
+  const title = pend + (ctx.title ? `<div class="r-title"><span class="ai">${ctx.gloss(ctx.title)}</span>${mark}${reg}</div>` : reg ? `<div class="r-title">${reg}</div>` : '');
   return `<div class="region">${title}${xs.length ? listHTML(xs, ctx, '') : '<div class="r-end quiet">no behavior found</div>'}</div>`;
 }
 

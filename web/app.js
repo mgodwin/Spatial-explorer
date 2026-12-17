@@ -144,10 +144,12 @@ async function conceptData(cid) {
 const EXPL = new Map();
 async function loadExpl(cid, generate = false) {
   if (EXPL.get(cid)?.summary || (EXPL.has(cid) && !generate)) return;
-  EXPL.set(cid, {});
+  EXPL.set(cid, { pending: generate });
+  if (generate) { measureCache.clear(); annRelayoutSoon(); }
   if (generate && !PRIMER?.product && !PRIMER?.error) await loadPrimer(true);
   const x = await api('explain', { id: cid, mode: generate ? 'generate' : 'cached' }).catch(() => null);
-  if (x?.summary) { EXPL.set(cid, x); measureCache.clear(); annRelayoutSoon(); }
+  EXPL.set(cid, x?.summary ? x : {});
+  measureCache.clear(); annRelayoutSoon();
 }
 async function revealConcept(cid, { anchor = null, dir = 1 } = {}) {
   loadExpl(cid, false);
@@ -193,7 +195,7 @@ function actionsHTML(b, L) {
 function conceptSize(b) {
   const L = Math.min(b.fid ?? 0, 3), fs = FID_FONT[L], k = b.k || 1;
   const w = Math.max(FID_W[Math.min(L, 2)], Math.round(b.ent.split('::').pop().length * fs * 0.62 + 40 + fs * 4));
-  const key = `concept|${b.id}|${L}|${w}|${G.boxes.size}|${!!EXPL.get(b.ent)?.summary}|${linksShown(b)}|${(b.opened || []).length}`;
+  const key = `concept|${b.id}|${L}|${w}|${G.boxes.size}|${!!EXPL.get(b.ent)?.summary}|${!!EXPL.get(b.ent)?.pending}|${linksShown(b)}|${(b.opened || []).length}`;
   if (measureCache.has(key)) return [Math.round(w * k), Math.round(measureCache.get(key) * k)];
   const el = measurer();
   el.style.width = `${w}px`; el.style.fontSize = `${fs}px`;
@@ -210,7 +212,8 @@ function conceptHTML(b, L, tiny = false) {
   const head = `<div class="hd" data-act="meaning"><span class="cicon">◆</span><span class="nm">${esc(name)}</span><span class="lod">${b.data?.kind === 'record' ? 'record' : 'concept'}</span></div>`;
   if (L === 0 || tiny) return head;
   const ex = L >= 2 ? EXPL.get(b.ent) : null;
-  const about = (r.about ? `<div class="cabout">${gloss(r.about)}</div>` : '') + (ex?.summary && ex.summary !== r.about ? `<div class="cabout tech">${gloss(ex.summary)}</div>` : '') + (L >= 3 && ex?.example ? `<div class="cabout tech">e.g. ${esc(ex.example)}</div>` : '');
+  const aiAbout = r.about && (r.about === EXPL.get(b.ent)?.summary || r.about === PRIMER?.glossary?.find((g) => g.model === b.ent)?.plain);
+  const about = (EXPL.get(b.ent)?.pending && !r.about ? `<div class="aipend"><span class="amark">✦</span>writing summary…</div>` : '') + (r.about ? `<div class="cabout${aiAbout ? ' ai' : ''}">${gloss(r.about)}${aiAbout ? '<span class="amark" title="Written by Claude from the code, schema and docs">✦</span>' : ''}</div>` : '') + (ex?.summary && ex.summary !== r.about ? `<div class="cabout tech ai">${gloss(ex.summary)}<span class="amark">✦</span></div>` : '') + (L >= 3 && ex?.example ? `<div class="cabout tech">e.g. ${esc(ex.example)}</div>` : '');
   const rows = r.shown.map((l) => {
     const shown = G.boxes.has(`concept:${l.type}`);
     return `<div class="crow ${shown ? 'shown' : ''}" data-act="expandConcept" data-arg="${esc(l.type)}" data-ports="assoc:${esc(l.name)}" title="${shown ? '' : 'Show '}${esc(l.type)}"><span class="cn">${esc(l.name)}</span><span class="ct">${l.kind === 'inbound' ? '← ' : l.kind === 'has_many' || l.kind === 'has_and_belongs_to_many' ? 'many ' : ''}${esc(l.type.split('::').pop())}</span><span class="dot"></span></div>`;
@@ -230,7 +233,7 @@ function renderConceptBox(b, el) {
   const tiny = fs * S.cam.z < 5.5;
   el.style.fontSize = `${fs}px`;
   el.className = `card concept fid-${FID[L]} ${b.fix != null ? 'fixed' : ''} ${S.focus === b.id ? 'focus' : ''}`;
-  const key = `${L}|${tiny}|${b.w}|${!!EXPL.get(b.ent)?.summary}|${!!PRIMER?.product}|${linksShown(b)}|${(b.opened || []).length}|${[...(b.triggered || [])].join()}|${b.skips || ''}|${[...G.boxes.keys()].filter((k) => k.startsWith('concept:')).join()}`;
+  const key = `${L}|${tiny}|${b.w}|${!!EXPL.get(b.ent)?.summary}|${!!EXPL.get(b.ent)?.pending}|${!!PRIMER?.product}|${linksShown(b)}|${(b.opened || []).length}|${[...(b.triggered || [])].join()}|${b.skips || ''}|${[...G.boxes.keys()].filter((k) => k.startsWith('concept:')).join()}`;
   if (el.dataset.key === key) return;
   el.dataset.key = key;
   el.innerHTML = conceptHTML(b, L, tiny);
@@ -1099,11 +1102,11 @@ function cardHTML(m, d, lod, st) {
   const entChip = ent ? `<span class="entry k-${ent.kind}" title="${ent.convention ? 'route by Rails convention' : ''}">${esc(ent.text)}</span>` : '';
   const head = `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${entChip}${d.visibility !== 'public' ? `<span class="vis">${d.visibility}</span>` : ''}${effects}${badge}${lodLbl ? `<span class="lod">${lodLbl}</span>` : ''}${tools}</div>`;
   if (lod === 'block') return `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${entChip}</div>`;
-  if (lod === 'name') { const A0 = ann(m.id); return A0 ? head + `<div class="purpose name"><div class="phead ann">${gloss(A0.headline)}</div></div>` : head; }
+  if (lod === 'name') { const A0 = ann(m.id); return A0 ? head + `<div class="purpose name"><div class="phead ann">${gloss(A0.headline)}${annMark(A0)}</div></div>` : head + aiPending(m.id); }
   const why = (l) => d.purpose && d.purpose.steps.length ? purposeHTML(d, l) : storyCardHTML(m, d, l);
   if (lod === 'gist') return head + `<div class="body">${why('gist')}</div>`;
   if (lod === 'contract') return head + `<div class="body">${why('contract')}</div>`;
-  if (lod === 'flow') return head + `<div class="body">${regionHTML(storyOf(m, d), { mid: m.id, open: S.rgOpen, ann, gloss, title: ann(m.id)?.headline || '', registeredAs: d.registeredAs })}</div>`;
+  if (lod === 'flow') return head + `<div class="body">${regionHTML(storyOf(m, d), { mid: m.id, open: S.rgOpen, ann, gloss, title: ann(m.id)?.headline || '', pending: ANN.get(m.id)?.pending, registeredAs: d.registeredAs })}</div>`;
   if (lod === 'expr') return head + `<div class="body">${flowHTML(m, d, true)}</div>`;
   return head + `<div class="body"><div class="src">loading source…</div></div>`;
 }
@@ -1118,6 +1121,7 @@ async function loadAnn(id, generate = false) {
   const cur = ANN.get(id);
   if (cur && (cur.headline || cur.pending || (cur.error && !generate) || (cur.missing && !generate))) return cur;
   ANN.set(id, { ...(cur || {}), pending: generate });
+  if (generate) { measureCache.clear(); annRelayoutSoon(); }
   if (generate && !PRIMER?.product && !PRIMER?.error) await loadPrimer(true); // summaries build on it
   const a = await api('annotate', { id, rev: headRev(), mode: generate ? 'generate' : 'cached' }).catch((e) => ({ error: String(e) }));
   ANN.set(id, a);
@@ -1129,6 +1133,8 @@ let annT = null;
 function annRelayoutSoon() { clearTimeout(annT); annT = setTimeout(() => relayoutAt(lastPointer), 120); }
 function wantAnn(ids, generate) { for (const id of ids) if (id && G.methods.has(id)) loadAnn(id, generate); }
 const ann = (id) => { const a = ANN.get(id); return a?.headline ? a : null; };
+// Shown while Claude writes a summary, so it is clear which text is AI-written and which is static analysis.
+const aiPending = (id) => (ANN.get(id)?.pending ? `<div class="aipend"><span class="amark">✦</span>writing summary…</div>` : '');
 function annMark(a) {
   const ev = (a.evidence || []).map((e) => `${e.file}:${e.line} ${e.claim}`).join('\n');
   return `<span class="amark" title="Summary by ${esc(a.model || 'Claude')} from the code below. ${esc(ev)}${a.unsure ? `\nUnsure: ${esc(a.unsure)}` : ''}">✦</span>`;
@@ -1142,9 +1148,10 @@ function purposeHTML(d, lod) {
   const role = (name) => A?.inputs?.find((x) => x.name === name)?.role;
   const head = A
     ? `<div class="phead ann">${gloss(A.headline)}${annMark(A)}</div>`
+    : ANN.get(d.id)?.pending ? aiPending(d.id) + `<div class="phead">${esc(P.headline.split(' · ')[0])}</div>`
     : `<div class="phead">${esc(P.headline.split(' · ')[0])}${P.inputs[0] ? ` <span class="pin">${esc(P.inputs[0].name)}</span>${ty(P.inputs[0])}` : ''}</div>`;
   if (lod === 'gist' && A) {
-    return `<div class="purpose gist">${head}<div class="pexpl">${gloss(A.summary || A.plain || '')}</div></div>`; // tier 1: one sentence
+    return `<div class="purpose gist">${head}<div class="pexpl ai">${gloss(A.summary || A.plain || '')}</div></div>`; // tier 1: one sentence
   }
   if (lod === 'gist') {
     const names = P.steps.filter((x) => x.name).map((x) => esc(x.name));
@@ -1161,7 +1168,7 @@ function purposeHTML(d, lod) {
     const decs = P.steps.filter((x) => x.question).length;
     const ins = P.inputs.filter((x) => x.name !== 'options' || P.inputs.length === 1);
     const sec = (label, cls, items) => items.length ? `<div class="csec"><span class="clbl ${cls}">${label}</span><div>${items.slice(0, 4).map((e) => `<div class="pfx">${esc(e.text.replace(/^later: /, ''))}</div>`).join('')}${items.length > 4 ? `<div class="pfx more">+${items.length - 4}</div>` : ''}</div></div>` : '';
-    return `<div class="purpose contract">${head}${A ? `<div class="pexpl">${gloss(A.summary || A.plain || '')}</div>` : ''}
+    return `<div class="purpose contract">${head}${A ? `<div class="pexpl ai">${gloss(A.summary || A.plain || '')}</div>` : ''}
       ${ins.length ? `<div class="csec"><span class="clbl in">takes</span><div>${ins.map((x) => `<div class="pfx">${esc(x.name)}${ty(x)}${role(x.name) ? `<span class="prole"> ${esc(role(x.name))}</span>` : ''}</div>`).join('')}</div></div>` : ''}
       ${sec('changes', 'write', now)}${sec('later', 'spawn', later)}${sec('calls out', 'ext', ext)}
       ${decs ? `<div class="pfx more">${decs} decision${decs > 1 ? 's' : ''} inside</div>` : ''}</div>`;
@@ -1183,7 +1190,7 @@ function purposeHTML(d, lod) {
     return `<div class="pstep"><span class="pn">${i + 1}</span><div><div class="pname">${esc(x.name || 'then')}${async ? '<span class="pasync">later</span>' : ''}</div>${fx}</div></div>`;
   }).join('');
   const conds = '';
-  return `<div class="purpose">${head}${A ? `<div class="pexpl">${gloss(A.detail || A.explanation || '')}</div>` : ''}${al ? `<div class="paliases">${al}</div>` : ''}${conds}${rows}${P.steps.length > 5 || P.more ? `<div class="pfx more">+${P.steps.length - 5 + P.more} more steps</div>` : ''}</div>`;
+  return `<div class="purpose">${head}${A ? `<div class="pexpl ai">${gloss(A.detail || A.explanation || '')}</div>` : ''}${al ? `<div class="paliases">${al}</div>` : ''}${conds}${rows}${P.steps.length > 5 || P.more ? `<div class="pfx more">+${P.steps.length - 5 + P.more} more steps</div>` : ''}</div>`;
 }
 
 // Gist: the contract compressed to its few most consequential facts, in large type,
@@ -2465,4 +2472,4 @@ async function boot() {
   window.__ready = true;
 }
 boot().catch((e) => { console.error(e); toast(String(e.message || e)); });
-window.app = { traceFrom, S, G, fitAll, relayout, revealMethod, followValue, revealConsumers, zoomAt, onCamera, openClass, openMethod, revealWrite, revealBox, levelFor: (id) => levelFor(G.methods.get(id)), scheduleFidelity, setDetail, setScope, inspect, nodeRect: (id) => nodeRect(id), act: (el) => el.click() }; // automation / debugging
+window.app = { traceFrom, S, G, fitAll, relayout, revealMethod, followValue, revealConsumers, zoomAt, onCamera, openClass, openMethod, openModel, revealWrite, revealBox, levelFor: (id) => levelFor(G.methods.get(id)), scheduleFidelity, setDetail, setScope, inspect, nodeRect: (id) => nodeRect(id), act: (el) => el.click() }; // automation / debugging

@@ -565,3 +565,10 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; b
 .region .r-bl { font-size: .82em; font-weight: 600; color: var(--ink-3); }
 .region .r-out { padding: 0 .45em .4em 1.6em; display: flex; flex-wrap: wrap; gap: .4em; }
 .region .r-obj.mini { font-size: .92em; min-width: 0; }
+/* AI-written text: marked with ✦; a shimmer while it is being written */
+.aipend { font-family: var(--sans); font-size: .85em; color: var(--select); display: flex; align-items: center; gap: .3em; padding: .15em .5em;
+  background: linear-gradient(90deg, transparent 0%, var(--select-soft) 50%, transparent 100%); background-size: 200% 100%; animation: aishimmer 1.4s linear infinite; border-radius: .3em; }
+.aipend .amark { vertical-align: baseline; margin: 0; font-size: 1em; }
+@keyframes aishimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.ai { color: var(--ink); }
+.cabout.ai, .pexpl.ai { border-left: 2px solid var(--select-soft); padding-left: .45em; }
