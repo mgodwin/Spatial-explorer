@@ -7,3 +7,4 @@
 - Never hand-author diagrams; everything must come from the IR. Unknown operations must stay visible.
 - Record measurements, decisions and limitations in docs/RESULTS.md.
 - Flow view: `web/flow.html?repo=mastodon&m=FollowService%23call` (server/flow.js). Screenshot with `node /tmp`-style playwright scripts or `node test/flow-video.mjs out.webm` for the walkthrough.
+- Walkthroughs: `node test/review-video.mjs pr-invite|pr-strike|ui-boost out.webm`. `?pr=<sha>` = PR review mode. Routes come from `indexer/routes.rb` (static), UI words -> controller from `server/ui.js`.

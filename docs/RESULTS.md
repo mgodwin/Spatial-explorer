@@ -616,3 +616,17 @@ Limitations:
 - Name-based typing can be wrong on unusual names; such edges are marked, and unresolved calls ending in `!` stay visible on the card ("Not resolved").
 - Upstream stops after 600 methods or 14 hops (it says so). Source is read from the working tree, so a non-HEAD rev may show slightly different lines.
 - Walkthrough: `node test/flow-video.mjs out.webm` (server on :4173).
+
+## Use-case walkthroughs (Dec 17, evening)
+
+Three cold walkthroughs on Mastodon, recorded with `node test/review-video.mjs <pr-invite|pr-strike|ui-boost> out.webm`.
+
+**1. Mentioned on PR #41458 (invite uses, `?pr=048c1f099`).** What helped: the PR box shows the *behavior* diff of saving a User (counter_cache +1/−1 replaced by an after_create +1), so the point of the fix (deleting an account no longer returns the invite use) is readable before any diff line. "Created by / Destroyed by" lists who runs it. Friction found and fixed: counter_cache and Devise sign-up were invisible; `x = X.new; x.save` counted as an update; camera fit ignored the rail.
+
+**2. Mentioned on PR #41945 (moderation strikes, `?pr=db13cc1ea`).** The changed method lives in an abstract base class. Friction found and fixed: template-method dispatch left "no caller found"; then override fan-out produced wrong paths until upstream became receiver-aware (per-seed BFS with a class constraint) and local variables got typed. Now 4 real paths through two subclasses. Still missing: a data-flow answer to "where does status_ids come from?" (server/trace.js has traceValue, not wired in).
+
+**3. Start from the screen ("Boost").** New: `server/ui.js` maps words on screen → en.json key → components showing it → imported action (one more hop through thin wrappers) → API request → controller. Boost, Authorize, Mute, Block resolve to the right controller action. Limits: when the screen doesn't import the action directly we match by name (labelled "matched by name"); "Unboost" wrongly lands on the reblog request; server-rendered (Rails view) screens are not covered.
+
+**Routes are read, not guessed.** `indexer/routes.rb` walks config/routes (Prism AST, nothing executes): 664 routes on Mastodon; skipped: mount ×3, devise_for, doorkeeper, 17 verb lines with no resolvable controller. FollowService upstream went from mostly "likely" guessed paths to 0 guesses; public controller methods with no route are no longer shown as endpoints. Limit: routes come from the working tree even in PR mode.
+
+**Entry-point compression.** Upstream is a trie: at most 4 callers per node (HTTP > federation > CLI > scheduled > rake, roots first, fewest hops), then "+N more callers" and "N entry points behind this" stacks; single-child chains auto-expand. FollowService: 70 roots → 4 cards + 3 stacks on first view.
