@@ -581,3 +581,76 @@ records and their callbacks are no longer revealed as neighbour cards; error edg
 `push_bulk` counts as starting a job. Inspect now centres tall cards vertically.
 Limitations: condition wording is mechanical ("local, no public key, no keypairs?"), not domain phrasing;
 some association appends are attributed to the wrong model (MoveWorker#rewrite_follows! shows "Account new record").
+
+## More languages: Python, TypeScript, Go (Dec 17)
+
+Mark asked whether the explorer generalizes ("universal codebase grokking").
+The test: write a frontend per language that emits the *same* behavioral IR
+(same op kinds, guards, regions, ids, `rails` dialect block) and change
+nothing in the views. Server dispatch is `server/indexers.js` (language
+detected from tracked files; `repos.json` may pin `{ "path", "lang" }`).
+
+| frontend | parser / resolver | dialects |
+|---|---|---|
+| `indexer/python/index.py` | stdlib `ast` (no deps); imports + annotations + `Model.objects` chains for types | Django ORM (fields → schema, FK → belongs_to + reverse has_many, managers/querysets → READ/WRITE, `atomic()` → transaction region, `pre/post_save` receivers → callbacks), urls.py routes (follows `include()`), `request.GET/POST` inputs, responses, Celery `.delay`, `on_commit` |
+| `indexer/ts/index.mjs` | TypeScript compiler API + **type checker** (tsconfig path aliases; packages need not be installed) | sequelize-typescript (`@Table`, `@Column`, `@BelongsTo/@HasMany`, `@BeforeSave`… → callbacks), instance/static persistence, `sequelize.transaction(cb)` region, Koa/Express `router.post("x", …mw, handler)` → synthetic route methods, `XTask.schedule()` → SPAWN to `perform`, `Event.create({name})` → EMIT with subscribing processors, Prisma, raw SQL, fetch/axios/AWS/Redis/SMTP |
+| `indexer/go` | `go/parser` + `go/types` (stdlib type-checked from GOROOT source; third-party modules opaque) | `database/sql` with the SQL text parsed (verb, table, SET/INSERT columns, joins), `CREATE TABLE`/`ALTER TABLE` strings → schema, tables matched to structs by name, GORM, `mux.HandleFunc("POST /x", h)` routes, `go` → SPAWN (inline closures get a `goroutine` execution context), channel send → EMIT linked to functions that receive from a channel of the same element type, interface calls → implementations in the repo, returned non-nil `error` → THROW |
+
+### Measurements (cold index, this container, one process)
+
+| repo (lang) | files | entities | methods | ops | index | calls resolved | calls unknown | external calls | data effects | models / tables | assocs | callbacks | routes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Mastodon 80261bc (Ruby, reference) | 1541 | 1760 | 7653 | 56216 | 3.0s | 38% | 54% | 50 | 8156 | 239 / 123 | 558 | 141 | (convention) |
+| Healthchecks d46613e (Python/Django) | 230 | 467 | 752 | 7747 | 0.6s | 53% | 27% | 36 | 1518 | 12 / 12 | 21 | 0 | 132 |
+| Outline 9ec8bab (TypeScript, whole repo incl. React app) | 2048 | 1801 | 5985 | 59060 | 8.5s | 55% | 30% | 116 | 4483 | 42 / 41 | 156 | 101 | 255 |
+| Miniflux 2afb1e3 (Go) | 353 | 471 | 1527 | 17846 | 2.6s | 87% | 6% | 132 | 917 | 9 / 16 | 22 | 0 | 165 |
+
+"Calls resolved" = CALL ops with an exact in-repo target; "unknown" = CALL
+ops the frontend could not classify (stays visible, per the rules).
+Outline's server alone (`SPATIAL_TS_DIRS=server`, 619 files) indexes in ~4.5s
+with 69% of calls resolved. Indexing at a revision (PR mode) works for all
+three (`git cat-file --batch`, never touches the work tree).
+
+### What carried over unchanged
+- Every view (folders lens, method cards, the new behavior regions, contract
+  panel, lifecycle/callback panel, entry points, value tracing, diff) works on
+  all four languages with no language branches in `web/` or `server/` beyond
+  dispatch, the highlighter and a generic "declared route" entry adapter.
+- The IR's dialect slots were general enough: Sequelize decorators and Django
+  signals both land in `rails.callbacks` with Rails event names
+  (`before_save`…), so "what does this save trigger" works across ORMs.
+  Callbacks may now carry an explicit `target` (a module-level Django receiver
+  is not a model method).
+- Static typing is the biggest lever: Go (go/types) resolves 87% of calls,
+  TypeScript (checker) 55–69%, Python (imports + annotations) 53%, Ruby
+  (conventions) 38%. The untyped residue in each is mostly library receivers.
+
+### Limitations found
+- Language-specific idioms leak into "story" text: Python assigns fields one
+  by one and then saves, so the behavior view shows five "Flip saved" rows
+  for one `INSERT` (dirty writes rendered like saves). Fold dirty writes into
+  the following persist op in the renderer, not the IR.
+- Go error plumbing dominates: `if err != nil { return … }` is a DECIDE +
+  THROW pair after almost every call. Marked `err_check: true` on the DECIDE
+  so views can collapse it; not yet used.
+- Go transactions (`tx := db.Begin() … tx.Commit()`) are not lexical, so they
+  are CALLs tagged `tx: begin|commit|rollback`, not a REGION. Same for
+  Outline's route-level `transaction()` middleware (named in `middleware`).
+- Builder chains (Go `NewRequestBuilder().With…()`, TS `zod` schemas) produce
+  one CALL per link, as in Ruby.
+- Struct field access in Go is not a READ (plain memory); in Python/TS model
+  attribute access is (lazy relations are real queries).
+- Event subscribers are linked only where the subscription is declared as
+  data (Outline `applicableEvents`, Go channel element types).
+- TypeScript frontends (React) are indexed as "view" lane classes/functions;
+  JSX is walked as expressions, components are not yet a first-class concept.
+
+### Run it
+`repos.example.json` lists the corpus; clone `outline/outline`,
+`healthchecks/healthchecks`, `miniflux/v2` (as `miniflux`) beside the repo.
+Needs `python3`, `go`, and `npm install` (adds `typescript`).
+
+Screenshots: `docs/img/lang-python-healthchecks.png` (sendalerts `handle_going_down`
+as behavior regions), `docs/img/lang-typescript-outline.png` (`documentCreator`
+with the Sequelize hooks its save fires), `docs/img/lang-go-miniflux.png`
+(`RefreshFeed` in its neighborhood).
