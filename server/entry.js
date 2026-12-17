@@ -13,6 +13,13 @@ const owner = (mid) => mid.split(/[#.]/)[0];
 const snake = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase();
 const VERB = { index: 'GET', show: 'GET', new: 'GET', edit: 'GET', create: 'POST', update: 'PATCH', destroy: 'DELETE' };
 export const ADAPTERS = [
+  { // Any language: the indexer read the route/registration itself (urls.py, router.post(...), mux.HandleFunc(...))
+    name: 'declared',
+    label(idx, id) {
+      const r = idx.methods.get(id)?.route;
+      return r ? { kind: r.kind || 'http', text: r.text } : null;
+    },
+  },
   { // Rails: controller actions are routed by resource convention (not read from routes.rb)
     name: 'rails',
     label(idx, id) {

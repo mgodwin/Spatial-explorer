@@ -5,5 +5,8 @@
   "lobsters": "../corpus/lobsters",
   "sidekiq": "../corpus/sidekiq",
   "solid_queue": "../corpus/solid_queue",
-  "rack": "../corpus/rack"
+  "rack": "../corpus/rack",
+  "outline": "../corpus/outline",
+  "healthchecks": "../corpus/healthchecks",
+  "miniflux": "../corpus/miniflux"
 }

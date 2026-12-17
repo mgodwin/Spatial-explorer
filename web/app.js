@@ -13,7 +13,7 @@
 import { dedupEdges, prSeed } from './core.js';
 import { regionHTML, regionSpan } from './region.js';
 import { storyHTML, effectsHTML, fullLines, mergeStories, storyTargets, markCrossings } from './story.js';
-import { highlightLine, esc } from './highlight.js';
+import { highlightLine, langOf, esc } from './highlight.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1399,7 +1399,7 @@ async function fillSource(el, m, d) {
     const mk = r.st === 'rem' ? null : marks.get(r.n);
     const ports = mk ? `data-ports="${mk.map((o) => `op:${o.i}`).join(' ')}"` : '';
     const sym = r.st === 'add' ? '+' : r.st === 'rem' ? '−' : mk ? `<span class="mk" data-act="op" data-op="${mk.find((o) => o.target || o.k === 'SPAWN' || o.k === 'WRITE')?.i ?? mk[0].i}" title="${esc(mk.map((o) => `${o.k} ${o.label}`).join('\n'))}" style="color:var(--k-${mk[0].k.toLowerCase()})">●</span>` : '';
-    return `<div class="l ${r.st} ${hlLines.has(r.n) && r.st !== 'rem' ? 'hl' : ''}" ${ports}><span class="g">${r.st === 'rem' ? '' : r.n}</span><span class="m">${sym}</span><span>${highlightLine(r.t)}</span></div>`;
+    return `<div class="l ${r.st} ${hlLines.has(r.n) && r.st !== 'rem' ? 'hl' : ''}" ${ports}><span class="g">${r.st === 'rem' ? '' : r.n}</span><span class="m">${sym}</span><span>${highlightLine(r.t, langOf(dd.file))}</span></div>`;
   }).join('')}</div>`;
   scheduleEdges();
 }
