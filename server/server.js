@@ -341,6 +341,10 @@ async function handle(req, res) {
       const idx = await getIndex(repo, rev);
       return json(res, (q.ids || '').split(',').filter(Boolean).map((id) => idx.methodFull(id)));
     }
+    case '/api/tree': { // every indexed file, for the file tree
+      const idx = await getIndex(repo, rev);
+      return json(res, { files: Object.keys(idx.data.files).sort() });
+    }
     case '/api/file': {
       const idx = await getIndex(repo, rev);
       const ents = idx.data.entities.filter((e) => e.files.includes(q.path)).map((e) => e.id);

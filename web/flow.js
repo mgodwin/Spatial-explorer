@@ -77,7 +77,8 @@ async function focusOn(id, { keep = false } = {}) {
   S.focus = id;
   S.open = new Map(); S.level = new Map(); S.pinned = new Set(); S.upOpen = new Set(); S.upAll = new Set();
   history.replaceState(null, '', `?repo=${S.repo}&m=${encodeURIComponent(id)}${S.pr ? `&pr=${S.pr.sha.slice(0, 12)}` : ''}`);
-  document.title = `${short(id)} · Flow`;
+  document.title = `${short(id)} · Spatial`;
+  $('#fempty').hidden = true;
   const [d, up] = await Promise.all([node(id), api('flow/up', { id })]);
   if (d.error) { cardsEl.innerHTML = `<div class="fc" style="left:40px;top:40px;padding:12px">Unknown method ${esc(id)}</div>`; return; }
   S.up = up;
@@ -596,7 +597,7 @@ async function render({ center = false } = {}) {
   S.lines = { down, up };
   drawLines();
   renderRail();
-  if (center) fit();
+  if (center) { fit(); revealInTree(S.focus); } else renderTree();
   syncShared();
 }
 
@@ -1063,6 +1064,92 @@ box.addEventListener('keydown', (e) => {
 res.addEventListener('click', (e) => { const r = e.target.closest('.res'); if (!r) return; res.hidden = true; box.value = ''; pick(rows[+r.dataset.i]); });
 function pick(r) { S.railOpen = true; S.fromUI = r.type === 'ui' ? r : null; focusOn(r.id); }
 
+// ---------------------------------------------------------------- file tree
+// Folders → files → methods, like any editor's explorer. Click a method to put it in the
+// middle; files and folders that hold a card on the canvas are marked.
+const T = { files: [], open: new Set(), methods: new Map(), cur: null };
+const tlist = $('#tlist');
+async function loadTree() {
+  T.files = (await api('tree')).files || [];
+  // open the first level, and the app/ folder if there is one, so there is something to click
+  for (const f of T.files) T.open.add(f.split('/')[0]);
+  renderTree();
+}
+function treeNodes() {
+  const root = { dirs: new Map(), files: [] };
+  for (const f of T.files) {
+    const parts = f.split('/'); let n = root;
+    for (let i = 0; i < parts.length - 1; i++) { const p = parts.slice(0, i + 1).join('/'); if (!n.dirs.has(p)) n.dirs.set(p, { name: parts[i], dirs: new Map(), files: [] }); n = n.dirs.get(p); }
+    n.files.push(f);
+  }
+  return root;
+}
+const onCanvasFiles = () => new Set([...cardsEl.querySelectorAll('.fc[data-id]')].map((c) => loaded(c.dataset.id)?.file).filter(Boolean));
+const onCanvasIds = () => new Set([...cardsEl.querySelectorAll('.fc[data-id]')].map((c) => c.dataset.id));
+function renderTree() {
+  if (EMBED) return;
+  const files = onCanvasFiles(), ids = onCanvasIds();
+  const curFile = loaded(S.focus)?.file;
+  let h = '';
+  const row = (depth, cls, tw, label, attrs, title = '') => `<div class="tn ${cls}" style="padding-left:${8 + depth * 12}px" ${attrs} title="${esc(title)}"><span class="tw">${tw}</span><span class="tl">${label}</span></div>`;
+  const walk = (n, depth) => {
+    // a folder with exactly one subfolder and no files collapses into one row (app/models/concerns)
+    for (const [p, d0] of n.dirs) {
+      let d = d0, path = p, name = d.name;
+      while (!d.files.length && d.dirs.size === 1) { const [[p2, d2]] = d.dirs; path = p2; name += '/' + d2.name; d = d2; }
+      const op = T.open.has(path);
+      const has = [...files].some((f) => f.startsWith(path + '/'));
+      h += row(depth, `dir ${has ? 'on' : ''}`, op ? '▾' : '▸', esc(name), `data-dir="${esc(path)}"`);
+      if (op) walk(d, depth + 1);
+    }
+    for (const f of n.files) {
+      const op = T.open.has(f);
+      h += row(depth, `file ${files.has(f) ? 'on' : ''} ${f === curFile ? 'cur' : ''}`, op ? '▾' : '▸', esc(f.split('/').pop()), `data-file="${esc(f)}"`, f);
+      if (op) {
+        const ms = T.methods.get(f);
+        if (!ms) h += row(depth + 1, 'meth', '', '…', '');
+        else {
+          // methods under their class; the class row only when the file holds more than one
+          const owners = [...new Set(ms.map(ownerOf))];
+          for (const o of owners) {
+            const d2 = owners.length > 1 ? depth + 2 : depth + 1;
+            if (owners.length > 1) h += row(depth + 1, 'tcls', '', esc(o.split('::').pop()), '', o);
+            for (const m of ms.filter((x) => ownerOf(x) === o)) h += row(d2, `meth ${ids.has(m) ? 'on' : ''} ${m === S.focus ? 'cur' : ''}`, '', esc(m.slice(o.length)), `data-m="${esc(m)}"`, m);
+          }
+        }
+      }
+    }
+  };
+  walk(treeNodes(), 0);
+  tlist.innerHTML = h;
+}
+async function openFile(f) {
+  T.open.add(f);
+  if (!T.methods.has(f)) { T.methods.set(f, null); renderTree(); const d = await api('file', { path: f }); T.methods.set(f, d.methods || []); }
+  renderTree();
+}
+function revealInTree(id) {
+  const f = loaded(id)?.file;
+  if (!f) return;
+  const parts = f.split('/');
+  for (let i = 1; i < parts.length; i++) T.open.add(parts.slice(0, i).join('/'));
+  openFile(f).then(() => tlist.querySelector('.tn.cur')?.scrollIntoView({ block: 'nearest' }));
+}
+tlist.addEventListener('click', (e) => {
+  const t = e.target.closest('.tn'); if (!t) return;
+  if (t.dataset.dir) { const p = t.dataset.dir; T.open.has(p) ? T.open.delete(p) : T.open.add(p); renderTree(); }
+  else if (t.dataset.file) { const f = t.dataset.file; if (T.open.has(f)) { T.open.delete(f); renderTree(); } else openFile(f); }
+  else if (t.dataset.m) { S.railOpen = true; focusOn(t.dataset.m); }
+});
+// repo picker
+(async () => {
+  const sel = $('#frepo'); if (!sel) return;
+  const rs = await fetch('/api/repos').then((r) => r.json());
+  sel.innerHTML = rs.map((r) => `<option ${r.name === S.repo ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
+  sel.addEventListener('change', () => { location.href = `?repo=${encodeURIComponent(sel.value)}`; });
+})();
+loadTree();
+
 window.flow = { S, render, focusOn, centerOn, back, applyCam, fit, reveal, openSplit, closeSplit, syncShared };
 (async () => {
   if (qs.get('pr')) {
@@ -1070,5 +1157,6 @@ window.flow = { S, render, focusOn, centerOn, back, applyCam, fit, reveal, openS
     S.rev = S.pr.sha;
     S.prChanged = new Set(S.pr.changed.map((c) => c.id));
   }
-  focusOn(qs.get('m') || S.pr?.changed[0]?.id || 'FollowService#call', { keep: true });
+  const start = qs.get('m') || S.pr?.changed[0]?.id;
+  if (start) focusOn(start, { keep: true }); else $('#fempty').hidden = false;
 })();

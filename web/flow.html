@@ -2,20 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Flow · Spatial Software Explorer</title>
+<title>Spatial Software Explorer</title>
 <link rel="icon" href="favicon.svg">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="flow.css">
 </head>
 <body class="flow-page">
 <div id="fbar">
-  <a class="brand" href="./">Spatial Explorer</a>
-  <span class="fb-sep">/</span>
-  <span class="fb-title">Flow</span>
+  <span class="brand">◳ Spatial</span>
+  <select id="frepo" title="Repository"></select>
   <div class="fb-search"><input id="fsearch" placeholder="Jump to a method, route, or words on screen…  (/)" autocomplete="off"><div id="fresults" hidden></div></div>
   <span class="fb-hint">− + detail · &lt;/&gt; code · ▸ what it runs · ◎ ways in · double-click a card to center it · Esc steps back</span>
 </div>
+<aside id="tree"><div class="t-h">Files</div><div id="tlist"></div></aside>
 <aside id="rail" hidden></aside>
+<div id="fempty" hidden><h2>Pick something to look at</h2><p>Open a file on the left, or search for a method, a route, or words you see on screen.</p></div>
 <div id="stage"><div id="world"><svg id="flines"></svg><div id="fcards"></div></div></div>
 <script type="module" src="flow.js"></script>
 </body>
