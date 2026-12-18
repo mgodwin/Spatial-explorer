@@ -24,13 +24,15 @@ const S = {
   pinned: new Set(),
   upOpen: new Set(),     // trie keys expanded on the left
   upAll: new Set(),      // trie keys showing all callers, not just the top four
-  railOpen: true,
+  railOpen: !qs.get('embed'),
   kindsOff: new Set(),
   hist: [],
   cam: { x: 0, y: 0, k: 1 },
   placed: new Map(),     // key -> {x, y, w, h, side, depth}
 };
 const $ = (s) => document.querySelector(s);
+const EMBED = !!qs.get('embed'); // the right side of a split
+if (EMBED) document.body.classList.add('embed');
 const world = $('#world'), cardsEl = $('#fcards'), svg = $('#flines'), stage = $('#stage'), rail = $('#rail');
 const api = (p, params) => fetch(`/api/${p}?` + new URLSearchParams({ repo: S.repo, ...(S.rev ? { rev: S.rev } : {}), ...params })).then((r) => r.json());
 
@@ -246,7 +248,9 @@ function btns(k, { code = true, open = true, ways = true } = {}) {
     <button data-a="minus" ${l <= 0 ? 'disabled' : ''} title="Less detail">−</button>
     <button data-a="plus" ${l >= 3 ? 'disabled' : ''} title="More detail">+</button>
     ${code ? `<button data-a="code" class="${l === 3 ? 'on' : ''}" title="Show the real file">&lt;/&gt;</button>` : ''}
+    ${l === 3 && !S.rev && S.data.get(k) && !String(k).includes(':') ? `<button data-a="edit" class="${S.editing === k ? 'on' : ''}" title="Edit this file (⌘S saves)">✎</button>` : ''}
     ${open ? `<button data-a="open" class="${set?.size ? 'on' : ''}" title="Open everything it runs">▸</button>` : ''}
+    ${!String(k).includes(':') || k.startsWith('u:') ? `<button data-a="split" title="Trace this in a split (⌥-click a name does the same)">⫽</button>` : ''}
     ${ways && k !== S.focus ? `<button data-a="ways" title="Center on this and show its ways in">◎</button>` : ''}
   </div>`;
 }
@@ -267,7 +271,8 @@ function methodCard(k, side, id = k) {
   if (l >= 1) h += `<div class="fc-file">${esc(d.file)}:${d.loc[0]}${d.callers ? ` · called from ${d.callers} place${d.callers === 1 ? '' : 's'}` : ''}</div>`;
   if (side !== 'up' || k === S.focus) h += reachHTML(d.reach, { compact: l === 0 });
   if (l === 2) h += side === 'up' && k !== S.focus ? stepsUp(k, d) : stepsHTML(k, d);
-  if (l === 3) h += codeHTML(k, d.file, d.loc[0], d.loc[2], side === 'up' && k !== S.focus ? [] : d.edges);
+  if (l === 3 && S.editing === k) h += editorHTML(k, d);
+  else if (l === 3) h += codeHTML(k, d.file, d.loc[0], d.loc[2], side === 'up' && k !== S.focus ? [] : d.edges);
   if (l >= 2) h += footHTML(k, d);
   return h + '</div></div>';
 }
@@ -367,11 +372,119 @@ function codeHTML(k, file, a, b, edges = []) {
   for (let i = 0; i < L.length; i++) {
     const n = i + 1, ks = [...new Set(byLine.get(n) || [])];
     const on = ks.some((x) => set.has(x));
-    const pc = S.pr?.hunks.some((x) => x.file === file && x.added && n >= x.neu[0] && n <= x.neu[1]);
+    const pc = S.pr?.hunks.some((x) => x.file === file && x.added && n >= x.neu[0] && n <= x.neu[1]) || (S.edited?.file === file && S.edited.lines.has(n));
     h += `<div class="cl ${n >= a && n <= b ? 'in' : ''} ${pc ? 'pr' : ''} ${ks.length ? 'has' : ''} ${on ? 'open' : ''}" data-l="${n}-${n}" ${ks.length ? `data-a="row" data-keys="${esc(ks.join('|'))}"` : ''}><span class="n">${n}</span><span>${highlightLine(L[i]) || ' '}</span>${ks.length ? `<span class="mk">${on ? '●' : '▸'}</span>` : ''}</div>`;
   }
   return h + '</div>';
 }
+// ---------------------------------------------------------------- editor card
+// The most zoomed-in card is an editor on the real file. Save writes it, the server
+// re-indexes, and the canvas redraws with what the change now sets off.
+function editorHTML(k, d) {
+  if (S.edText == null) S.edText = (srcNow(d.file) || []).join('\n');
+  return `<div class="edw"><div class="edbox"><pre class="edhl" aria-hidden="true">${edHL(S.edText)}</pre><textarea class="ed" spellcheck="false" data-k="${esc(k)}" data-from="${d.loc[0]}">${esc(S.edText)}</textarea></div><div class="ed-bar"><span>${esc(d.file)} · ⌘S saves · Esc cancels</span><button data-a="save">Save</button></div></div>`;
+}
+const edHL = (t) => t.split('\n').map((l, i) => `<div><span class="n">${i + 1}</span>${highlightLine(l) || ' '}</div>`).join('') + '<div> </div>';
+function toast(html, ms = 6000) {
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.append(t); }
+  t.innerHTML = html; t.hidden = false;
+  clearTimeout(t._h); t._h = setTimeout(() => { t.hidden = true; }, ms);
+}
+const reachSet = (r) => new Set([...(r?.write || []).map((w) => `record ${w.name}`), ...(r?.job || []).map((j) => `job ${j.name}`), ...(r?.mail || []).map((m) => `email ${m.name}`), ...(r?.http ? ['HTTP'] : [])]);
+async function saveEdit() {
+  const k = S.editing; if (!k) return;
+  const d = loaded(k);
+  const before = reachSet(loaded(S.focus)?.reach), beforeN = loaded(S.focus)?.reach?.methods;
+  const oldLines = srcNow(d.file) || [];
+  const keysBefore = new Set((d.edges || []).map((e) => childKey(k, e)).filter(Boolean));
+  toast('Saving and re-indexing…', 20000);
+  const r = await fetch(`/api/flow/save?repo=${S.repo}`, { method: 'POST', body: JSON.stringify({ file: d.file, text: S.edText }) }).then((x) => x.json());
+  if (r.error) { toast(esc(r.error)); return; }
+  { // mark the lines this save changed (a plain LCS-free check: lines not in the old file, by position window)
+    const nl = S.edText.split('\n'), olds = new Map(); for (const x of oldLines) olds.set(x, (olds.get(x) || 0) + 1);
+    const ch = new Set(); nl.forEach((x, i) => { if (olds.get(x)) olds.set(x, olds.get(x) - 1); else ch.add(i + 1); });
+    S.edited = { file: d.file, lines: ch };
+  }
+  S.editing = null; S.edText = null;
+  S.data = new Map(); S.src = new Map();
+  S.up = await api('flow/up', { id: S.focus });
+  await node(S.focus);
+  for (const kk of S.placed.keys()) if (!/^(grp|blk|mail|rake|stack|more|u):/.test(kk)) await node(kk).catch(() => {});
+  // what the edit added to this card opens right away, so the change shows on the canvas
+  const nd = await node(k);
+  const added = (nd.edges || []).map((e) => childKey(k, e)).filter((x) => x && !keysBefore.has(x));
+  if (added.length) { const set = S.open.get(k) || new Set(); for (const x of added) set.add(x); S.open.set(k, set); }
+  for (const x of added) if (!x.includes(':')) await node(x).catch(() => {});
+  const placed0 = new Set(S.placed.keys());
+  await render();
+  const freshK = [...S.placed.keys()].filter((x) => !placed0.has(x)); flash(freshK); if (freshK.length) reveal([k, ...freshK]);
+  const after = reachSet(loaded(S.focus)?.reach), afterN = loaded(S.focus)?.reach?.methods;
+  const add = [...after].filter((x) => !before.has(x)), del = [...before].filter((x) => !after.has(x));
+  toast(`Saved · re-indexed in ${(r.ms / 1000).toFixed(1)} s. ${short(S.focus)} now ${add.length || del.length ? `${add.map((x) => `<b class="add">+ ${esc(x)}</b>`).join(' ')} ${del.map((x) => `<b class="del">− ${esc(x)}</b>`).join(' ')}` : 'sets off the same records, jobs and email'}${afterN !== beforeN ? ` · ${beforeN} → ${afterN} methods` : ''}.`, 9000);
+}
+cardsEl.addEventListener('input', (e) => {
+  if (!e.target.classList.contains('ed')) return;
+  S.edText = e.target.value;
+  const hl = e.target.previousElementSibling; hl.innerHTML = edHL(S.edText); hl.scrollTop = e.target.scrollTop; hl.scrollLeft = e.target.scrollLeft;
+});
+cardsEl.addEventListener('scroll', (e) => { if (e.target.classList?.contains('ed')) { const hl = e.target.previousElementSibling; hl.scrollTop = e.target.scrollTop; hl.scrollLeft = e.target.scrollLeft; } }, true);
+cardsEl.addEventListener('keydown', (e) => {
+  if (!e.target.classList?.contains('ed')) return;
+  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); saveEdit(); }
+  if (e.key === 'Escape') { e.stopPropagation(); S.editing = null; S.edText = null; render(); }
+  if (e.key === 'Tab') { e.preventDefault(); const t = e.target, a = t.selectionStart; t.setRangeText('  ', a, t.selectionEnd, 'end'); S.edText = t.value; }
+});
+// ⌘-click a name in code view: open the one thing that name calls (go to definition)
+function wordAt(x, y) {
+  const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+  const n = r?.startContainer; if (!n || n.nodeType !== 3) return null;
+  const t = n.textContent; let a = r.startOffset, b = a;
+  while (a > 0 && /[\w?!]/.test(t[a - 1])) a--;
+  while (b < t.length && /[\w?!]/.test(t[b])) b++;
+  return t.slice(a, b) || null;
+}
+// ---------------------------------------------------------------- split
+// A second trace beside this one. Cards that appear in both get a matching marker, and
+// hovering one lights up the other: that's where the two questions meet.
+function openSplit(id) {
+  if (EMBED) return parent.flow?.openSplit(id);
+  let sp = document.getElementById('split');
+  const src = `flow.html?repo=${S.repo}&m=${encodeURIComponent(id)}&embed=1${S.rev ? `&rev=${S.rev}` : ''}${S.pr ? `&pr=${S.pr.sha.slice(0, 12)}` : ''}`;
+  if (!sp) {
+    sp = document.createElement('div'); sp.id = 'split';
+    sp.innerHTML = `<div class="sp-h"><span>Second trace</span><button title="Close the split">×</button></div><iframe></iframe>`;
+    sp.querySelector('button').onclick = closeSplit;
+    document.body.append(sp);
+    document.body.classList.add('split-open');
+    S.railOpen = false; renderRail(); // room for two traces
+  }
+  sp.querySelector('iframe').src = src;
+  requestAnimationFrame(() => requestAnimationFrame(() => fit()));
+}
+function closeSplit() { document.getElementById('split')?.remove(); document.body.classList.remove('split-open'); syncShared(); fit(); }
+const idsOnCanvas = (doc) => new Set([...doc.querySelectorAll('#fcards .fc[data-id]')].map((c) => c.dataset.id));
+function syncShared() {
+  const host = EMBED ? parent : window;
+  const other = EMBED ? parent.document : document.querySelector('#split iframe')?.contentDocument;
+  const mark = (doc, shared) => doc.querySelectorAll('#fcards .fc[data-id]').forEach((c) => c.classList.toggle('shared', shared.has(c.dataset.id)));
+  if (!other || !other.querySelector('#fcards')) { mark(document, new Set()); return; }
+  const a = idsOnCanvas(document), b = idsOnCanvas(other);
+  const shared = new Set([...a].filter((x) => b.has(x)));
+  mark(document, shared); mark(other, shared);
+  void host;
+}
+cardsEl.addEventListener('mouseover', (e) => {
+  const c = e.target.closest('.fc.shared'); if (!c) return;
+  const other = EMBED ? parent.document : document.querySelector('#split iframe')?.contentDocument;
+  other?.querySelectorAll('.fc.twin').forEach((x) => x.classList.remove('twin'));
+  other?.querySelectorAll(`#fcards .fc[data-id="${CSS.escape(c.dataset.id)}"]`).forEach((x) => x.classList.add('twin'));
+});
+cardsEl.addEventListener('mouseout', (e) => {
+  if (!e.target.closest('.fc.shared')) return;
+  const other = EMBED ? parent.document : document.querySelector('#split iframe')?.contentDocument;
+  other?.querySelectorAll('.fc.twin').forEach((x) => x.classList.remove('twin'));
+});
 function groupCard(k) {
   const [, parent, at, model] = /^grp:(.+):(\d+):(.+)$/.exec(k);
   const es = edgesOf(k);
@@ -460,13 +573,16 @@ async function render({ center = false } = {}) {
   // keep code windows scrolled to their method
   for (const c of cardsEl.querySelectorAll('.code[data-from]')) {
     const st = S.scroll?.get(c.closest('.fc').dataset.k);
-    const row = c.querySelector(`[data-l="${c.dataset.from}-${c.dataset.from}"]`);
-    c.scrollTop = st ?? Math.max(0, (row?.offsetTop || 0) - 40);
+    const ed = S.edited && !S.edited.shown && c.querySelector('.cl.pr');
+    const row = ed || c.querySelector(`[data-l="${c.dataset.from}-${c.dataset.from}"]`);
+    c.scrollTop = ed ? Math.max(0, ed.offsetTop - 60) : st ?? Math.max(0, (row?.offsetTop || 0) - 40);
+    if (ed) S.edited.shown = true;
   }
   S.lines = { down, up };
   drawLines();
   renderRail();
   if (center) fit();
+  syncShared();
 }
 
 function anchor(cardKey, line, sideRight = true, rowKey = null) {
@@ -550,7 +666,7 @@ function fit() {
   for (const c of cardsEl.children) { const x = c.offsetLeft, y = c.offsetTop; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + c.offsetWidth); y1 = Math.max(y1, y + c.offsetHeight); }
   const r0 = stage.getBoundingClientRect();
   // the rail covers the left of the stage: fit into what is visible
-  const L = rail && getComputedStyle(rail).display !== 'none' ? rail.getBoundingClientRect().width : 0;
+  const L = 0; // the stage already starts right of the rail
   const r = { width: r0.width - L, height: r0.height };
   S.cam.k = Math.max(0.78, Math.min(1, (r.width - 80) / (x1 - x0), (r.height - 80) / (y1 - y0)));
   const p = S.placed.get(S.focus);
@@ -571,7 +687,7 @@ stage.addEventListener('pointerdown', (e) => {
 stage.addEventListener('pointermove', (e) => { if (!drag) return; S.cam.x = drag.cx + e.clientX - drag.x; S.cam.y = drag.cy + e.clientY - drag.y; applyCam(); });
 stage.addEventListener('pointerup', () => { drag = null; stage.classList.remove('drag'); });
 stage.addEventListener('wheel', (e) => {
-  const sc = e.target.closest('.code');
+  const sc = e.target.closest('.code, textarea.ed');
   if (sc && !e.ctrlKey && !e.metaKey && sc.scrollHeight > sc.clientHeight) return; // scroll the file, not the canvas
   e.preventDefault();
   if (e.ctrlKey || e.metaKey) {
@@ -594,7 +710,42 @@ cardsEl.addEventListener('click', async (e) => {
   const card = e.target.closest('.fc');
   if (!t || !card) return;
   const k = card.dataset.k, a = t.dataset.a;
-  if (a === 'name' || a === 'scroll') return;
+  if (a === 'split' || (e.altKey && card.dataset.id)) { e.preventDefault(); return openSplit(card.dataset.id || idOfKey(k)); }
+  if (a === 'name') return;
+  if ((e.metaKey || e.ctrlKey) && t.closest('.code')) {
+    const w = wordAt(e.clientX, e.clientY), line = e.target.closest('.cl');
+    const ks = (line?.dataset.keys || '').split('|').filter(Boolean);
+    const hit = ks.find((x) => !x.includes(':') && nameOf(x) === w) || ks.find((x) => x.includes(w || '\u0000'));
+    if (!hit) { toast(w ? `<code>${esc(w)}</code> isn’t a call into your code on this line.` : 'Nothing to open here.', 3000); return; }
+    // same file: it's already in this window, so jump in place and leave a way back
+    const hd = !hit.includes(':') ? await node(hit) : null;
+    const codeEl = t.closest('.code');
+    if (hd && !hd.error && hd.file === loaded(card.dataset.id || k)?.file && codeEl) {
+      const from = +line.querySelector('.n').textContent;
+      const target = codeEl.querySelector(`[data-l="${hd.loc[0]}-${hd.loc[0]}"]`);
+      codeEl.querySelectorAll('.cl.jump').forEach((x) => x.classList.remove('jump'));
+      if (target) { codeEl.scrollTo({ top: target.offsetTop - 30, behavior: 'smooth' }); target.classList.add('jump'); }
+      card.querySelector('.backpill')?.remove();
+      const pill = document.createElement('button'); pill.className = 'backpill'; pill.textContent = `← back to line ${from}`;
+      pill.onclick = (ev) => { ev.stopPropagation(); const r = codeEl.querySelector(`[data-l="${from}-${from}"]`); codeEl.scrollTo({ top: (r?.offsetTop || 0) - 60, behavior: 'smooth' }); pill.remove(); };
+      codeEl.parentElement.insertBefore(pill, codeEl);
+      return;
+    }
+    remember();
+    const set = S.open.get(k) || new Set(); set.add(hit); S.open.set(k, set);
+    const before = new Set(S.placed.keys()); await render();
+    const fresh = [...S.placed.keys()].filter((x) => !before.has(x)); flash(fresh); reveal([k, ...fresh]);
+    return;
+  }
+  if (a === 'scroll') return;
+  if (a === 'save') return saveEdit();
+  if (a === 'edit') {
+    S.editing = S.editing === k ? null : k; S.edText = null;
+    if (S.editing) await source(loaded(k).file);
+    await render(); reveal([k]);
+    if (S.editing) { const ta = cardsEl.querySelector('textarea.ed'); if (ta) { const lh = parseFloat(getComputedStyle(ta).lineHeight) || 16; ta.scrollTop = (+ta.dataset.from - 4) * lh; ta.previousElementSibling.scrollTop = ta.scrollTop; ta.focus(); } }
+    return;
+  }
   remember();
   if (a === 'expand') {
     const pk = k.slice(k.indexOf(':') + 1);
@@ -761,7 +912,7 @@ box.addEventListener('keydown', (e) => {
 res.addEventListener('click', (e) => { const r = e.target.closest('.res'); if (!r) return; res.hidden = true; box.value = ''; pick(rows[+r.dataset.i]); });
 function pick(r) { S.railOpen = true; S.fromUI = r.type === 'ui' ? r : null; focusOn(r.id); }
 
-window.flow = { S, render, focusOn, centerOn, back, applyCam, fit, reveal };
+window.flow = { S, render, focusOn, centerOn, back, applyCam, fit, reveal, openSplit, closeSplit, syncShared };
 (async () => {
   if (qs.get('pr')) {
     S.pr = await fetch(`/api/flow/pr?repo=${S.repo}&sha=${encodeURIComponent(qs.get('pr'))}`).then((r) => r.json());

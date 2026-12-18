@@ -61,11 +61,23 @@ async function resolveRev(repo, rev) {
   return (await git(repo, 'rev-parse', rev)).trim();
 }
 
+const wtSeen = {};
 async function getIndex(repo, rev) {
   if (!REPOS[repo]) Object.assign(REPOS, loadRepos()); // pick up repos cloned after start
   if (!REPOS[repo]) throw new Error(`unknown repo ${repo}: add it to repos.json (paths are relative to ${ROOT})`);
   const sha = await resolveRev(repo, rev);
   const key = `${repo}@${sha}`;
+  if (sha === 'WORKTREE' && indexes.has(key)) {
+    // files edited outside the app: re-index when the working tree changed (checked at most every 2 s)
+    const w = (wtSeen[repo] ||= { at: 0, sig: null });
+    if (Date.now() - w.at > 2000) {
+      w.at = Date.now();
+      const st = await git(repo, 'status', '--porcelain').catch(() => '');
+      const sig = hash(st + st.split('\n').map((l) => l.slice(3).trim()).filter(Boolean).map((f) => { try { return fs.statSync(path.join(REPOS[repo], f)).mtimeMs; } catch { return 0; } }).join(','));
+      if (w.sig !== null && sig !== w.sig) indexes.delete(key);
+      w.sig = sig;
+    }
+  }
   if (!indexes.has(key)) indexes.set(key, buildIndex(repo, sha).catch((e) => { indexes.delete(key); throw e; }));
   return indexes.get(key);
 }
@@ -417,6 +429,23 @@ async function handle(req, res) {
         if (!q.field || uses.length) out.push({ from: c.from, op: c.op, uses });
       }
       return json(res, out);
+    }
+    case '/api/flow/save': {
+      // the editor card: write one file in the working tree, then drop the working-tree
+      // index so the next request re-indexes (about 4 s on Mastodon)
+      if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+      let body = '';
+      for await (const ch of req) { body += ch; if (body.length > 5e6) throw new Error('too large'); }
+      const { file, text } = JSON.parse(body);
+      const root = path.resolve(REPOS[repo]);
+      const abs = path.resolve(root, file);
+      if (!abs.startsWith(root + path.sep) || !/\.rb$/.test(abs) || !fs.existsSync(abs)) return json(res, { error: 'can only edit existing .rb files in the repo' });
+      fs.writeFileSync(abs, text);
+      wtSeen[repo] = { at: Date.now(), sig: null }; // our own write: don't count it as an outside edit
+      for (const k of [...indexes.keys()]) if (k === `${repo}@WORKTREE`) indexes.delete(k);
+      const t0 = Date.now();
+      await getIndex(repo, undefined);
+      return json(res, { ok: true, ms: Date.now() - t0 });
     }
     case '/api/source': {
       const sha = await resolveRev(repo, rev);

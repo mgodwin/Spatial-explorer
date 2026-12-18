@@ -10,7 +10,7 @@ const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: W, height: H }, recordVideo: { dir: '/tmp/vid', size: { width: W, height: H } } });
 const p = await ctx.newPage();
 p.on('pageerror', (e) => console.log('pageerror', e.message));
-const URLS = { 'pr-invite': 'pr=048c1f099', 'pr-strike': 'pr=db13cc1ea', 'ui-boost': 'm=FollowService%23call' };
+const URLS = { editor: 'm=FollowService%23call', 'pr-invite': 'pr=048c1f099', 'pr-strike': 'pr=db13cc1ea', 'ui-boost': 'm=FollowService%23call' };
 await p.goto(`http://localhost:4173/flow.html?repo=mastodon&${URLS[scene]}`);
 await p.addStyleTag({ content: '#fakecur{position:fixed;z-index:99;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:rgba(13,153,255,.35);border:2px solid #0d99ff;pointer-events:none;transition:transform .1s} #fakecur.down{transform:scale(.7)} #caption{position:fixed;z-index:98;left:50%;bottom:22px;transform:translateX(-50%);background:#1b1b1f;color:#fff;font:500 15px Inter,sans-serif;padding:9px 16px;border-radius:9px;box-shadow:0 8px 30px rgba(0,0,0,.25);max-width:900px;text-align:center}' });
 await p.evaluate(() => { const c = document.createElement('div'); c.id = 'fakecur'; document.body.append(c); const t = document.createElement('div'); t.id = 'caption'; t.hidden = true; document.body.append(t); addEventListener('mousemove', (e) => { c.style.left = e.clientX + 'px'; c.style.top = e.clientY + 'px'; }); addEventListener('mousedown', () => c.classList.add('down')); addEventListener('mouseup', () => c.classList.remove('down')); });
@@ -58,6 +58,27 @@ if (scene === 'pr-invite') {
   await point('.fc.focus .st:has-text("each kind")', 4000);
   await say('That is exactly what the PR is about: status_ids differs by subclass. Flip to code, changed lines are green.');
   await click('.fc.focus [data-a="code"]', { pause: 4600 });
+} else if (scene === 'editor') {
+  await say('The most zoomed-in card is an editor. </> shows the real file…');
+  await click('.fc.focus [data-a="code"]', { pause: 1800 });
+  await say('…and ✎ makes it editable, right on the canvas.');
+  await click('.fc.focus [data-a="edit"]', { pause: 1500 });
+  await p.evaluate(() => { const ta = document.querySelector('textarea.ed'); const i = ta.value.indexOf('    @options        ='); ta.focus(); ta.setSelectionRange(i, i); });
+  await say('Add one line: start a background job.');
+  await p.keyboard.type('    BootstrapTimelineWorker.perform_async(@source_account.id)\n', { delay: 28 });
+  await wait(600);
+  await say('⌘S saves. The repo is re-indexed and the canvas shows what the change now sets off.');
+  await p.keyboard.down('Meta'); await p.keyboard.press('s'); await p.keyboard.up('Meta');
+  await wait(8500);
+  await say('A new job card, on a dashed “later” line from the new line, which is marked green.');
+  await wait(4200);
+  await say('⌘-click a call. In the same file it jumps in place, with a way back.');
+  { const bb = await p.evaluate(() => { const row = [...document.querySelectorAll('.fc.focus .code .cl')].find((r) => /^\s*request_follow!/.test(r.textContent.replace(/^\d+/, ''))); row.scrollIntoView({ block: 'center' }); const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const i = n.textContent.indexOf('request_follow'); if (i >= 0) { const r = document.createRange(); r.setStart(n, i + 3); r.setEnd(n, i + 4); const b = r.getBoundingClientRect(); return [b.x, b.y + b.height / 2]; } } return null; });
+    await moveTo(bb[0] + 2, bb[1]); await wait(500); await p.keyboard.down('Meta'); await p.mouse.click(bb[0] + 2, bb[1]); await p.keyboard.up('Meta'); await wait(3000); }
+  await click('.backpill', { pause: 2000 });
+  await say('⫽ starts a second trace beside this one. Cards in both traces are marked.');
+  await click('.fc[data-k="FollowService#direct_follow!"] [data-a="split"]', { hover: '.fc[data-k="FollowService#direct_follow!"]', pause: 6500 });
+  await say('');
 } else {
   await say('Starting from the UI: I see a “Boost” button and want to know what it really does.');
   await wait(3000);

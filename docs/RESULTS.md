@@ -630,3 +630,13 @@ Three cold walkthroughs on Mastodon, recorded with `node test/review-video.mjs <
 **Routes are read, not guessed.** `indexer/routes.rb` walks config/routes (Prism AST, nothing executes): 664 routes on Mastodon; skipped: mount ×3, devise_for, doorkeeper, 17 verb lines with no resolvable controller. FollowService upstream went from mostly "likely" guessed paths to 0 guesses; public controller methods with no route are no longer shown as endpoints. Limit: routes come from the working tree even in PR mode.
 
 **Entry-point compression.** Upstream is a trie: at most 4 callers per node (HTTP > federation > CLI > scheduled > rake, roots first, fewest hops), then "+N more callers" and "N entry points behind this" stacks; single-child chains auto-expand. FollowService: 70 roots → 4 cards + 3 stacks on first view.
+
+## Editor card and split (Dec 17, late)
+
+Model agreed with Mark: a card is code; a line = "this line calls code that lives elsewhere" (direct, callbacks via save, jobs later); left = who uses it back to the roots, right = what it uses. The editor is the most zoomed-in card.
+
+- ✎ on a code view edits the real file in place (highlighted overlay on a textarea; no autocomplete). ⌘S → `POST /api/flow/save` writes the file (existing .rb inside the repo only) and re-indexes: 4.0–4.8 s on Mastodon (full re-index; per-file incremental indexing is the next speedup). The canvas redraws, new edges from the edited card open and flash, changed lines are green, and a toast diffs what the focus sets off (e.g. "+ job BootstrapTimelineWorker · 233 → 245 methods").
+- Edits made outside the app are noticed: the working-tree index is re-checked (git status + mtimes) at most every 2 s.
+- ⌘-click a name in code view: another file → its card opens to the right from that line; same file → scroll in place with "← back to line N". If a line dispatches to several subclasses, ⌘-click picks the one whose name matches.
+- ⫽ (or ⌥-click) opens a second trace in a split (iframe of the same page). Cards on both sides get an "in both" marker; hovering one lights its twin. Opening a split hides the rail for room.
+- Recorded: `node test/review-video.mjs editor out.webm` (edits mastodon/app/services/follow_service.rb; revert with git checkout afterwards).
