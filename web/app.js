@@ -827,6 +827,22 @@ stage.addEventListener('wheel', (e) => {
   } else { S.cam.x -= e.deltaX; S.cam.y -= e.deltaY; }
   applyCam();
 }, { passive: false });
+// ⌘+ / ⌘− / ⌘0 zoom the canvas, not the page (capture phase, so it works inside the editor too)
+function zoomBy(f) {
+  const r = stage.getBoundingClientRect(), mx = r.width / 2, my = r.height / 2;
+  const k2 = Math.min(2.5, Math.max(0.15, S.cam.k * f));
+  S.cam.x = mx - (mx - S.cam.x) * (k2 / S.cam.k); S.cam.y = my - (my - S.cam.y) * (k2 / S.cam.k); S.cam.k = k2;
+  applyCam(); drawLines();
+}
+window.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+  const k = e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+' || e.key === '=' ? 'in'
+    : e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-' || e.key === '_' ? 'out'
+    : e.code === 'Digit0' || e.code === 'Numpad0' || e.key === '0' ? 'reset' : null;
+  if (!k) return;
+  e.preventDefault(); e.stopPropagation();
+  if (k === 'reset') zoomBy(1 / S.cam.k); else zoomBy(k === 'in' ? 1.2 : 1 / 1.2);
+}, true);
 cardsEl.addEventListener('scroll', (e) => {
   if (!e.target.classList?.contains('code')) return;
   (S.scroll ||= new Map()).set(e.target.closest('.fc').dataset.k, e.target.scrollTop);
