@@ -639,7 +639,7 @@ export function flowIndex(idx, repoRoot) {
   const writesAt = new Map();
   for (const ev of colEvents) if (ev.kind === 'write') { const k = `${ev.mid}|${ev.line}`; if (!writesAt.has(k)) writesAt.set(k, new Set()); writesAt.get(k).add(ev.col); }
   const columns = { byCol, tables, tableOf, colsOf, writesAt, fks, modelOfTable, count: colEvents.length };
-  idx._flow = { out, inn, typeOfExpr, rake, impliedFor, stats: { resolved, unresolved, choices, ms: Date.now() - t0 }, read, macroDefs, routes: routesFor(repoRoot), columns, assocHooks, assocTarget: (model, name) => { for (const a of [model, ...idx.ancestors(model)]) { const as = (idx.entities.get(a)?.rails?.associations || []).find((x) => x.name === name); if (as) { const c = as.class_name || camel(name.replace(/s$/, '').replace(/ie$/, 'y')); return models.has(c) ? c : constRes(c, model) || c; } } return null; } };
+  idx._flow = { root: repoRoot, out, inn, typeOfExpr, rake, impliedFor, stats: { resolved, unresolved, choices, ms: Date.now() - t0 }, read, macroDefs, routes: routesFor(repoRoot), columns, assocHooks, assocTarget: (model, name) => { for (const a of [model, ...idx.ancestors(model)]) { const as = (idx.entities.get(a)?.rails?.associations || []).find((x) => x.name === name); if (as) { const c = as.class_name || camel(name.replace(/s$/, '').replace(/ie$/, 'y')); return models.has(c) ? c : constRes(c, model) || c; } } return null; } };
   console.log(`flow index: ${overrides} override edges, ${choices} choice calls, ${colEvents.length} column uses, ${resolved} calls typed, ${rake.length} rake call sites, ${Date.now() - t0}ms`);
   return idx._flow;
 }
@@ -691,11 +691,35 @@ export function rootLabel(idx, id, hasCallers) {
     const p = base + (member ? '/:id' : '') + (VERB[act] ? (act === 'new' || act === 'edit' ? `/${act}` : '') : `/${act}`);
     return { kind: 'http', text: `${VERB[act] || 'POST'} ${p}`, api: /^\/api\//.test(p), convention: true };
   }
+  const sch = act === 'perform' && schedules(idx).get(cls);
+  if (sch) return { kind: 'scheduled', text: `${sch.when}: ${cls.split('::').pop().replace(/Scheduler$/, '')}`, routed: sch.at };
   if (/^Scheduler::/.test(cls) && act === 'perform') return { kind: 'scheduled', text: `scheduled: ${cls.split('::').pop().replace(/Scheduler$/, '')}` };
   if (e?.lane === 'job' && act === 'perform' && !hasCallers) return { kind: 'job', text: `${cls.split('::').pop()} (enqueued by name elsewhere)`, weak: true };
   if (e?.lane === 'view') return { kind: 'view', text: 'from templates', weak: true };
   if (e?.lane === 'mail') return { kind: 'mail', text: 'mailer', weak: true };
   return null;
+}
+
+// Recurring jobs from config: sidekiq-scheduler (config/sidekiq.yml), sidekiq-cron (config/schedule.yml),
+// Solid Queue (config/recurring.yml) and whenever (config/schedule.rb: runner "X.perform_async").
+function schedules(idx) {
+  if (idx._sched) return idx._sched;
+  const out = new Map();
+  const root = idx._flow?.root || idx.root;
+  const read = (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8').split('\n'); } catch { return []; } };
+  const human = (v) => { v = v.replace(/['"\[\]]/g, '').split(',')[0].trim(); const m = /^(\d+)([smhd])$/.exec(v); if (/^0 \* \* \* \*$/.test(v)) return 'hourly'; if (/^\d+ (minute|hour|day|second)s?$/.test(v)) return `every ${v}`; return m ? `every ${m[1]}${{ s: ' s', m: ' min', h: ' h', d: ' days' }[m[2]]}` : /<%|^\S+ \S+ \* \* \*$/.test(v) ? 'daily (cron)' : `cron ${v}`; };
+  for (const f of ['config/sidekiq.yml', 'config/schedule.yml', 'config/recurring.yml', 'config/sidekiq_cron.yml']) {
+    const L = read(f); let when = null, whenLine = 0;
+    L.forEach((l, i) => {
+      const w = /^\s*(every|cron|schedule|interval):\s*(.+)$/.exec(l); if (w) { when = human(w[2]); whenLine = i + 1; }
+      const c = /^\s*class:\s*['"]?([\w:]+)/.exec(l);
+      if (c) { out.set(c[1], { when: when || 'scheduled', at: `${f}:${i + 1}` }); when = null; }
+    });
+  }
+  const W = read('config/schedule.rb'); let ev = null;
+  W.forEach((l, i) => { const e = /^\s*every\s+(.+?)\s+do/.exec(l); if (e) ev = e[1].replace(/:at\s*=>|at:/, 'at').replace(/['"]/g, ''); const r = /(runner|rake)\s+['"]([\w:]+)\.(perform_async|perform_later|new)/.exec(l); if (r) out.set(r[2], { when: `every ${ev || '?'}`, at: `config/schedule.rb:${i + 1}` }); });
+  idx._sched = out;
+  return out;
 }
 
 export function upstream(idx, repoRoot, mid, { maxNodes = 900, maxDepth = 14 } = {}) {
