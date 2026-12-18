@@ -252,7 +252,7 @@ function sigHTML(id, d, l = 1) {
   if (id.startsWith('col:')) { const [t, c] = id.slice(4).split('.'); return `<span class="ow">column on ${esc(t)}${d?.column?.models?.length ? ` · ${esc(d.column.models.join(', '))}` : ''}</span><span class="mn"><b>${esc(c)}</b></span>`; }
   const own = ownerOf(id), sep = id.slice(own.length, own.length + 1);
   const params = l >= 1 ? (d?.sig || '').replace(/^[^(]*/, '') : (d?.sig || '').includes('(') ? '(…)' : '';
-  return `<span class="ow">${esc(own)}${sep === '.' ? ' (class method)' : ''}</span><span class="mn"><b>${esc(nameOf(id))}</b><span class="ar">${esc(params).replace(/\[([^\]]+)\]/g, '<span class="opt">[$1]</span>')}</span></span>`;
+  return `<span class="ow">${esc(own)}${sep === '.' ? ' (class method)' : ''}</span><span class="mn"><b>${esc(nameOf(id)).replace(/_/g, '_<wbr>')}</b><span class="ar">${esc(params).replace(/\[([^\]]+)\]/g, '<span class="opt">[$1]</span>')}</span></span>`;
 }
 function btns(k, { code = true, open = true, ways = true } = {}) {
   const l = lvl(k);
