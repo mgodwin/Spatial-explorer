@@ -341,7 +341,9 @@ module Spatial
         if %i[included class_methods concerning with_options].include?(node.name)
           # `with_options class_name: 'Mute' do has_many ... end` applies its options inside
           (@with_opts ||= []).push((@with_opts.last || {}).merge(node.name == :with_options ? kwargs(node) : {}))
+          @singleton_ctx.push(node.name == :class_methods) # concern `class_methods do` defines class methods
           node.block&.body&.compact_child_nodes&.each { |c| visit(c) }
+          @singleton_ctx.pop
           @with_opts.pop
         end
       when Prism::StatementsNode
@@ -483,7 +485,9 @@ module Spatial
         MethodCompiler.new(@index, m, self, singleton).compile(node) if m && m[:loc][0] == node.location.start_line
       when Prism::CallNode
         if node.block && %i[included class_methods concerning with_options].include?(node.name)
+          @singleton_ctx.push(node.name == :class_methods)
           node.block.body&.compact_child_nodes&.each { |c| walk_decl(c) }
+          @singleton_ctx.pop
         end
       else
         node.compact_child_nodes.each { |c| walk_decl(c) } if node.is_a?(Prism::StatementsNode) || node.is_a?(Prism::ProgramNode) || node.is_a?(Prism::BeginNode)

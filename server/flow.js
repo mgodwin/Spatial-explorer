@@ -244,7 +244,7 @@ export function flowIndex(idx, repoRoot) {
       const cls = isClass(head) ? head : null;
       if (!cls) return null;
       const nx = parts[1];
-      if (nx && (ONE.has(nx) || nx === 'new')) { cur = { type: cls, many: false }; i = 2; }
+      if (nx && (ONE.has(nx) || nx === 'new' || (nx === 'instance' && !idx.findMethod(cls, 'instance', true)))) { cur = { type: cls, many: false }; i = 2; } // X.instance: Ruby's Singleton
       else if (nx && QUERY.has(nx) && models.has(cls)) { cur = { type: cls, many: true }; i = 2; }
       else return null;
     } else if (head === 'self') cur = { type: m.owner, many: false };
@@ -829,6 +829,8 @@ export function reach(idx, repoRoot, mid, { maxNodes = 400 } = {}) {
 const IRREVERSIBLE = new Set(['job', 'mail', 'http', 'redis', 'broadcast', 'search', 'file']);
 // Reads (get, exists?, pfcount) and client setup (Redis.new, HTTP.use) can't leak out of a rollback.
 const MUTATES = { redis: /\.(set|setex|incr|incrby|decr|del|unlink|expire|publish|pfadd|sadd|srem|zadd|zrem|zincrby|lpush|rpush|lpop|rpop|ltrim|hset|hdel|hincrby|mset|getdel|multi|pipelined)\b/, http: /\.(get|post|put|patch|delete|perform|request)\b|Request\.new/ };
+// "what it changes" leaves out pure reads and client setup
+const readOnly = (fx, name = '') => (fx === 'redis' && !MUTATES.redis.test(name)) || (fx === 'cache' && /\.(read|read_multi|exist\?)\b/.test(name));
 const mutates = (fx, name) => !MUTATES[fx] || MUTATES[fx].test(name || '');
 const TX_EVENTS = /^(before|after|around)_(save|create|update|destroy|validation)$|^validat/;
 export function effects(idx, repoRoot, mid, { maxNodes = 500 } = {}) {
@@ -859,7 +861,10 @@ export function effects(idx, repoRoot, mid, { maxNodes = 500 } = {}) {
           add(`db:${e.model}:${op}:${id}:${e.line}`, { type: 'db', model: e.model, table: F.columns.tableOf(e.model), op, persist: e.persist, columns: [...new Set(cols)], ...base });
           if (op === 'destroy') add(`cascade:${e.model}`, { type: 'cascade', model: e.model, chain: cascade(F, e.model), ...base });
         }
-        if (e.kind === 'effect') add(`${e.fx}:${id}`, { type: e.fx, name: e.label, ...base, escapes: tx && !maybe && IRREVERSIBLE.has(e.fx) && mutates(e.fx, e.label) });
+        if (e.kind === 'effect' && !readOnly(e.fx, e.label)) {
+          const name = e.fx === 'http' && /HTTP\.(use|headers|timeout|via|follow|persistent)\b/.test(e.label) ? `HTTP request (through ${ownerOf(id).split('::').pop()})` : e.fx === 'cache' && /\.fetch\b/.test(e.label) ? 'Rails.cache.fetch (fills on a miss)' : e.label;
+          add(`${e.fx}:${id}`, { type: e.fx, name, ...base, escapes: tx && !maybe && IRREVERSIBLE.has(e.fx) && (mutates(e.fx, e.label) || e.fx === 'http') });
+        }
         if (e.kind === 'later') add(`job:${e.to || e.cls}`, { type: e.mail ? 'mail' : 'job', name: e.mail ? (e.to || e.cls) : ownerOf(e.to), ...base, later: st.later, escapes: tx && !maybe && !st.later });
         if (e.to && !seen.has(e.to)) { seen.set(e.to, { later, maybe, tx: tx || (e.kind === 'implied' && TX_EVENTS.test(e.event || '')), parent: id, line: e.line }); next.push(e.to); }
       }
