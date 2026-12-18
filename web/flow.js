@@ -89,13 +89,22 @@ async function focusOn(id, { keep = false } = {}) {
 }
 
 // open every child of a method card: calls (not tiny checks), save groups, jobs
+// A hidden choice: which code runs is decided at runtime. Say what decides it, on the line.
+function choiceNote(es) {
+  const cs = es.filter((e) => e.conf === 'choice');
+  if (!cs.length) return '';
+  const c = cs[0].choice, n = new Set(cs.map((e) => e.to)).size;
+  const what = c.how === 'case' ? 'picked by type' : c.how === 'send' ? 'method name built at runtime' : 'strategy';
+  const adapters = cs.every((e) => (loaded(e.to)?.reach || e.reach)?.http || (loaded(e.to)?.reach || e.reach)?.httpLater);
+  return `<span class="choice" title="${esc(cs.map((e) => short(e.to)).join('\n'))}"><b>one of ${n}</b> · ${what}, chosen by <code>${esc(c.cond)}</code> <span class="src">${esc((c.file || '').split('/').pop())}:${c.line}</span>${adapters ? ' · each wraps an external API (adapter)' : ''}</span>`;
+}
 function openAll(key, d) {
   const set = S.open.get(key) || new Set();
   for (const e of d.edges) {
     const k = childKey(key, e);
     if (!k) continue;
     if (e.kind === 'call' && isCheck(e)) continue;
-    if (e.conf === 'override') continue;
+    if (e.conf === 'override' || e.conf === 'choice') continue;
     set.add(k);
   }
   S.open.set(key, set);
@@ -339,7 +348,7 @@ function stepsHTML(k, d) {
     const fx = es.find((e) => e.reach)?.reach;
     const ln = r.lines ? r.lines[0] : '';
     h += `<div class="st ${keys.length ? 'has' : ''} ${isOpen ? 'open' : ''}" data-l="${r.lines ? r.lines.join('-') : ''}" ${keys.length ? `data-a="row" data-keys="${esc(keys.join('|'))}"` : ''} style="padding-left:${10 + depth * 14}px">
-      <span class="ln">${ln}</span><span class="tx">${tx}${es.some((e) => e.kind === 'implied') ? ` <span class="rb cb">⚡ saves ${esc(es.find((e) => e.kind === 'implied').model.split('::').pop())}</span>` : ''}${fx && (fx.write.length || fx.job.length || fx.http || fx.mail.length) ? reachHTML(fx, { compact: true }).replace('class="reach"', 'class="reach row-reach"') : ''}</span>
+      <span class="ln">${ln}</span><span class="tx">${tx}${choiceNote(es)}${es.some((e) => e.kind === 'implied') ? ` <span class="rb cb">⚡ saves ${esc(es.find((e) => e.kind === 'implied').model.split('::').pop())}</span>` : ''}${fx && (fx.write.length || fx.job.length || fx.http || fx.mail.length) ? reachHTML(fx, { compact: true }).replace('class="reach"', 'class="reach row-reach"') : ''}</span>
       ${keys.length ? `<span class="dot ${kinds.includes('later') ? 'later' : kinds.includes('implied') && kinds.length === 1 ? 'implied' : ''}"></span>` : ''}</div>`;
     for (const c of r.children || []) row(c, depth + 1);
   };
@@ -348,13 +357,16 @@ function stepsHTML(k, d) {
   const rest = restE.filter((e) => !(e.kind === 'call' && isCheck(e)));
   // calls on self that each subclass defines: one row per method name, listing the versions
   const ov = new Map();
-  for (const e of rest.filter((x) => x.conf === 'override')) { if (!ov.has(e.name)) ov.set(e.name, []); ov.get(e.name).push(e); }
-  for (const [name, es] of ov) {
+  for (const e of rest.filter((x) => x.conf === 'override' || x.conf === 'choice')) { const nk = `${e.conf}:${e.name}:${e.line}`; if (!ov.has(nk)) ov.set(nk, []); ov.get(nk).push(e); }
+  for (const [nk, es] of ov) {
+    const name = es[0].name;
     const keys = [...new Set(es.map((e) => e.to))];
+    if (es[0].conf === 'choice') { const on = keys.some((x) => set.has(x)); h += `<div class="st has ${on ? 'open' : ''}" data-l="${es[0].line}-${es[0].line}" data-a="row" data-keys="${esc(keys.join('|'))}" style="padding-left:10px"><span class="ln">${es[0].line}</span><span class="tx"><span class="cd">${esc(name)}</span> ${choiceNote(es)}</span><span class="dot"></span></div>`; continue; }
+    void nk;
     const on = keys.some((x) => set.has(x));
-    h += `<div class="st has ${on ? 'open' : ''}" data-l="${es[0].line}-${es[0].line}" data-a="row" data-keys="${esc(keys.join('|'))}" style="padding-left:10px"><span class="ln">${es[0].line}</span><span class="tx"><span class="cd">${esc(name)}</span> <span class="kw">· each kind defines its own:</span> ${keys.map((x) => esc(shortOwner(x))).join(', ')}</span><span class="dot"></span></div>`;
+    h += `<div class="st has ${on ? 'open' : ''}" data-l="${es[0].line}-${es[0].line}" data-a="row" data-keys="${esc(keys.join('|'))}" style="padding-left:10px"><span class="ln">${es[0].line}</span><span class="tx"><span class="cd">${esc(name)}</span> <span class="kw">· template method: each subclass defines its own:</span> ${keys.map((x) => esc(shortOwner(x))).join(', ')}</span><span class="dot"></span></div>`;
   }
-  const restKeys = [...new Set(rest.filter((e) => e.conf !== 'override').map((e) => childKey(k, e)))];
+  const restKeys = [...new Set(rest.filter((e) => e.conf !== 'override' && e.conf !== 'choice').map((e) => childKey(k, e)))];
   for (const ck of restKeys) {
     const e = rest.find((x) => childKey(k, x) === ck);
     const label = e.kind === 'implied' ? `Saving ${e.model.split('::').pop()} runs callbacks` : e.kind === 'later' ? `Start ${short(e.to || e.cls || '')} later` : short(e.to);

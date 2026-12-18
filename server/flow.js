@@ -133,6 +133,64 @@ export function flowIndex(idx, repoRoot) {
     return t;
   };
 
+  // ---- hidden choices: methods that return one of several classes (strategy, factory,
+  // dispatch by type). A call on their result fans out to every candidate, labelled with
+  // what decides.
+  const constRes = (name, owner) => {
+    let ns = owner || '';
+    for (;;) { const c = ns ? `${ns}::${name}` : name; if (isClass(c)) return c; if (!ns) return null; ns = ns.includes('::') ? ns.slice(0, ns.lastIndexOf('::')) : ''; }
+  };
+  const choiceCache = new Map();
+  const choicesOf = (mid) => {
+    if (choiceCache.has(mid)) return choiceCache.get(mid);
+    choiceCache.set(mid, null);
+    const m = idx.methods.get(mid);
+    if (!m) return null;
+    let rets = m.ops.filter((o) => o.k === 'RETURN').map((o) => ({ e: String(o.expr || o.label || '').trim(), line: o.loc?.[0] }));
+    if (!rets.length) { // implicit return: the method's last expression (also `@x ||= ...` memos)
+      const last = [...m.ops].filter((o) => o.k === 'CALL' && o.loc).sort((a, b) => b.loc[0] - a.loc[0] || a.loc[1] - b.loc[1])[0];
+      if (last) rets = [{ e: String(last.expr || last.label || '').replace(/^@?\w+\s*\|?\|?=\s*/, '').trim(), line: last.loc[0] }];
+    }
+    const types = []; let klass = null, inner = null;
+    for (const r of rets) {
+      let mm;
+      if ((mm = /^([A-Z][\w:]*)$/.exec(r.e))) { const c = constRes(mm[1], m.owner); if (c && !/Error$|Exception$/.test(c)) { types.push({ type: c, line: r.line }); klass = true; } continue; }
+      if ((mm = /^([A-Z][\w:]*)\.new\b/.exec(r.e))) { const c = constRes(mm[1], m.owner); if (c) { types.push({ type: c, line: r.line }); klass = klass ?? false; } continue; }
+      const ps = chain(r.e);
+      let im = null, rest = ps;
+      if (/^[A-Z]/.test(ps[0] || '') && ps[1]) { const c = constRes(ps[0], m.owner); im = c && idx.findMethod(c, ps[1], true); rest = ps.slice(2); }
+      else if (ps[0]) { im = idx.findMethod(m.owner, ps[0].replace(/^@/, ''), m.singleton); rest = ps.slice(1); }
+      const ch = im && im !== mid ? choicesOf(im) : null;
+      if (!ch) continue;
+      if (rest[0] === 'new' && ch.klass) { for (const t of ch.types) types.push(t); klass = false; inner = ch; }
+      else if (!rest.length) { for (const t of ch.types) types.push(t); klass = ch.klass; inner = ch; }
+    }
+    const uniq = [...new Map(types.map((t) => [t.type, t])).values()];
+    let res = null;
+    if (uniq.length >= 2) {
+      const firstRet = Math.min(...rets.map((r) => r.line || Infinity));
+      const dec = m.ops.filter((o) => o.k === 'DECIDE' && o.loc && o.loc[0] <= firstRet).pop();
+      res = { types: uniq, klass: !!klass, decider: inner?.decider || { id: mid, file: m.file, line: dec?.loc?.[0] || m.loc[0], cond: dec ? (dec.cond || dec.label) : `which one ${nameOf(mid)} returns`, how: /^case\b/.test(dec?.label || '') ? 'case' : 'if' } };
+    }
+    choiceCache.set(mid, res);
+    return res;
+  };
+  // the choice behind a receiver expression: `translation_backend`, `@translation_backend`,
+  // `TranslationService.configured`, `ActivityPub::Activity.factory(json, account)`
+  const choiceOfRecv = (recv, m, vars) => {
+    const ps = chain(recv || '');
+    if (!ps.length) return null;
+    if (ps.length === 1 && vars?.has(ps[0])) return vars.get(ps[0]);
+    let im = null, rest = ps;
+    if (/^[A-Z]/.test(ps[0]) && ps[1]) { const c = constRes(ps[0], m.owner); im = c && idx.findMethod(c, ps[1], true); rest = ps.slice(2); }
+    else { im = idx.findMethod(m.owner, ps[0].replace(/^@/, ''), m.singleton); rest = ps.slice(1); }
+    const ch = im ? choicesOf(im) : null;
+    if (!ch) return null;
+    if (rest.length === 0) return ch;
+    if (rest.length === 1 && rest[0] === 'new' && ch.klass) return { ...ch, klass: false };
+    return null;
+  };
+
   // split `a.b(x, y).c` into ['a', 'b', 'c'] (names only; arguments dropped; tolerates truncation)
   const chain = (expr) => {
     const out = [];
@@ -331,7 +389,7 @@ export function flowIndex(idx, repoRoot) {
   // ---- resolve every method's outgoing edges ------------------------------------
   const out = new Map(), inn = new Map();
   const addIn = (to, e) => { if (!inn.has(to)) inn.set(to, []); inn.get(to).push(e); };
-  let resolved = 0, unresolved = 0;
+  let resolved = 0, unresolved = 0, choices = 0;
   const fxOf = (o) => {
     if (o.external) return /HTTP|Net::HTTP|Faraday|Excon|Typhoeus/.test(o.external) ? 'http' : /Redis/.test(o.external) ? 'redis' : null;
     if (/^(redis|with_redis)\b/.test(o.recv || '') || o.name === 'with_redis') return 'redis';
@@ -342,6 +400,7 @@ export function flowIndex(idx, repoRoot) {
     const env = paramEnv(m);
     const edges = [];
     const fresh = new Set(); // variables holding a record that is not saved yet (X.new, build)
+    const vars = new Map(); // local variable -> hidden choice it holds
     const line = (o) => o.loc?.[0] ?? m.loc[0];
     for (const o of m.ops) {
       if (o.k === 'INPUT' || o.k === 'DECIDE' || o.k === 'RETURN' || o.k === 'REGION') continue;
@@ -355,12 +414,14 @@ export function flowIndex(idx, repoRoot) {
         if (o.target && !dyn && idx.methods.has(o.target)) edges.push({ kind: 'later', to: o.target, line: line(o), op: o.i, label: o.label, via: o.async, mail });
         else if (mail) {
           const cls = ownerOf(o.target || '') || (o.recv || '').trim().split(/[ .]/)[0];
-          const cands = (idx.entities.get(cls)?.members || []).filter((x) => idx.methods.get(x)?.visibility === 'public');
+          let cands = (idx.entities.get(cls)?.members || []).filter((x) => idx.methods.get(x)?.visibility === 'public');
+          const sp = /send\(\s*:?["']([a-z_]*)#\{[^}]+\}([a-z_?!]*)["']/.exec(read(m.file)[line(o) - 1] || '');
+          if (sp) { const f = cands.filter((x) => nameOf(x).startsWith(sp[1]) && nameOf(x).endsWith(sp[2])); if (f.length) cands = f; }
           edges.push({ kind: 'later', to: null, mail: true, line: line(o), op: o.i, label: o.label, dynamic: `${cls}: method picked at runtime`, candidates: cands.slice(0, 40), cls });
         } else edges.push({ kind: 'unknown', line: line(o), op: o.i, label: o.label });
         continue;
       }
-      let target = o.target && idx.methods.has(o.target) ? o.target : null, conf = 'exact';
+      let target = o.target && idx.methods.has(o.target) ? o.target : null, conf = 'exact', choice = null;
       let model = o.k === 'WRITE' && o.state !== 'ivar' ? o.model : null;
       let recvT = null;
       if (!target && o.recv && o.k !== 'WRITE' && o.name) {
@@ -382,12 +443,31 @@ export function flowIndex(idx, repoRoot) {
         const rhs = (o.expr || '').replace(/^@?\w+\s*\|?\|?=\s*/, '');
         const t = o.k === 'WRITE' && model ? { type: model, many: false, conf } : typeOfExpr(rhs, env, m) || (target && byName(o.defs[0]));
         record(t);
+        const ch = !t && choiceOfRecv(rhs, m, vars);
+        if (ch) for (const d of o.defs) vars.set(d, ch);
       }
       if (o.k === 'WRITE' && o.state === 'ivar') continue;
       if (target) {
         if (!recvT && o.recv && o.recv !== 'self') recvT = typeOfExpr(o.recv, env, m);
         if (target !== m.id) edges.push({ kind: 'call', to: target, line: line(o), op: o.i, label: o.label, conf, self: !o.recv || o.recv === 'self', name: o.name || nameOf(target), recvType: recvT && !recvT.many ? recvT.type : null });
         resolved += conf === 'exact' ? 0 : 1;
+      } else if (o.k === 'CALL' && /^(public_send|send|__send__)$/.test(o.name || '') && (choice = /send\(\s*:?["']([a-z_]*)#\{([^}]+)\}([a-z_?!]*)["']/.exec(read(m.file)[line(o) - 1] || ''))) {
+        // send(:"handle_#{type}") -> every method that name could be, on the receiver's class
+        const [, pre, expr, post] = choice;
+        const head = /^([A-Z][\w:]*)/.exec((o.recv || '').trim())?.[1];
+        const rt = !o.recv || o.recv === 'self' ? { type: m.owner } : typeOfExpr(o.recv, env, m) || (head && constRes(head, m.owner) ? { type: constRes(head, m.owner) } : null);
+        const pool = rt ? [rt.type, ...idx.ancestors(rt.type)].flatMap((c) => idx.entities.get(c)?.members || []) : [];
+        const cands = [...new Set(pool)].filter((x) => { const nm = nameOf(x); return nm.length > pre.length + post.length && nm.startsWith(pre) && nm.endsWith(post) && x !== m.id; });
+        for (const to of cands.slice(0, 20)) edges.push({ kind: 'call', to, line: line(o), op: o.i, label: `${o.label} (as ${nameOf(to)})`, conf: 'choice', name: nameOf(to), choice: { n: cands.length, id: m.id, file: m.file, line: line(o), cond: expr.trim(), how: 'send' } });
+        if (cands.length) choices++;
+        else edges.push({ kind: 'unknown', line: line(o), op: o.i, label: o.label });
+      } else if (o.k === 'CALL' && o.recv && o.name && (choice = choiceOfRecv(o.recv, m, vars))) {
+        const n = choice.types.length;
+        for (const t of choice.types) {
+          const to = idx.findMethod(t.type, o.name, choice.klass);
+          if (to && to !== m.id) edges.push({ kind: 'call', to, line: line(o), op: o.i, label: `${o.label} (as ${t.type.split('::').pop()})`, conf: 'choice', name: o.name, recvType: t.type, choice: { n, ...choice.decider } });
+        }
+        choices++;
       } else if (o.k === 'CALL' && !o.recv && o.name) {
         edges.push({ kind: 'call', to: null, line: line(o), op: o.i, label: o.label, self: true, name: o.name, abstract: true });
       } else if (o.unknown && o.k === 'CALL' && !o.framework && o.recv && /[!]$/.test(o.name || '')) {
@@ -462,8 +542,8 @@ export function flowIndex(idx, repoRoot) {
     });
   }
 
-  idx._flow = { out, inn, typeOfExpr, rake, impliedFor, stats: { resolved, unresolved, ms: Date.now() - t0 }, read, macroDefs, routes: routesFor(repoRoot) };
-  console.log(`flow index: ${overrides} override edges, ${resolved} calls typed, ${rake.length} rake call sites, ${Date.now() - t0}ms`);
+  idx._flow = { out, inn, typeOfExpr, rake, impliedFor, stats: { resolved, unresolved, choices, ms: Date.now() - t0 }, read, macroDefs, routes: routesFor(repoRoot) };
+  console.log(`flow index: ${overrides} override edges, ${choices} choice calls, ${resolved} calls typed, ${rake.length} rake call sites, ${Date.now() - t0}ms`);
   return idx._flow;
 }
 
@@ -481,7 +561,23 @@ export function rootLabel(idx, id, hasCallers) {
     return { kind: 'http', text: `POST /${dp} (sign-up form, via Devise)` };
   }
   if (e?.lane === 'http' && cls.endsWith('Controller') && act) {
-    if (idx.methods.get(id)?.visibility !== 'public') return { kind: 'http', text: `before ${cls.replace(/Controller$/, '')} actions (${act})`, weak: true };
+    if (idx.methods.get(id)?.visibility !== 'public') {
+      // a before_action filter: it runs ahead of the routed actions it's declared for
+      const R = idx._flow?.routes;
+      if (R) {
+        for (const f of e?.files || []) for (const ln of idx._flow.read(f)) {
+          const b = new RegExp(`^\\s*(?:before|around|after)_action\\s+:${act.replace(/[?!]/g, '\\$&')}\\b(.*)$`).exec(ln);
+          if (!b) continue;
+          const only = /only:\s*(?:\[([^\]]*)\]|:(\w+))/.exec(b[1]);
+          const except = /except:\s*(?:\[([^\]]*)\]|:(\w+))/.exec(b[1]);
+          const list = (mm) => (mm ? (mm[1] || mm[2]).split(',').map((x) => x.trim().replace(/^:/, '')) : null);
+          const on = list(only), off = list(except) || [];
+          const hits = [...R.byAction.entries()].filter(([k]) => k.startsWith(cls + '#') && (!on || on.includes(k.split('#')[1])) && !off.includes(k.split('#')[1])).flatMap(([, v]) => v);
+          if (hits.length) { const best = hits.find((x) => x.verb !== 'GET') || hits[0]; return { kind: 'http', text: `${best.verb} ${best.path} (before the action)`, api: /^\/api\//.test(best.path), routed: `${best.file}:${best.line}`, more: hits.length - 1 }; }
+        }
+      }
+      return { kind: 'http', text: `before ${cls.replace(/Controller$/, '')} actions (${act})`, weak: true };
+    }
     const R = idx._flow?.routes;
     const hit = R?.byAction.get(id);
     if (hit) {
