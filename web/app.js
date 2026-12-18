@@ -242,9 +242,9 @@ function reachHTML(r, { compact = false } = {}) {
   if (r.mail?.length) out.push(badge('mail', '✉ email', 'Sends email later'));
   if (r.http) out.push(badge('http', '↗ HTTP', r.httpLater ? 'Makes HTTP requests (in a background job)' : 'Makes HTTP requests'));
   if (r.redis) out.push(badge('redis', '≋ Redis', 'Reads or writes Redis'));
-  if (r.callback && !compact) out.push(badge('cb', `⚡ ${r.callback}`, 'Callbacks and validations that run because records are saved'));
+  if (r.callback && !compact) out.push(badge('cb', `${r.callback} callback${r.callback === 1 ? '' : 's'}`, 'Callbacks and validations that run because records are saved'));
   if (r.methods) out.push(badge(`n ${r.methods >= 40 ? 'heavy' : ''}`, `${r.methods} method${r.methods === 1 ? '' : 's'}${r.truncated ? '+' : ''}`, 'Methods of this app that can run because of this one'));
-  if (r.unknown && !compact) out.push(badge('n', `? ${r.unknown}`, 'Calls the index could not resolve (dynamic or untyped)'));
+  if (r.unknown && !compact) out.push(badge('n', `${r.unknown} unresolved`, 'Calls the index could not resolve (dynamic or untyped)'));
   return out.length ? `<div class="reach">${out.join('')}</div>` : '';
 }
 function sigHTML(id, d, l = 1) {
@@ -254,17 +254,18 @@ function sigHTML(id, d, l = 1) {
   const params = l >= 1 ? (d?.sig || '').replace(/^[^(]*/, '') : (d?.sig || '').includes('(') ? '(…)' : '';
   return `<span class="ow">${esc(own)}${sep === '.' ? ' (class method)' : ''}</span><span class="mn"><b>${esc(nameOf(id)).replace(/_/g, '_<wbr>')}</b><span class="ar">${esc(params).replace(/\[([^\]]+)\]/g, '<span class="opt">[$1]</span>')}</span></span>`;
 }
-function btns(k, { code = true, open = true, ways = true } = {}) {
-  const l = lvl(k);
+// − / + walk one card through name → purpose → steps → source → editing the file.
+const editable = (k) => !S.rev && !!loaded(k) && !String(k).includes(':');
+const maxLevel = (k) => (editable(k) ? 4 : 3);
+const levelTitle = ['name', 'purpose', 'steps', 'source', 'edit the file (⌘S saves)'];
+function btns(k, { open = true } = {}) {
+  const l = S.editing === k ? 4 : lvl(k);
   const set = S.open.get(k);
   return `<div class="fc-btns">
-    <button data-a="minus" ${l <= 0 ? 'disabled' : ''} title="Less detail">−</button>
-    <button data-a="plus" ${l >= 3 ? 'disabled' : ''} title="More detail">+</button>
-    ${code ? `<button data-a="code" class="${l === 3 ? 'on' : ''}" title="Show the real file">&lt;/&gt;</button>` : ''}
-    ${l === 3 && !S.rev && S.data.get(k) && !String(k).includes(':') ? `<button data-a="edit" class="${S.editing === k ? 'on' : ''}" title="Edit this file (⌘S saves)">✎</button>` : ''}
+    <button data-a="minus" ${l <= 0 ? 'disabled' : ''} title="Less detail${l > 0 ? `: ${levelTitle[l - 1]}` : ''}">−</button>
+    <button data-a="plus" ${l >= maxLevel(k) ? 'disabled' : ''} title="More detail${l < maxLevel(k) ? `: ${levelTitle[l + 1]}` : ''}">+</button>
     ${open ? `<button data-a="open" class="${set?.size ? 'on' : ''}" title="Open everything it runs">▸</button>` : ''}
     ${!String(k).includes(':') || k.startsWith('u:') ? `<button data-a="split" title="Trace this in a split (⌥-click a name does the same)">⫽</button>` : ''}
-    ${ways && k !== S.focus ? `<button data-a="ways" title="Center on this and show its ways in">◎</button>` : ''}
   </div>`;
 }
 
@@ -282,7 +283,7 @@ function methodCard(k, side, id = k) {
   h += '<div class="fc-b">';
   if (l >= 1 && d.doc) h += `<div class="fc-doc">${esc(d.doc)}</div>`;
   if (l >= 1) h += `<div class="fc-file">${esc(d.file)}:${d.loc[0]}${d.callers ? ` · called from ${d.callers} place${d.callers === 1 ? '' : 's'}` : ''}</div>`;
-  if (side !== 'up' || k === S.focus) h += reachHTML(d.reach, { compact: l === 0 });
+  if (k === S.focus || (side !== 'up' && l >= 1)) h += reachHTML(d.reach);
   if (l === 2) h += side === 'up' && k !== S.focus ? stepsUp(k, d) : stepsHTML(k, d);
   if (l === 3 && S.editing === k) h += editorHTML(k, d);
   else if (l === 3) h += codeHTML(k, d.file, d.loc[0], d.loc[2], side === 'up' && k !== S.focus ? [] : d.edges);
@@ -296,11 +297,9 @@ function stepsUp(k, d) {
   return h + '</div>';
 }
 function footHTML(k, d) {
-  const checks = d.edges.filter((e) => e.kind === 'call' && isCheck(e) && !S.open.get(k)?.has(e.to));
   const unk = d.edges.filter((e) => e.kind === 'unknown');
-  if (!checks.length && !unk.length) return '';
+  if (!unk.length) return '';
   let h = '<div class="fc-foot">';
-  if (checks.length) h += `<div>Checks: <span class="chips">${[...new Set(checks.map((e) => e.to))].map((t) => `<span class="chip" data-a="chip" data-t="${esc(t)}">${esc(nameOf(t))}</span>`).join('')}</span></div>`;
   if (unk.length) h += `<div>Not resolved: ${unk.slice(0, 4).map((e) => `<code>${esc(e.label)}</code> (${e.line})`).join(', ')}${unk.length > 4 ? ` +${unk.length - 4}` : ''}</div>`;
   return h + '</div>';
 }
@@ -755,13 +754,6 @@ cardsEl.addEventListener('click', async (e) => {
   }
   if (a === 'scroll') return;
   if (a === 'save') return saveEdit();
-  if (a === 'edit') {
-    S.editing = S.editing === k ? null : k; S.edText = null;
-    if (S.editing) await source(loaded(k).file);
-    await render(); reveal([k]);
-    if (S.editing) { const ta = cardsEl.querySelector('textarea.ed'); if (ta) { const lh = parseFloat(getComputedStyle(ta).lineHeight) || 16; ta.scrollTop = (+ta.dataset.from - 4) * lh; ta.previousElementSibling.scrollTop = ta.scrollTop; ta.focus(); } }
-    return;
-  }
   remember();
   if (a === 'expand') {
     const pk = k.slice(k.indexOf(':') + 1);
@@ -772,14 +764,27 @@ cardsEl.addEventListener('click', async (e) => {
     flash(fresh); reveal(fresh);
     return;
   }
-  if (a === 'minus' || a === 'plus') { const l = lvl(k); S.level.set(k, Math.max(0, Math.min(3, l + (a === 'plus' ? 1 : -1)))); }
-  if (a === 'code') { const l = lvl(k); if (l === 3) S.level.set(k, S.prevLevel.get(k) ?? 2); else { S.prevLevel.set(k, l); S.level.set(k, 3); } }
+  if (a === 'minus' && S.editing === k) { S.editing = null; S.edText = null; }
+  else if (a === 'plus' && lvl(k) === 3 && editable(k)) {
+    S.hist.pop();
+    S.editing = k; S.edText = null;
+    await source(loaded(k).file);
+    await render(); reveal([k]);
+    const ta = cardsEl.querySelector('textarea.ed');
+    if (ta) { // caret and view at the method, not the top of the file
+      const from = +ta.dataset.from, lh = parseFloat(getComputedStyle(ta).lineHeight) || 16;
+      const at = ta.value.split('\n').slice(0, from - 1).join('\n').length + (from > 1 ? 1 : 0);
+      ta.focus({ preventScroll: true }); ta.setSelectionRange(at, at);
+      ta.scrollTop = Math.max(0, from - 4) * lh; ta.previousElementSibling.scrollTop = ta.scrollTop;
+    }
+    return;
+  }
+  else if (a === 'minus' || a === 'plus') { const l = lvl(k); S.level.set(k, Math.max(0, Math.min(3, l + (a === 'plus' ? 1 : -1)))); }
   if (a === 'open') {
     const set = S.open.get(k);
     if (set?.size) S.open.delete(k);
     else { const d = await node(k); if (d && !d.error) openAll(k, d); }
   }
-  if (a === 'ways') { S.hist.pop(); return focusOn(card.dataset.id || k); }
   if (a === 'chip') { const set = S.open.get(k) || new Set(); set.add(t.dataset.t); S.open.set(k, set); }
   if (a === 'row') {
     const set = S.open.get(k) || new Set();
@@ -793,7 +798,7 @@ cardsEl.addEventListener('click', async (e) => {
   await render();
   const fresh = [...S.placed.keys()].filter((x) => !before.has(x));
   if (a === 'row' || a === 'open' || a === 'chip') { flash(fresh); reveal([k, ...fresh]); }
-  if (a === 'plus' || a === 'code') reveal([k]);
+  if (a === 'plus') reveal([k]);
 });
 cardsEl.addEventListener('dblclick', (e) => {
   const card = e.target.closest('.fc');
@@ -853,16 +858,7 @@ function renderRail() {
     h += `<div class="surprise">Not only ${KIND[main] === KIND.http ? 'web requests' : KIND[main].toLowerCase()}: also ${ex.map((r) => `<b>${esc(r.label.text)}</b>`).join(', ')}${odd.length > ex.length ? ` and ${odd.length - ex.length} more` : ''}.</div>`;
   }
   h += `<div class="r-kinds">${kinds.map((k) => `<span class="r-kind ${S.kindsOff.has(k) ? 'off' : ''}" data-a="kind" data-k="${k}">${esc(KIND[k])} ${n(k)}</span>`).join('')}</div></div>`;
-  for (const k of kinds) {
-    const rs = roots.filter((r) => r.label.kind === k).sort((a, b) => !!a.label.weak - !!b.label.weak || a.async - b.async || a.hops - b.hops);
-    h += `<div class="r-g"><div class="r-gh">${esc(KIND[k])} <span class="why">${rs.length}</span></div>`;
-    const weak = rs.filter((r) => r.label.weak), strongRs = rs.filter((r) => !r.label.weak);
-    const showWeak = S.showWeak?.has(k);
-    for (const r of showWeak || k === 'unknown' ? rs : strongRs) h += `<div class="r-row ${S.pinned.has(r.id) ? 'on' : ''}" data-a="pin" data-id="${esc(r.id)}" title="${esc(r.path.map(short).join(' → '))}"><span class="t">${esc(r.label.text)}</span>${r.async ? '<span class="b later">later</span>' : ''}${r.implied ? '<span class="b save">on save</span>' : ''}${r.likely ? '<span class="b likely" title="A step on this path calls a method on a variable whose type was guessed from its name">likely</span>' : ''}<span class="h">${r.hops} step${r.hops === 1 ? '' : 's'}</span></div>`;
-    if (weak.length && !showWeak && k !== 'unknown') h += `<div class="r-row" data-a="weak" data-k="${k}" style="color:var(--ink-3)"><span class="t">+ ${weak.length} ${k === 'unknown' ? 'more' : 'more through before-action filters'}</span></div>`;
-    h += '</div>';
-  }
-  h += `<div class="r-note">Traced back through calls, jobs (later) and callbacks (on save) until code that nothing in the app calls: routes, commands, tasks, incoming activities. Click one to lay its path out on the left. ${up.truncated ? `Stopped after ${up.explored} methods; very long paths may be missing.` : ''}</div>`;
+  // the paths themselves are the left side of the canvas; this panel only sums them up
   rail.innerHTML = h;
 }
 
@@ -870,7 +866,7 @@ function renderRail() {
 // Everything that leaves the method: records and columns, cascades, jobs and email, HTTP, Redis,
 // cache, broadcasts, search, files. Each item keeps the path that causes it; click to lay it out.
 function tabsHTML() {
-  return `<span class="tabs"><span class="tab ${S.railTab !== 'fx' ? 'on' : ''}" data-a="tab" data-t="up">◎ Ways in</span><span class="tab ${S.railTab === 'fx' ? 'on' : ''}" data-a="tab" data-t="fx">⚡ What it changes</span></span>`;
+  return `<span class="tabs"><span class="tab ${S.railTab !== 'fx' ? 'on' : ''}" data-a="tab" data-t="up">Entry points</span><span class="tab ${S.railTab === 'fx' ? 'on' : ''}" data-a="tab" data-t="fx">⚡ What it changes</span></span>`;
 }
 async function loadFx() {
   const id = S.focus;
