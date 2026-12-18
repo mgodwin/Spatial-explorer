@@ -1,4 +1,4 @@
-// Records a walkthrough of the Flow view on Mastodon: node test/flow-video.mjs out.webm
+// Records a walkthrough of the canvas on Mastodon: node test/walkthrough.mjs out.webm
 // Needs the server running on :4173 with the mastodon corpus.
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright'); // globally installed
@@ -9,7 +9,7 @@ const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: W, height: H }, recordVideo: { dir: '/tmp/vid', size: { width: W, height: H } } });
 const p = await ctx.newPage();
 p.on('pageerror', (e) => console.log('pageerror', e.message));
-await p.goto('http://localhost:4173/flow.html?repo=mastodon&m=FollowService%23call');
+await p.goto('http://localhost:4173/?repo=mastodon&m=FollowService%23call');
 await p.addStyleTag({ content: '#fakecur{position:fixed;z-index:99;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:rgba(13,153,255,.35);border:2px solid #0d99ff;pointer-events:none;transition:transform .1s} #fakecur.down{transform:scale(.7)} #caption{position:fixed;z-index:98;left:50%;bottom:22px;transform:translateX(-50%);background:#1b1b1f;color:#fff;font:500 15px Inter,sans-serif;padding:9px 16px;border-radius:9px;box-shadow:0 8px 30px rgba(0,0,0,.25);max-width:900px;text-align:center}' });
 await p.evaluate(() => { const c = document.createElement('div'); c.id = 'fakecur'; document.body.append(c); const t = document.createElement('div'); t.id = 'caption'; t.hidden = true; document.body.append(t); addEventListener('mousemove', (e) => { c.style.left = e.clientX + 'px'; c.style.top = e.clientY + 'px'; }); addEventListener('mousedown', () => c.classList.add('down')); addEventListener('mouseup', () => c.classList.remove('down')); });
 const wait = (ms) => p.waitForTimeout(ms);
@@ -50,7 +50,7 @@ await click(`${card('Request#perform')} [data-a="code"]`, { hover: card('Request
 await say('Esc steps back, one action at a time.');
 for (let i = 0; i < 5; i++) await key('Escape', 600);
 await wait(1200);
-await p.evaluate(() => window.flow.reveal(['FollowService#direct_follow!'])); await wait(900);
+await p.evaluate(() => window.app.reveal(['FollowService#direct_follow!'])); await wait(900);
 await say('Double-click any card to put it in the middle.');
 await click(`${card('FollowService#direct_follow!')} .fc-name`, { dbl: true, pause: 3600 });
 await say('Its line 83 calls Account#follow!, a model method in a concern. The line lands on it.');

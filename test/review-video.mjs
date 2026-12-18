@@ -11,7 +11,7 @@ const ctx = await b.newContext({ viewport: { width: W, height: H }, recordVideo:
 const p = await ctx.newPage();
 p.on('pageerror', (e) => console.log('pageerror', e.message));
 const URLS = { static: 'pr=db13cc1ea&m=Admin::ModerationAction%23status_ids', editor: 'm=FollowService%23call', 'pr-invite': 'pr=048c1f099', 'pr-strike': 'pr=db13cc1ea', 'ui-boost': 'm=FollowService%23call' };
-await p.goto(`http://localhost:4173/flow.html?repo=mastodon&${URLS[scene]}`);
+await p.goto(`http://localhost:4173/?repo=mastodon&${URLS[scene]}`);
 await p.addStyleTag({ content: '#fakecur{position:fixed;z-index:99;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:rgba(13,153,255,.35);border:2px solid #0d99ff;pointer-events:none;transition:transform .1s} #fakecur.down{transform:scale(.7)} #caption{position:fixed;z-index:98;left:50%;bottom:22px;transform:translateX(-50%);background:#1b1b1f;color:#fff;font:500 15px Inter,sans-serif;padding:9px 16px;border-radius:9px;box-shadow:0 8px 30px rgba(0,0,0,.25);max-width:900px;text-align:center}' });
 await p.evaluate(() => { const c = document.createElement('div'); c.id = 'fakecur'; document.body.append(c); const t = document.createElement('div'); t.id = 'caption'; t.hidden = true; document.body.append(t); addEventListener('mousemove', (e) => { c.style.left = e.clientX + 'px'; c.style.top = e.clientY + 'px'; }); addEventListener('mousedown', () => c.classList.add('down')); addEventListener('mouseup', () => c.classList.remove('down')); });
 const wait = (ms) => p.waitForTimeout(ms);
@@ -94,7 +94,7 @@ if (scene === 'pr-invite') {
   await wait(4800);
 } else if (scene === 'static') {
   const go = async (m, tab) => {
-    await p.evaluate(async ([m, tab]) => { flow.S.railOpen = true; flow.S.railTab = tab; await flow.focusOn(m); }, [m, tab]);
+    await p.evaluate(async ([m, tab]) => { app.S.railOpen = true; app.S.railTab = tab; await app.focusOn(m); }, [m, tab]);
     await p.waitForFunction((m) => document.querySelector('.fc.focus')?.dataset.k === m && !/Following everything/.test(document.querySelector('#rail')?.textContent || ''), m, { timeout: 60000 });
     await wait(1400);
   };
@@ -106,7 +106,7 @@ if (scene === 'pr-invite') {
   await point('.pr-brk .pr-bt', 4200);
   await say('Every caller now gets a value where it got nil: the delete query, the removal job, the strike email. That is the bug and the fix.');
   await point('.pr-brk .pr-row >> nth=1', 5200);
-  await p.evaluate(() => { flow.S.pr = null; flow.S.rev = null; });
+  await p.evaluate(() => { app.S.pr = null; app.S.rev = null; });
   await say('Side effects: the ⚡ tab lists everything FollowService can change, through every method it runs.');
   await go('FollowService#call', 'fx');
   await point('.r-sum', 4200);

@@ -38,18 +38,15 @@ node test/stress.mjs
 
 | Action | How |
 |---|---|
-| Find something | `/` then type a class, method, file or table name |
-| Pan / zoom | Drag or two-finger scroll to pan. Pinch, ctrl+wheel or the mouse wheel to zoom |
-| Focus (foveation) | Click a card. Zooming deep into a card also focuses it |
-| Local detail, independent of camera zoom | `]` / `[` or the `+` / `−` buttons on a card |
-| Read source | Keep zooming into a focused card, or press `]` twice. Source scrolls inside the card |
-| Follow a port | Click a parameter (follows the value), a return field (reveals only its consumers), a write (table plus the lifecycle callbacks it fires), a spawn (the job), `→ X` (the callee), or `callers` |
-| Hidden members | `+N hidden` on a class lists the members that aren't shown. Nothing expands automatically |
-| Projections | Execution / Data / State / Failure / All: different edge sets over the same graph |
-| Grouping lens | Folders (nested, default) / Execution context / Namespace / Data ownership |
-| Review a change | **Review diff…**, pick a commit, then switch between Before / Diff / After. The layout stays the same |
-| Exploded view (experiment) | **Explode ⧉** tilts the canvas and shows framework behavior on a plate behind the code |
-| Shareable state | The URL hash stores repo, nodes, focus, camera, lens, projection and PR range |
+| Find something | The file tree on the left (folders → files → methods), or `/` to search methods, routes and words you see on screen |
+| Look at a method | Click it in the tree or a search result. Its card goes in the middle: callers traced back to their entry points on the left, everything it runs on the right |
+| Detail | `−` / `+` on a card: name → purpose → steps → source → edit the file (⌘S saves and re-indexes) |
+| Follow a line | Click a step (or a line of source) to open just what that line runs; `▸` opens everything; ⌘-click a name in source goes to its definition |
+| Re-center | Double-click a card. `Esc` steps back |
+| Why is this here? | Hover a step on the focused card and click **why?**: git history of those lines, plus Claude's reading of it when credentials are set |
+| Side panel | **Entry points** sums up the ways in; **What it changes** lists records, jobs, email, HTTP and more, each with its path |
+| Compare two traces | `⫽` on a card (or ⌥-click) opens a second trace beside the first |
+| Review a change | **Review a change…**, pick a commit: changed methods are marked, plus a behavior diff and what could break |
 
 ## Layout of the repository
 
@@ -61,8 +58,8 @@ indexer/go/        go/parser + go/types -> same IR (+ database/sql with parsed S
 server/indexers.js picks the frontend per repo
 server/server.js   in-memory indexes per repo@rev, lazy neighborhood API, source, tests, commits
 server/diff.js     semantic diff on IR (not text): async moves, lifecycle, contracts, guards, txns
-web/               canvas client (vanilla JS, DOM + SVG)
-test/              stress test, perf harness, screenshot helper, fixture generator
+web/               the canvas (vanilla JS, DOM + SVG): file tree, cards, traces
+test/              stress test, screenshot helper, walkthrough recorders, fixture generator
 docs/RESULTS.md    what works, measurements, design decisions, limitations, next experiments
 ```
 

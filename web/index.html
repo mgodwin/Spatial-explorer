@@ -3,76 +3,22 @@
 <head>
 <meta charset="utf-8">
 <title>Spatial Software Explorer</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css">
-<link rel="icon" href="/favicon.svg">
+<link rel="icon" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="canvas.css">
 </head>
-<body>
-<header id="bar">
-  <div class="brand">◳ Spatial</div>
-  <select id="repo" title="Repository"></select>
-  <div id="searchwrap">
-    <input id="search" placeholder="Search class, method, file, table…  ( / )" autocomplete="off" spellcheck="false">
-    <div id="results" hidden></div>
-  </div>
-  <div class="seg" id="projection" hidden title="Projection over the same semantic graph">
-    <button data-p="execution" class="on">Execution</button>
-    <button data-p="data">Data</button>
-    <button data-p="state">State</button>
-    <button data-p="failure">Failure</button>
-    <button data-p="all">All</button>
-  </div>
-  <span id="detailbar" class="seg" title="Detail: Auto follows the space each card has; Manual keeps one level while you zoom ([ ] or Option+scroll). Scope: Focus gives the selected card more than the rest (S).">
-    <span class="lbl">Detail</span><button data-mode="auto">Auto</button><button data-mode="manual">Manual</button><button data-step="-1">−</button><span class="lvl"></span><button data-step="1">+</button>
-    <span class="lbl">Scope</span><button data-scope="uniform">All</button><button data-scope="focus">Focus</button>
-  </span>
-  <button id="orient"></button>
-  <select id="lens" title="Grouping lens: changes regions only, never edges"></select>
-  <button id="primerbtn" title="What this product is, in plain words, and the words to know">About</button>
-  <button id="prbtn" title="Review a commit or range as an architectural diff">Review…</button>
-  <div class="seg" id="prview" hidden>
-    <button data-v="before">Before</button>
-    <button data-v="diff" class="on">Diff</button>
-    <button data-v="after">After</button>
-  </div>
-  <div class="spacer"></div>
-  <button id="explode" title="Experimental: tilt the canvas and show framework behavior on a plate behind the code">Explode</button>
-  <button id="theme" title="Light / dark">◐</button>
-  <span id="zoomlbl" title="Camera zoom"></span>
-  <button id="fit" title="Fit all (F)">Fit</button>
-  <button id="clear" title="Clear canvas">Clear</button>
-</header>
-<main id="stage">
-  <div id="world">
-    <div id="lanes"></div>
-    <svg id="edges" xmlns="http://www.w3.org/2000/svg"><defs>
-      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
-    </defs><g id="edgegroup"></g></svg>
-    <div id="nodes"></div>
-  </div>
-  <div id="labels"></div>
-  <div id="hud">
-    <div id="crumbs"></div>
-  </div>
-  <aside id="panel" hidden></aside>
-  <div id="empty">
-    <h1>Understand software, spatially.</h1>
-    <p>Search for a class, method, file or table to place it on the canvas.<br>
-    Zoom in for implementation, zoom out for architecture. Click a component to focus it; click a port to follow it.</p>
-    <div id="suggest"></div>
-  </div>
-  <div id="legend"></div>
-  <div id="toast" hidden></div>
-</main>
-<dialog id="prdialog">
-  <form method="dialog">
-    <h3>Review a change</h3>
-    <p class="muted">Pick a commit. Its parent becomes the base. Or type any two refs.</p>
-    <div id="commitlist"></div>
-    <div class="row"><input id="baseref" placeholder="base (e.g. HEAD~1)"> <input id="headref" placeholder="head (e.g. HEAD)"></div>
-    <div class="row"><button value="cancel">Cancel</button><button id="prgo" value="go" class="primary">Open diff</button></div>
-  </form>
-</dialog>
-<script type="module" src="/app.js"></script>
+<body class="canvas-page">
+<div id="fbar">
+  <span class="brand">◳ Spatial</span>
+  <select id="frepo" title="Repository"></select>
+  <div class="fb-search"><input id="fsearch" placeholder="Jump to a method, route, or words on screen…  (/)" autocomplete="off"><div id="fresults" hidden></div></div>
+  <div class="fb-review"><button id="freview" title="Review a commit: what it changes in behavior and what could break">Review a change…</button><div id="fcommits" hidden></div></div>
+  <span class="fb-hint">− + detail, down to editing · ▸ what it runs · double-click a card to center it · Esc steps back</span>
+</div>
+<aside id="tree"><div class="t-h">Files</div><div id="tlist"></div></aside>
+<aside id="rail" hidden></aside>
+<div id="fempty" hidden><h2>Pick something to look at</h2><p>Open a file on the left, or search for a method, a route, or words you see on screen.</p></div>
+<div id="stage"><div id="world"><svg id="flines"></svg><div id="fcards"></div></div></div>
+<script type="module" src="app.js"></script>
 </body>
 </html>

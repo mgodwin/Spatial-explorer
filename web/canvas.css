@@ -1,8 +1,9 @@
 /* Flow view: one method in the middle, what leads to it on the left (back to the
    app's entry points), what it runs on the right (calls, callbacks, jobs). */
-body.flow-page { background: var(--bg); background-image: radial-gradient(var(--dot) 1px, transparent 1px); background-size: 22px 22px; }
+body.canvas-page { background: var(--bg); background-image: radial-gradient(var(--dot) 1px, transparent 1px); background-size: 22px 22px; }
 #fbar { position: fixed; inset: 0 0 auto 0; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: var(--surface); border-bottom: 1px solid var(--border); z-index: 30; }
-#fbar .brand { color: var(--ink); text-decoration: none; }
+#fbar .brand { color: var(--ink); font-weight: 600; }
+#frepo { font: inherit; font-size: 12.5px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink); }
 .fb-sep { color: var(--ink-4); }
 .fb-title { font-weight: 600; font-size: 13px; }
 .fb-search { position: relative; width: 320px; margin-left: 12px; }
@@ -12,9 +13,25 @@ body.flow-page { background: var(--bg); background-image: radial-gradient(var(--
 #fresults .res { font-size: 12px; }
 .fb-hint { margin-left: auto; font-size: 11px; color: var(--ink-3); }
 
-#stage { position: fixed; inset: 44px 0 0 0; overflow: hidden; cursor: grab; }
+#stage { position: fixed; inset: 44px 0 0 260px; overflow: hidden; cursor: grab; }
 #stage.drag { cursor: grabbing; }
-body.rail-open #stage { left: 340px; }
+body.rail-open #stage { right: 340px; }
+body.embed #stage { left: 0; } body.embed #tree { display: none; }
+/* file tree */
+#tree { position: fixed; top: 44px; bottom: 0; left: 0; width: 260px; background: var(--surface); border-right: 1px solid var(--border); z-index: 25; overflow: auto; font-size: 12.5px; padding-bottom: 40px; }
+#tree .t-h { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); padding: 12px 14px 6px; }
+.tn { display: flex; align-items: center; gap: 4px; padding: 2px 8px; white-space: nowrap; cursor: pointer; color: var(--ink-2); border-radius: 4px; margin: 0 4px; }
+.tn:hover { background: var(--surface-2); }
+.tn .tw { width: 12px; color: var(--ink-4); font-size: 9px; flex: none; text-align: center; }
+.tn .tl { overflow: hidden; text-overflow: ellipsis; }
+.tn.dir { color: var(--ink); }
+.tn.tcls { color: var(--ink-3); font-size: 11px; cursor: default; }
+.tn.meth { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
+.tn.on { color: var(--select); }
+.tn.on::after { content: '●'; font-size: 7px; margin-left: auto; padding-left: 6px; }
+.tn.cur { background: var(--select-soft); color: var(--ink); }
+#fempty { position: fixed; left: 260px; right: 0; top: 44px; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--ink-3); pointer-events: none; }
+#fempty h2 { color: var(--ink); font-size: 20px; margin: 0 0 6px; }
 #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 #flines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 #fcards { position: absolute; left: 0; top: 0; }
@@ -32,7 +49,7 @@ body.rail-open #stage { left: 340px; }
 .fc-h { display: flex; align-items: center; gap: 6px; padding: 7px 8px 6px 10px; }
 .fc-name { font-family: var(--mono); font-size: 11.5px; min-width: 0; flex: 1; cursor: pointer; display: flex; flex-direction: column; gap: 1px; }
 .fc-name .ow { color: var(--ink-3); font-size: 10px; font-family: var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fc-name .mn { overflow-wrap: anywhere; line-height: 1.35; }
+.fc-name .mn { overflow-wrap: break-word; line-height: 1.35; }
 .fc:not(.focus) .fc-btns { opacity: .0; transition: opacity .12s; }
 .fc:not(.focus):hover .fc-btns, .fc .fc-btns button.on { opacity: 1; }
 .fc:not(.focus) .fc-btns:has(button.on) { opacity: 1; }
@@ -126,7 +143,7 @@ body.rail-open #stage { left: 340px; }
 #flines rect.lab { fill: var(--bg); }
 
 /* ways-in rail */
-#rail { position: fixed; top: 44px; bottom: 0; left: 0; width: 340px; background: var(--surface); border-right: 1px solid var(--border); z-index: 25; overflow: auto; font-size: 12px; }
+#rail { position: fixed; top: 44px; bottom: 0; right: 0; width: 340px; background: var(--surface); border-left: 1px solid var(--border); z-index: 25; overflow: auto; font-size: 12px; }
 .r-h { padding: 14px 16px 8px; position: sticky; top: 0; background: var(--surface); border-bottom: 1px solid var(--border); z-index: 1; }
 .r-h h2 { margin: 0; font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 6px; }
 .r-h h2 .x { margin-left: auto; border: none; background: none; color: var(--ink-3); font-size: 14px; padding: 0 4px; }
@@ -251,3 +268,19 @@ body.embed #fbar .brand, body.embed #fbar .fb-sep, body.embed #fbar .fb-hint { d
 .pr-code { font-size: 10px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .r-g.gap { background: #fffdf2; border-bottom: 1px solid #f5dfa3; padding-bottom: 6px; }
 :root.dark .r-g.gap { background: rgba(250,204,21,.05); border-color: rgba(250,204,21,.2); }
+
+/* why? on a step */
+.st .whyb { display: none; margin-left: auto; font: inherit; font-size: 10px; color: var(--ink-3); background: none; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; cursor: pointer; }
+.st:hover .whyb { display: inline-block; }
+.whybox { margin: 2px 10px 6px; padding: 6px 8px; border-left: 2px solid var(--border-strong); background: var(--surface-2); border-radius: 0 6px 6px 0; font-size: 11.5px; color: var(--ink-2); line-height: 1.45; }
+.whybox .w-hist { color: var(--ink-3); margin-top: 3px; }
+.whybox .w-commits { margin-top: 4px; font-size: 10.5px; color: var(--ink-3); }
+.whybox .w-commits code { font-family: var(--mono); color: var(--ink-2); }
+.whybox .w-conf { font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--surface); color: var(--ink-3); }
+.whybox .ai { color: #7c3aed; }
+
+/* review a change */
+.fb-review { position: relative; }
+#freview { font: inherit; font-size: 12.5px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink); cursor: pointer; }
+#fcommits { position: absolute; top: 32px; left: 0; width: 560px; max-height: 60vh; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-lg); padding: 4px; z-index: 40; }
+#fcommits .res { font-size: 12px; cursor: pointer; }

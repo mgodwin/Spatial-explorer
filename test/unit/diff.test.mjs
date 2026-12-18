@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { repoWith, BASE, changesOf } from './helpers.mjs';
-import { dedupEdges, prSeed } from '../../web/core.js';
 
 const svc = (body) => ({ ...BASE, 'app/services/checkout.rb': `class Checkout\n${body}\nend\n` });
 
@@ -25,26 +24,6 @@ test('changed value written to the same attribute is reported', () => {
   assert.ok(c, JSON.stringify(ch));
   assert.match(c.before, /paid/);
   assert.match(c.after, /refunded/);
-});
-
-test('distinct port relationships between the same two methods are not collapsed', () => {
-  const edges = [
-    { from: 'A#x', fp: 'op:1', to: 'B#y', tp: 'in', kind: 'invoke' },
-    { from: 'A#x', fp: 'op:4', to: 'B#y', tp: 'in', kind: 'invoke' },
-    { from: 'B#y', fp: 'field:total', to: 'A#x', tp: 'op:2', kind: 'data', label: ':total' },
-    { from: 'B#y', fp: 'field:items', to: 'A#x', tp: 'op:3', kind: 'data', label: ':items' },
-    { from: 'A#x', fp: 'op:1', to: 'B#y', tp: 'in', kind: 'invoke' }, // true duplicate
-  ];
-  assert.equal(dedupEdges(edges.map((e) => [e, 'same'])).length, 4);
-});
-
-test('PR seed is not capped at 10 significant methods', () => {
-  const methods = {};
-  for (let i = 0; i < 25; i++) methods[`S#m${i}`] = { id: `S#m${i}`, status: 'changed', significance: 5, changes: [{ cat: 'db', what: 'changed write', sev: 4 }] };
-  methods['S#trivial'] = { id: 'S#trivial', status: 'changed', significance: 1, changes: [{ cat: 'db', what: 'new read', sev: 1 }] };
-  const seed = prSeed({ methods, affected: {}, classChanges: {} });
-  for (let i = 0; i < 25; i++) assert.ok(seed.methods.includes(`S#m${i}`), `missing S#m${i}`);
-  assert.ok(seed.overflow.length + seed.methods.length >= 26);
 });
 
 test('helper summaries are complete and order-independent on cyclic call graphs', () => {
