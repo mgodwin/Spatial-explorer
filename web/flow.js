@@ -912,7 +912,7 @@ function fxRail() {
   }
   const all = [...db.values(), ...rest];
   S.fxRows = all;
-  const now = all.filter((x) => !x.later), later = all.filter((x) => x.later), esc_ = all.filter((x) => x.escapes);
+  const now = all.filter((x) => !x.later), later = all.filter((x) => x.later), esc_ = all.filter((x) => x.escapes).sort((a, b) => ['http', 'mail', 'job', 'broadcast', 'search', 'redis', 'file'].indexOf(a.type) - ['http', 'mail', 'job', 'broadcast', 'search', 'redis', 'file'].indexOf(b.type));
   h += `<div class="r-sum"><b>${all.length} things</b> change outside this method, across ${fx.methods} methods it can run: <b>${now.length}</b> right away, <b>${later.length}</b> later in background jobs.${all.some((x) => x.maybe) ? ' Gray “possible” ones sit behind a choice made at runtime.' : ''}</div>`;
   if (esc_.length) h += `<div class="surprise"><b>${esc_.length} can't be undone by a rollback.</b> They run inside a database transaction, so if it fails they have already happened: ${esc_.slice(0, 3).map((x) => `<b>${esc((x.name || x.type).split('::').pop())}</b> (${esc(short(x.via))})`).join(', ')}${esc_.length > 3 ? ` and ${esc_.length - 3} more` : ''}.</div>`;
   h += '</div>';

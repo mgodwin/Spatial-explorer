@@ -1,4 +1,4 @@
-// Records the use-case walkthroughs: node test/review-video.mjs <pr-invite|pr-strike|ui-boost> out.webm
+// Records the use-case walkthroughs: node test/review-video.mjs <pr-invite|pr-strike|ui-boost|editor|static> out.webm
 // Needs the server running on :4173 with the mastodon corpus.
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright'); // globally installed
@@ -10,7 +10,7 @@ const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: W, height: H }, recordVideo: { dir: '/tmp/vid', size: { width: W, height: H } } });
 const p = await ctx.newPage();
 p.on('pageerror', (e) => console.log('pageerror', e.message));
-const URLS = { editor: 'm=FollowService%23call', 'pr-invite': 'pr=048c1f099', 'pr-strike': 'pr=db13cc1ea', 'ui-boost': 'm=FollowService%23call' };
+const URLS = { static: 'pr=db13cc1ea&m=Admin::ModerationAction%23status_ids', editor: 'm=FollowService%23call', 'pr-invite': 'pr=048c1f099', 'pr-strike': 'pr=db13cc1ea', 'ui-boost': 'm=FollowService%23call' };
 await p.goto(`http://localhost:4173/flow.html?repo=mastodon&${URLS[scene]}`);
 await p.addStyleTag({ content: '#fakecur{position:fixed;z-index:99;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:rgba(13,153,255,.35);border:2px solid #0d99ff;pointer-events:none;transition:transform .1s} #fakecur.down{transform:scale(.7)} #caption{position:fixed;z-index:98;left:50%;bottom:22px;transform:translateX(-50%);background:#1b1b1f;color:#fff;font:500 15px Inter,sans-serif;padding:9px 16px;border-radius:9px;box-shadow:0 8px 30px rgba(0,0,0,.25);max-width:900px;text-align:center}' });
 await p.evaluate(() => { const c = document.createElement('div'); c.id = 'fakecur'; document.body.append(c); const t = document.createElement('div'); t.id = 'caption'; t.hidden = true; document.body.append(t); addEventListener('mousemove', (e) => { c.style.left = e.clientX + 'px'; c.style.top = e.clientY + 'px'; }); addEventListener('mousedown', () => c.classList.add('down')); addEventListener('mouseup', () => c.classList.remove('down')); });
@@ -79,7 +79,7 @@ if (scene === 'pr-invite') {
   await say('⫽ starts a second trace beside this one. Cards in both traces are marked.');
   await click('.fc[data-k="FollowService#direct_follow!"] [data-a="split"]', { hover: '.fc[data-k="FollowService#direct_follow!"]', pause: 6500 });
   await say('');
-} else {
+} else if (scene === 'ui-boost') {
   await say('Starting from the UI: I see a “Boost” button and want to know what it really does.');
   await wait(3000);
   await click('#fsearch', { pause: 400 });
@@ -92,6 +92,42 @@ if (scene === 'pr-invite') {
   await click('.fc[data-k*="ReblogService#call"] [data-a="open"]', { hover: '.fc[data-k*="ReblogService#call"]', pause: 3800 });
   await say('Boosting starts 2 jobs right away. Those fan out to 8 kinds of job, email and push notifications later.');
   await wait(4800);
+} else if (scene === 'static') {
+  const go = async (m, tab) => {
+    await p.evaluate(async ([m, tab]) => { flow.S.railOpen = true; flow.S.railTab = tab; await flow.focusOn(m); }, [m, tab]);
+    await p.waitForFunction((m) => document.querySelector('.fc.focus')?.dataset.k === m && !/Following everything/.test(document.querySelector('#rail')?.textContent || ''), m, { timeout: 60000 });
+    await wait(1400);
+  };
+  await p.waitForSelector('.pr-brk', { timeout: 60000 });
+  await say('PR #41945 again. Now the PR box says what could break before I read a line.');
+  await wait(3800);
+  await point('.pr-brk', 2000);
+  await say('status_ids used to return nil when a checkbox was off. Now it always returns the reported posts.');
+  await point('.pr-brk .pr-bt', 4200);
+  await say('Every caller now gets a value where it got nil: the delete query, the removal job, the strike email. That is the bug and the fix.');
+  await point('.pr-brk .pr-row >> nth=1', 5200);
+  await p.evaluate(() => { flow.S.pr = null; flow.S.rev = null; });
+  await say('Side effects: the ⚡ tab lists everything FollowService can change, through every method it runs.');
+  await go('FollowService#call', 'fx');
+  await point('.r-sum', 4200);
+  await say('Records and the exact columns set, deletes that cascade, then jobs, email and HTTP. Now or later.');
+  await point('.fx-row .cols', 3600);
+  await say('Click one to lay out the path that causes it.');
+  await click('.fx-row:has-text("PushNotificationWorker")', { pause: 4400 });
+  await say('');
+  await go('TranslateStatusService#call', 'up');
+  await say('A hidden choice: which translation API answers is picked at runtime. The line says what decides it.');
+  await point('.fc.focus .choice', 5200);
+  await say('');
+  await go('ProcessLinksService#call', 'fx');
+  await say('Things a rollback can’t undo: inside its database transaction, this method resolves remote links, which can publish live updates.');
+  await point('.surprise', 5200);
+  await say('');
+  await go('ActivityPub::Activity::Block#perform', 'fx');
+  await say('Gap check: when another server blocks you, this runs. The local BlockService also clears collections and notification permissions.');
+  await point('.r-g.gap', 5600);
+  await say('A missed step, or on purpose? The tool asks; you decide.');
+  await wait(3200);
 }
 await say('');
 await wait(1200);
