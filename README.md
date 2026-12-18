@@ -43,6 +43,7 @@ node test/stress.mjs
 | Trace a method | **Trace** on the file card (for the method the caret is in), or pick a search result. Its card goes in the middle: callers traced back to their entry points on the left, everything it runs on the right. `Esc` goes back to the file |
 | Detail | `−` / `+` on a card: name → purpose → steps → source → edit the file (⌘S saves and re-indexes) |
 | Follow a line | Click a step (or a line of source) to open just what that line runs; `▸` opens everything; ⌘-click a name in source goes to its definition |
+| Zoom | ⌘+ / ⌘− (Ctrl on Windows/Linux) zoom the canvas, ⌘0 back to 100%; pinch or ⌘-scroll zooms at the pointer. Plain scroll pans |
 | Move a card | Drag it by its header or any part that isn't a button, step or code. Lines follow; the spot is kept until you trace something else |
 | Re-center | Double-click a card. `Esc` steps back |
 | Why is this here? | Hover a step on the focused card and click **why?**: git history of those lines, plus Claude's reading of it when credentials are set |
