@@ -295,3 +295,8 @@ body.embed #fbar .brand, body.embed #fbar .fb-sep, body.embed #fbar .fb-hint { d
 .fc-btns .ftrace { width: auto; padding: 0 8px; font-size: 11px; }
 .fc-btns .ftrace code { font-family: var(--mono); font-size: 10.5px; }
 .fc-btns .ftrace[disabled] { opacity: .45; }
+
+/* cards can be dragged by any part that isn't a control */
+.fc .fc-h { cursor: grab; }
+.fc.dragging { cursor: grabbing; box-shadow: 0 8px 28px rgba(0,0,0,.16); z-index: 5; transition: none; }
+.fc.dragging .fc-h { cursor: grabbing; }
