@@ -39,7 +39,8 @@ node test/stress.mjs
 | Action | How |
 |---|---|
 | Find something | The file tree on the left (folders → files → methods), or `/` to search methods, routes and words you see on screen |
-| Look at a method | Click it in the tree or a search result. Its card goes in the middle: callers traced back to their entry points on the left, everything it runs on the right |
+| Read or edit a file | Click it in the tree: it opens as an editor (⌘S saves and re-indexes). Clicking a method in the tree opens its file at that method. Nothing is traced yet |
+| Trace a method | **Trace** on the file card (for the method the caret is in), or pick a search result. Its card goes in the middle: callers traced back to their entry points on the left, everything it runs on the right. `Esc` goes back to the file |
 | Detail | `−` / `+` on a card: name → purpose → steps → source → edit the file (⌘S saves and re-indexes) |
 | Follow a line | Click a step (or a line of source) to open just what that line runs; `▸` opens everything; ⌘-click a name in source goes to its definition |
 | Re-center | Double-click a card. `Esc` steps back |
