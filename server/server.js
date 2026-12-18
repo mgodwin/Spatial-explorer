@@ -1,6 +1,9 @@
 // Spatial Software Explorer — server.
 // Holds behavioral-IR indexes in memory (one per repo@rev), answers lazy
 // neighborhood queries, serves source text, and computes semantic diffs.
+import { uiSearch } from './ui.js';
+import { columnReaders, columnUses, effects, gaps } from './flow.js';
+import { flowNode, upstream, docComment, entries, prSummary } from './flow.js';
 import { buildStory, registeredAs } from './story.js';
 import { purpose } from './purpose.js';
 import { meaning } from './meaning.js';
@@ -11,6 +14,7 @@ import { inferArgTypes } from './argtypes.js';
 import { traceValue } from './trace.js';
 import { computeDomains } from './domains.js';
 import { entryPoints } from './entry.js';
+import { buildPane, relabel, why } from './pane.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -58,11 +62,23 @@ async function resolveRev(repo, rev) {
   return (await git(repo, 'rev-parse', rev)).trim();
 }
 
+const wtSeen = {};
 async function getIndex(repo, rev) {
   if (!REPOS[repo]) Object.assign(REPOS, loadRepos()); // pick up repos cloned after start
   if (!REPOS[repo]) throw new Error(`unknown repo ${repo}: add it to repos.json (paths are relative to ${ROOT})`);
   const sha = await resolveRev(repo, rev);
   const key = `${repo}@${sha}`;
+  if (sha === 'WORKTREE' && indexes.has(key)) {
+    // files edited outside the app: re-index when the working tree changed (checked at most every 2 s)
+    const w = (wtSeen[repo] ||= { at: 0, sig: null });
+    if (Date.now() - w.at > 2000) {
+      w.at = Date.now();
+      const st = await git(repo, 'status', '--porcelain').catch(() => '');
+      const sig = hash(st + st.split('\n').map((l) => l.slice(3).trim()).filter(Boolean).map((f) => { try { return fs.statSync(path.join(REPOS[repo], f)).mtimeMs; } catch { return 0; } }).join(','));
+      if (w.sig !== null && sig !== w.sig) indexes.delete(key);
+      w.sig = sig;
+    }
+  }
   if (!indexes.has(key)) indexes.set(key, buildIndex(repo, sha).catch((e) => { indexes.delete(key); throw e; }));
   return indexes.get(key);
 }
@@ -354,6 +370,48 @@ async function handle(req, res) {
       const idx = await getIndex(repo, rev);
       return json(res, await annotate(idx, repo, REPOS[repo], q.id, { generate: q.mode === 'generate' }));
     }
+    case '/api/pane': {
+      const idx = await getIndex(repo, rev);
+      const pane = buildPane(idx, q.id);
+      if (!pane) return json(res, { error: 'unknown method' });
+      return json(res, { ...pane, labels: await relabel(idx, repo, REPOS[repo], q.id, { generate: q.mode === 'generate' }) });
+    }
+    case '/api/flow/node': {
+      const idx = await getIndex(repo, rev);
+      const node = flowNode(idx, REPOS[repo], q.id);
+      if (!node) return json(res, { error: 'unknown method' });
+      if (node.column) return json(res, { ...node, doc: `Column on ${node.column.table}${node.column.models.length ? ` (${node.column.models.join(', ')})` : ''}: ${node.column.writers} places write it, ${node.column.readers} read it.` });
+      const pane = buildPane(idx, q.id);
+      return json(res, { ...node, rows: pane?.rows || [], iface: pane?.iface, doc: docComment(idx, REPOS[repo], q.id) });
+    }
+    case '/api/flow/entries': {
+      const idx = await getIndex(repo, rev);
+      const q2 = (q.q || '').toLowerCase().split(/\s+/).filter(Boolean);
+      const ents = entries(idx, REPOS[repo]);
+      const cols = [];
+      if (q2.length) { const F = idx._flow; for (const [t, cs] of F?.columns?.tables || []) for (const c of cs) { const k = `${t}.${c}`; if (q2.every((w) => k.includes(w))) cols.push({ id: `col:${k}`, kind: 'column', text: `${k}` }); } }
+      return json(res, [...cols.slice(0, 4), ...ents.filter((e) => q2.every((w) => `${e.text} ${e.id}`.toLowerCase().includes(w))).slice(0, 12)]);
+    }
+    case '/api/flow/ui': {
+      const idx = await getIndex(repo, rev);
+      return json(res, uiSearch(REPOS[repo], q.q || '', entries(idx, REPOS[repo])));
+    }
+    case '/api/flow/pr': {
+      const head = await getIndex(repo, q.sha), base = await getIndex(repo, `${q.sha}^`);
+      return json(res, prSummary(head, base, REPOS[repo], head.sha));
+    }
+    case '/api/flow/effects': {
+      const idx = await getIndex(repo, rev);
+      return json(res, { ...effects(idx, REPOS[repo], q.id), gaps: gaps(idx, REPOS[repo], q.id) });
+    }
+    case '/api/flow/up': {
+      const idx = await getIndex(repo, rev);
+      return json(res, q.id.startsWith('col:') ? columnReaders(idx, REPOS[repo], q.id) : upstream(idx, REPOS[repo], q.id));
+    }
+    case '/api/why': {
+      const idx = await getIndex(repo, rev);
+      return json(res, await why(idx, repo, REPOS[repo], q.id, q.row, { generate: q.mode !== 'cached', rev: idx.sha }));
+    }
     case '/api/explain': {
       const idx = await getIndex(repo, rev);
       return json(res, await explain(idx, repo, REPOS[repo], meaning(idx, REPOS[repo], q.id), { generate: q.mode !== 'cached' }));
@@ -380,6 +438,23 @@ async function handle(req, res) {
         if (!q.field || uses.length) out.push({ from: c.from, op: c.op, uses });
       }
       return json(res, out);
+    }
+    case '/api/flow/save': {
+      // the editor card: write one file in the working tree, then drop the working-tree
+      // index so the next request re-indexes (about 4 s on Mastodon)
+      if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+      let body = '';
+      for await (const ch of req) { body += ch; if (body.length > 5e6) throw new Error('too large'); }
+      const { file, text } = JSON.parse(body);
+      const root = path.resolve(REPOS[repo]);
+      const abs = path.resolve(root, file);
+      if (!abs.startsWith(root + path.sep) || !/\.rb$/.test(abs) || !fs.existsSync(abs)) return json(res, { error: 'can only edit existing .rb files in the repo' });
+      fs.writeFileSync(abs, text);
+      wtSeen[repo] = { at: Date.now(), sig: null }; // our own write: don't count it as an outside edit
+      for (const k of [...indexes.keys()]) if (k === `${repo}@WORKTREE`) indexes.delete(k);
+      const t0 = Date.now();
+      await getIndex(repo, undefined);
+      return json(res, { ok: true, ms: Date.now() - t0 });
     }
     case '/api/source': {
       const sha = await resolveRev(repo, rev);

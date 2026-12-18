@@ -49,7 +49,7 @@ function effectsOf(idx, target) {
   return Object.values(fx).some((x) => x.length) ? fx : null;
 }
 
-function frameOf(o, ops) {
+export function frameOf(o, ops) {
   const F = [];
   for (const c of o.ctx || []) {
     const [kind, id] = c.split(':');

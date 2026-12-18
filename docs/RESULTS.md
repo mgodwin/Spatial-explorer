@@ -581,3 +581,77 @@ records and their callbacks are no longer revealed as neighbour cards; error edg
 `push_bulk` counts as starting a job. Inspect now centres tall cards vertically.
 Limitations: condition wording is mechanical ("local, no public key, no keypairs?"), not domain phrasing;
 some association appends are attributed to the wrong model (MoveWorker#rewrite_follows! shows "Account new record").
+
+## Method panes: interface card + pseudocode + Why (Dec 17, from the design canvas)
+
+Double-click a method card (or select it and press Enter) to open it as a pane on the right; Shift+double-click still inspects on the canvas. Esc closes. `#pane=A,B` in the URL restores open panes.
+
+- **Interface card** (server/pane.js, deterministic): name; in = parameters plus instance variables read before being set (rewrite_follows! "reads @source_account, @target_account"); lookups done before anything else ("looks up Account ×2"); out = job → "nothing · runs as a background job", else fields / tail value / "result of X"; a rescue around the whole method becomes an out note ("returns true on RecordNotFound"); callers ("queued by MoveService").
+- **Pseudocode body**: rows from the method's own IR ops, not inlined helpers. If / Otherwise (else of the same decision), For each, In one transaction, If it fails with. Guards fold to one row. Own helpers are one row each that open their own pane; other components only when they have effects (predicates and readers are plumbing). Tags = records written / jobs started / external systems of the callee.
+- **"Say more than the code" rule**: top lookups move to the interface; repeated calls fold (update_count! ×2); 3+ consecutive single-line helpers merge into one group row (expand to see/open each); unresolved chained lookups are counted in the footer and shown in the </> view instead of as rows (unresolved calls with arguments or a bang stay as rows).
+- **Claude layer** (only when a pane opens, cached under .cache/pane per material hash): one call relabels rows (ids fixed, cannot add/remove) and writes a one/two-sentence summary + plain "out". Without credentials the pane shows the deterministic labels.
+- **Why** (per row, on demand): `git log -L a,b:file` on the row's lines (a condition includes its branches), formatting commits dropped (rubocop/lint/style), then one Claude call with source, callee source and commit messages → why + confidence (confident / likely / unclear purpose) + basis + history sentence. Cached under .cache/why. History shows even without credentials.
+- Sweep over 262 Mastodon methods: 0 errors, 4.3 rows per pane on average (max 29). MoveWorker#perform reads: If both local → rewrite follows, update_count ×2; Otherwise → queue follow unfollows; group(copy notes, carry blocks, carry mutes); raise saved error. Why on its condition returns the same 4 commits found by hand (#11980, #12301, #19998, #24808).
+- Not built yet: the "not carried over" gap check, PR-diff highlighting of interface cards, lines from the canvas card to the first pane.
+
+## Flow view: ways in (upstream to the roots) and everything it runs (downstream), Dec 17
+
+`web/flow.html?repo=mastodon&m=FollowService%23call` (also "Flow ↗" in a method pane header). Server: `server/flow.js`, endpoints `/api/flow/node` and `/api/flow/up`.
+
+What it shows, all deterministic from the IR plus a few Rails conventions read from source:
+- **Downstream** = all of the app's own code that runs because of a line. Three kinds of line: direct calls (solid, like go to definition); implied (dotted violet) from the exact line that saves a record to each callback and validation Rails runs for that save, grouped and ordered as Rails runs them, framework code hidden; later (dashed orange) to jobs (`perform_async`) and mailers (`deliver_later`). A mailer method chosen at runtime (`public_send(type)`) is shown as "picked at runtime" with its candidate methods, not guessed.
+- Every card and step carries what it sets off **transitively**: records written, jobs, email, HTTP, Redis, and how many methods can run. FollowService#call reaches 233 methods, 7 models, 5 jobs, email and HTTP (the HTTP is ActivityPub::DeliveryWorker → Request#perform, three hops into a job).
+- **Upstream** walks callers back to the roots (HTTP routes by controller convention, tootctl commands, rake tasks read from lib/tasks, incoming ActivityPub activities, schedulers), crossing jobs ("later") and callbacks ("on save"). Never a caller count. The rail groups roots by kind and calls out the minority kinds ("Not only web requests: also tootctl accounts migrate, another server sends FeatureRequest, scheduled: ScheduledStatuses"). Pinning a root lays its path out as cards on the left.
+- Cards: − / + per card (name → purpose (doc comment, file) → steps → source), `</>` flips to the real file scrolled to the method, ▸ opens everything a card runs, a step or code line opens just what that line runs, double-click re-centers, Esc undoes one action. Zoom is only the camera (pinch / ⌘-scroll); plain scroll pans; scroll inside a file scrolls the file.
+
+New resolution done in `flowIndex` (lazy, once per index, ~290 ms on Mastodon; queries then take 0–2 ms):
+- Receiver types for calls the indexer left open: params and ivars typed by callers or by name (`source_account` → Account, exact class names like `request` → Request), associations (`active_relationships.create_with(...).find_or_create_by!` → Follow, has_many through ancestors and concerns), and return types (`build_request(...)` returns `Request.new(...).tap {}` so `.perform` → Request#perform). 307 more calls resolved across Mastodon (268 by name, 34 typed, 5 by callers). Spot check: 25 random name-typed edges all looked right reading the call sites. Paths that rely on a name-typed step are marked "likely" in the rail.
+- Implied edges: 1,459 across Mastodon. Includes `validates ... language: true` → LanguageValidator, `validates_with FollowLimitValidator, on: :create` (respects on:), and callbacks added by concern macros (`rate_limit by: :account` → the after_create/after_rollback blocks inside RateLimitable's `class_methods`), shown with their source since they have no method name.
+- Mastodon numbers for FollowService#call: 40 entry points (38 HTTP incl. filters, 8 incoming activities, 5 tootctl, 1 schedule); 33 only through a background job. Account#follow!: 47. Follow#increment_cache_counters (a callback): 44, reached via "on save" edges.
+
+Limitations:
+- Routes are by controller convention, not read from routes.rb (custom routes show the conventional path).
+- `before_action` filters are roots only when nothing else reaches; they are listed last, folded.
+- Dynamic dispatch (`public_send`, `constantize`, ActivityPub::Activity.factory) has no edge; activity handlers become roots as "another server sends X", which is the right reading for this app but not a general rule.
+- Name-based typing can be wrong on unusual names; such edges are marked, and unresolved calls ending in `!` stay visible on the card ("Not resolved").
+- Upstream stops after 600 methods or 14 hops (it says so). Source is read from the working tree, so a non-HEAD rev may show slightly different lines.
+- Walkthrough: `node test/flow-video.mjs out.webm` (server on :4173).
+
+## Use-case walkthroughs (Dec 17, evening)
+
+Three cold walkthroughs on Mastodon, recorded with `node test/review-video.mjs <pr-invite|pr-strike|ui-boost> out.webm`.
+
+**1. Mentioned on PR #41458 (invite uses, `?pr=048c1f099`).** What helped: the PR box shows the *behavior* diff of saving a User (counter_cache +1/−1 replaced by an after_create +1), so the point of the fix (deleting an account no longer returns the invite use) is readable before any diff line. "Created by / Destroyed by" lists who runs it. Friction found and fixed: counter_cache and Devise sign-up were invisible; `x = X.new; x.save` counted as an update; camera fit ignored the rail.
+
+**2. Mentioned on PR #41945 (moderation strikes, `?pr=db13cc1ea`).** The changed method lives in an abstract base class. Friction found and fixed: template-method dispatch left "no caller found"; then override fan-out produced wrong paths until upstream became receiver-aware (per-seed BFS with a class constraint) and local variables got typed. Now 4 real paths through two subclasses. Still missing: a data-flow answer to "where does status_ids come from?" (server/trace.js has traceValue, not wired in).
+
+**3. Start from the screen ("Boost").** New: `server/ui.js` maps words on screen → en.json key → components showing it → imported action (one more hop through thin wrappers) → API request → controller. Boost, Authorize, Mute, Block resolve to the right controller action. Limits: when the screen doesn't import the action directly we match by name (labelled "matched by name"); "Unboost" wrongly lands on the reblog request; server-rendered (Rails view) screens are not covered.
+
+**Routes are read, not guessed.** `indexer/routes.rb` walks config/routes (Prism AST, nothing executes): 664 routes on Mastodon; skipped: mount ×3, devise_for, doorkeeper, 17 verb lines with no resolvable controller. FollowService upstream went from mostly "likely" guessed paths to 0 guesses; public controller methods with no route are no longer shown as endpoints. Limit: routes come from the working tree even in PR mode.
+
+**Entry-point compression.** Upstream is a trie: at most 4 callers per node (HTTP > federation > CLI > scheduled > rake, roots first, fewest hops), then "+N more callers" and "N entry points behind this" stacks; single-child chains auto-expand. FollowService: 70 roots → 4 cards + 3 stacks on first view.
+
+## Editor card and split (Dec 17, late)
+
+Model agreed with Mark: a card is code; a line = "this line calls code that lives elsewhere" (direct, callbacks via save, jobs later); left = who uses it back to the roots, right = what it uses. The editor is the most zoomed-in card.
+
+- ✎ on a code view edits the real file in place (highlighted overlay on a textarea; no autocomplete). ⌘S → `POST /api/flow/save` writes the file (existing .rb inside the repo only) and re-indexes: 4.0–4.8 s on Mastodon (full re-index; per-file incremental indexing is the next speedup). The canvas redraws, new edges from the edited card open and flash, changed lines are green, and a toast diffs what the focus sets off (e.g. "+ job BootstrapTimelineWorker · 233 → 245 methods").
+- Edits made outside the app are noticed: the working-tree index is re-checked (git status + mtimes) at most every 2 s.
+- ⌘-click a name in code view: another file → its card opens to the right from that line; same file → scroll in place with "← back to line N". If a line dispatches to several subclasses, ⌘-click picks the one whose name matches.
+- ⫽ (or ⌥-click) opens a second trace in a split (iframe of the same page). Cards on both sides get an "in both" marker; hovering one lights its twin. Opening a split hides the rail for room.
+- Recorded: `node test/review-video.mjs editor out.webm` (edits mastodon/app/services/follow_service.rb; revert with git checkout afterwards).
+
+## Static answers: choices, columns, effects, breakage, gaps (Dec 18)
+
+Mark: production data is optional; patterns are labelled only when they hide which code runs.
+
+- **Hidden choices.** A call whose receiver is picked at runtime fans out to every candidate and says what decides it: `TranslationService.configured` (strategy, chosen by `configuration.deepl[:api_key].present?`, each an adapter over an external API), `ActivityPub::Activity.factory` (16 handlers, picked by `json['type']`), `send("end_of_support_#{…}")` (3 mailer methods). 8 such sites on Mastodon. Template method: "each subclass defines its own".
+- **Columns are cards.** db/schema.rb + every write/read: setters, hash keys in create/update/where, permitted params, serializer `attributes`, predicate checks. 3313 uses over 123 tables. `accounts.locked`: 5 writers, 11 readers grouped by checks / queries / computes / reads, 2 serializers.
+- **What it changes** (rail tab ⚡). Records and the columns set, cascades (dependent: and database foreign keys with on_delete), jobs, email, HTTP, Redis writes, cache, broadcasts, search index, files. Each item keeps its path; click to lay it out. FollowService#call: 35 items over 233 methods (17 now, 18 later). Pure reads (redis get/type, cache read, client setup) are left out.
+- **Not undone on rollback.** Items reached inside a transaction (a `transaction` block, or before/after save/destroy callbacks) that can't be rolled back. after_commit resets it; paths through a runtime choice are "possible" and never flagged. Scan of service `call` and controller create/update/destroy: 11 flagged. Real ones include ProcessLinksService resolving remote URLs (HTTP, then RemoveStatusService broadcasts) inside `Status.transaction`, ProcessMentionsService making HTTP requests inside one, and Bookmark's after_destroy writing Redis.
+- **PR mode: what could break.** Per changed method: return value nil vs not (with every caller, marking those that test for nil), parameters (removed / new required, with call sites), worker `perform` arguments (jobs already queued), schema changes (removed column → code still using it; NULL allowed → readers; NOT NULL → writers). Plus an effects diff per changed method. #41945: "status_ids could return nil before; now always returns a value" with its 3 callers: the delete query, the RemovalWorker push, the strike email, which is exactly the bug. #42359: 3 columns can now be NULL, with their readers.
+- **Scheduler roots.** config/sidekiq.yml (every / cron / interval), sidekiq-cron, Solid Queue recurring.yml and whenever: "every 1 minute: AccountsStatusesCleanup", "daily (cron): UserCleanup".
+- Walkthrough: `node test/review-video.mjs static out.webm`.
+- **Gap check.** Other public services, controllers, jobs or handlers that create or delete the same record (callers of the same writer, plus other writers); effects most of them have and this one lacks. Mastodon finds few peers; the useful hit: an incoming ActivityPub Block doesn't remove the blocker from the target's collections or delete NotificationPermission, unlike BlockService. Unknown whether intended.
+
+**Accuracy (`node test/accuracy.mjs`, seed 7).** 40 random entry-point paths (243 hops) and 40 random effects (121 hops). Every hop's source line was checked to contain the callee's name, its job class, or a save for a callback: 359/364; the 5 others are `super` calls, which are correct. Hand-checked 70 random hops for the right target: 70/70. Every effect points at a real write line after dropping reads. Precision is high; **recall is the weak side**. `node test/recall.mjs`: of app calls to a uniquely named app method, 24% are linked; hand-classifying 25 misses, about a quarter are true misses (the rest are the same name on another receiver). True misses: Rails `delegate`, helper modules mixed into views/controllers, methods on objects the HTTP library returns, Devise's `resource`. Fixed this round: `X.instance` (Singleton, +386 edges: ActivityPub::TagManager is everywhere) and concern `class_methods do` (Account.find_local!, Account.representative were instance methods in the index).
