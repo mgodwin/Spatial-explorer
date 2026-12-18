@@ -402,6 +402,10 @@ export function flowIndex(idx, repoRoot) {
     return null;
   };
   const colsOf = (model) => { const t = model && tableOf(model); return t ? tables.get(t) : null; };
+  // foreign keys with on_delete: the database deletes or unlinks child rows itself, no callbacks
+  const fks = new Map(); // parent table -> [{child, how}]
+  for (const ln of read('db/schema.rb')) { const m = /^\s*add_foreign_key "([^"]+)", "([^"]+)".*on_delete: :(\w+)/.exec(ln); if (m) { if (!fks.has(m[2])) fks.set(m[2], []); fks.get(m[2]).push({ child: m[1], how: m[3] }); } }
+  const modelOfTable = (t) => { for (const mdl of models) if (tableOf(mdl) === t && !idx.ancestors(mdl).some((a) => a !== mdl && models.has(a) && tableOf(a) === t)) return mdl; return null; };
   const colEvents = []; // {model, col, mid, file, line, kind: write|read|query|serialize, how}
   const usageOf = (txt, col) => {
     const rx = new RegExp(`\\b${col}\\b\\??\\s*(\\.(nil|present|blank|empty|any|zero)\\?)?`);
@@ -634,7 +638,7 @@ export function flowIndex(idx, repoRoot) {
   for (const ev of colEvents) { const k = `${ev.table}.${ev.col}`; if (!byCol.has(k)) byCol.set(k, []); byCol.get(k).push(ev); }
   const writesAt = new Map();
   for (const ev of colEvents) if (ev.kind === 'write') { const k = `${ev.mid}|${ev.line}`; if (!writesAt.has(k)) writesAt.set(k, new Set()); writesAt.get(k).add(ev.col); }
-  const columns = { byCol, tables, tableOf, colsOf, writesAt, count: colEvents.length };
+  const columns = { byCol, tables, tableOf, colsOf, writesAt, fks, modelOfTable, count: colEvents.length };
   idx._flow = { out, inn, typeOfExpr, rake, impliedFor, stats: { resolved, unresolved, choices, ms: Date.now() - t0 }, read, macroDefs, routes: routesFor(repoRoot), columns, assocHooks, assocTarget: (model, name) => { for (const a of [model, ...idx.ancestors(model)]) { const as = (idx.entities.get(a)?.rails?.associations || []).find((x) => x.name === name); if (as) { const c = as.class_name || camel(name.replace(/s$/, '').replace(/ie$/, 'y')); return models.has(c) ? c : constRes(c, model) || c; } } return null; } };
   console.log(`flow index: ${overrides} override edges, ${choices} choice calls, ${colEvents.length} column uses, ${resolved} calls typed, ${rake.length} rake call sites, ${Date.now() - t0}ms`);
   return idx._flow;
@@ -855,6 +859,12 @@ function cascade(F, model, depth = 0, seen = new Set()) {
     const target = F.assocTarget?.(model, m[2]);
     out.push({ assoc: m[2], how: m[1], model: target, then: target && m[1] === 'destroy' ? cascade(F, target, depth + 1, seen) : [] });
   }
+  const t = F.columns?.tableOf(model);
+  for (const fk of (t && F.columns.fks.get(t)) || []) {
+    if (out.some((o) => o.model && F.columns.tableOf(o.model) === fk.child)) continue;
+    const child = F.columns.modelOfTable(fk.child);
+    out.push({ assoc: fk.child, how: fk.how === 'cascade' ? 'db-cascade' : fk.how === 'nullify' ? 'db-nullify' : fk.how, model: child, db: true, then: child && fk.how === 'cascade' ? cascade(F, child, depth + 1, seen) : [] });
+  }
   return out;
 }
 
@@ -993,5 +1003,127 @@ export function prSummary(head, base, repoRoot, sha) {
     const evs = [...new Set([...added, ...gone].map((x) => x.on))];
     behavior.push({ model, added, removed: gone, writers: Object.fromEntries(evs.map((ev) => [ev, writers(ev).slice(0, 30)])) });
   }
-  return { sha, subject, hunks, changed, removed, behavior };
+  const effectsDiff = prEffects(head, base, repoRoot, changed);
+  const breaks = prBreaks(head, base, repoRoot, sha, changed, git);
+  return { sha, subject, hunks, changed, removed, behavior, effectsDiff, breaks };
+}
+
+// What each changed method now causes that it didn't (and the reverse), by effect, not by path.
+function prEffects(head, base, repoRoot, changed) {
+  const key = (it) => it.type === 'db' ? `db|${it.model}|${it.op}` : it.type === 'cascade' ? `cascade|${it.model}` : `${it.type}|${(it.name || '').split('::').pop()}`;
+  const label = (it) => it.type === 'db' ? `${it.op === 'create' ? 'creates' : it.op === 'destroy' ? 'deletes' : 'updates'} ${it.model.split('::').pop()}` : it.type === 'cascade' ? `deleting ${it.model.split('::').pop()} cascades` : `${{ job: 'starts', mail: 'sends', http: 'calls', redis: 'Redis', cache: 'cache', broadcast: 'broadcasts', search: 'search index', file: 'file' }[it.type] || it.type} ${(it.name || '').split('::').pop()}`;
+  const out = [];
+  for (const c of changed.slice(0, 40)) {
+    if (c.added || !base.methods.has(c.id)) continue;
+    const a = new Map(effects(base, repoRoot, c.id).items.map((it) => [key(it), it]));
+    const b = new Map(effects(head, repoRoot, c.id).items.map((it) => [key(it), it]));
+    const added = [...b].filter(([k]) => !a.has(k)).map(([, it]) => ({ label: label(it), type: it.type, later: it.later, via: it.via, line: it.line, path: it.path }));
+    const gone = [...a].filter(([k]) => !b.has(k)).map(([, it]) => ({ label: label(it), type: it.type, later: it.later, via: it.via, line: it.line }));
+    // columns a write now sets or no longer sets
+    for (const [k, it] of b) if (it.type === 'db' && a.has(k)) {
+      const ca = new Set(a.get(k).columns || []), cb = new Set(it.columns || []);
+      const plus = [...cb].filter((x) => !ca.has(x)), minus = [...ca].filter((x) => !cb.has(x));
+      if (plus.length) added.push({ label: `${label(it)}: now sets ${plus.join(', ')}`, type: 'db', via: it.via, line: it.line });
+      if (minus.length) gone.push({ label: `${label(it)}: no longer sets ${minus.join(', ')}`, type: 'db', via: it.via, line: it.line });
+    }
+    if (added.length || gone.length) out.push({ id: c.id, added, removed: gone });
+  }
+  return out;
+}
+
+// Things the change can break elsewhere, each with the places to look at.
+function canBeNil(m) {
+  const rs = (m?.ops || []).filter((o) => o.k === 'RETURN');
+  if (!rs.length) return false;
+  if (rs.some((o) => /^nil$/.test(o.label || ''))) return true;
+  // `x if cond` / `return x if cond` with no return on the other side
+  const top = new Map();
+  for (const o of rs) { const g = o.guard?.[0]; if (!g) return false; const k = g[0]; top.set(k, (top.get(k) || new Set()).add(g[1])); }
+  return [...top.values()].some((v) => !(v.has('then') && v.has('else')));
+}
+const testsNil = (text, name) => {
+  const i = text.search(new RegExp(`\\b${name.replace(/[?!]/g, '\\$&')}(?![\\w?!])`));
+  if (i < 0) return false;
+  const before = text.slice(0, i), after = text.slice(i + name.length);
+  return /\b(if|unless|elsif)\s+!?$|!\s*$|\b(if|unless)\b.*$/.test(before) && !/=\s*$/.test(before) || /^(&\.|\.nil\?|\.present\?|\.blank\?|\.presence|\s*\|\||\s*\?\s)/.test(after);
+};
+const NILCHECK = /\bif\b|\bunless\b|&\.|\.nil\?|\.present\?|\.blank\?|\|\||\.presence|\? .* :/;
+function parseSchema(text) {
+  const t = new Map(); let cur = null;
+  for (const l of (text || '').split('\n')) {
+    const c = /^\s*create_table "([^"]+)"/.exec(l); if (c) { cur = new Map(); t.set(c[1], cur); continue; }
+    if (cur && /^\s*end\b/.test(l)) { cur = null; continue; }
+    const col = cur && /^\s*t\.(\w+)\s+"([^"]+)"(.*)$/.exec(l);
+    if (col && col[1] !== 'index') cur.set(col[2], `${col[1]}${col[3].replace(/,?\s*comment:.*$/, '')}`.trim());
+  }
+  return t;
+}
+function prBreaks(head, base, repoRoot, sha, changed, git) {
+  const out = [];
+  const F = flowIndex(head, repoRoot);
+  const callSites = (id) => (head.callers.get(id) || []).map((c) => { const m = head.methods.get(c.from); const op = m?.ops[c.op]; const line = op?.loc?.[0]; return { from: c.from, file: m?.file, line, text: line ? (F.read(m.file)[line - 1] || '').trim() : '' }; }).filter((x) => x.file);
+  for (const c of changed) {
+    const a = base.methods.get(c.id), b = head.methods.get(c.id);
+    if (!a || !b) continue;
+    // 1. signature
+    const sig = (m) => (m.params || []).map((p) => `${p.kind}:${p.name}`).join(',');
+    if (sig(a) !== sig(b)) {
+      const pa = new Map((a.params || []).map((p) => [p.name, p.kind])), pb = new Map((b.params || []).map((p) => [p.name, p.kind]));
+      const goneP = [...pa.keys()].filter((n) => !pb.has(n)), newReq = [...pb].filter(([n, k]) => !pa.has(n) && /req/.test(k)).map(([n]) => n);
+      const sites = callSites(c.id);
+      const worker = /#perform$/.test(c.id);
+      const show = (ps) => `(${ps.map((p) => p.kind.startsWith('key') ? `${p.name}:` : p.kind === 'opt' ? `[${p.name}]` : p.kind === 'rest' ? `*${p.name}` : p.name).join(', ')})`;
+      out.push({ kind: worker ? 'job-args' : 'signature', id: c.id, text: worker
+        ? `Job arguments changed ${show(a.params || [])} → ${show(b.params || [])}. Jobs already queued with the old arguments will run against the new code after deploy.`
+        : `Parameters changed ${show(a.params || [])} → ${show(b.params || [])}.${goneP.length ? ` Removed: ${goneP.join(', ')}.` : ''}${newReq.length ? ` New required: ${newReq.join(', ')}.` : ''}`,
+        sites: (worker ? enqueueSites(head, F, c.id) : sites).slice(0, 20), siteNote: worker ? 'places that enqueue it' : 'call sites to check' });
+    }
+    // 2. nil or not
+    const na = canBeNil(a), nb = canBeNil(b);
+    if (na !== nb) {
+      const ids = [c.id, ...((F.overrides?.get?.(c.id)) || [])];
+      const sites = callSites(c.id);
+      // callers of the base method name dispatch here too (template method)
+      const nm = c.id.split('#')[1];
+      for (const [mid, es] of F.out) for (const e of es) if (e.conf === 'override' && e.to === c.id) for (const x of es.filter((y) => y.to === c.id)) sites.push({ from: mid, file: head.methods.get(mid)?.file, line: x.line, text: (F.read(head.methods.get(mid)?.file || '')[x.line - 1] || '').trim() });
+      const all = [...new Map(sites.map((x) => [`${x.file}:${x.line}`, x])).values()];
+      for (const x of all) x.tests = testsNil(x.text, nm);
+      const checks = all.filter((x) => x.tests);
+      out.push({ kind: 'nil', id: c.id, text: na
+        ? `Could return nil before; now always returns a value. Every caller now gets a value where it used to get nil${checks.length ? `, and ${checks.length} of them test for nil, so that branch no longer runs` : ''}:`
+        : `Can now return nil. ${all.length - checks.length} of ${all.length} caller${all.length === 1 ? '' : 's'} use the result without testing it for nil:`,
+        sites: (na ? all : all.filter((x) => !x.tests)).slice(0, 20), siteNote: na ? 'callers' : 'callers that do not test for nil' });
+      void ids; void nm;
+    }
+  }
+  // 3. schema: removed, renamed or retyped columns, against code in this commit that still uses them
+  let sa = '', sb = '';
+  try { sa = git('show', `${sha}^:db/schema.rb`); sb = git('show', `${sha}:db/schema.rb`); } catch { /* no schema */ }
+  if (sa && sb && sa !== sb) {
+    const A = parseSchema(sa), B = parseSchema(sb);
+    for (const [table, cols] of A) {
+      const nb = B.get(table);
+      if (!nb) { out.push({ kind: 'table', id: `col:${table}`, text: `Table ${table} is dropped.`, sites: [] }); continue; }
+      for (const [col, def] of cols) {
+        const d2 = nb.get(col);
+        const uses = () => columnUses(head, repoRoot, `${table}.${col}`).uses.filter((u) => head.methods.has(u.mid)).map((u) => ({ from: u.mid, file: head.methods.get(u.mid).file, line: u.line, text: `${u.kind}: ${u.how || ''}` }));
+        if (d2 === undefined) out.push({ kind: 'column', id: `col:${table}.${col}`, text: `Column ${table}.${col} is removed.`, sites: uses().slice(0, 20), siteNote: 'code that still uses it' });
+        else if (d2 !== def) {
+          const nullNow = /null: false/.test(def) && !/null: false/.test(d2), notNullNow = !/null: false/.test(def) && /null: false/.test(d2);
+          const typeA = def.split(/[\s,]/)[0], typeB = d2.split(/[\s,]/)[0];
+          if (typeA !== typeB || nullNow || notNullNow) {
+            const us = columnUses(head, repoRoot, `${table}.${col}`).uses.filter((u) => head.methods.has(u.mid));
+            const pick = nullNow ? us.filter((u) => u.kind !== 'write') : notNullNow ? us.filter((u) => u.kind === 'write') : us;
+            out.push({ kind: 'column', id: `col:${table}.${col}`, text: `Column ${table}.${col}: ${typeA !== typeB ? `type ${typeA} → ${typeB}` : nullNow ? 'can now be NULL (readers may meet nil)' : 'can no longer be NULL (writers must set it)'}.`, sites: pick.slice(0, 20).map((u) => ({ from: u.mid, file: head.methods.get(u.mid).file, line: u.line, text: `${u.kind}: ${u.how || ''}` })), siteNote: nullNow ? 'readers' : notNullNow ? 'writers' : 'uses' });
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+function enqueueSites(idx, F, performId) {
+  const out = [];
+  for (const [mid, es] of F.out) for (const e of es) if (e.kind === 'later' && e.to === performId) { const m = idx.methods.get(mid); out.push({ from: mid, file: m?.file, line: e.line, text: (F.read(m?.file || '')[e.line - 1] || '').trim() }); }
+  return out;
 }

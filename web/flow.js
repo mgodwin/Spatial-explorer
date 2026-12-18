@@ -892,7 +892,7 @@ function fxRow(it, i) {
     const verb = it.op === 'create' ? 'creates' : it.op === 'destroy' ? 'deletes' : 'updates';
     main = `${verb} <b>${esc(it.model.split('::').pop())}</b>${it.cols?.length ? ` <span class="cols">${it.cols.slice(0, 6).map((c) => `<span class="col" data-a="col" data-id="col:${esc(it.table)}.${esc(c)}">${esc(c)}</span>`).join('')}${it.cols.length > 6 ? ` +${it.cols.length - 6}` : ''}</span>` : ''}${it.n > 1 ? ` <span class="h">${it.n} places</span>` : ''}`;
   } else if (it.type === 'cascade') {
-    const walk = (c, d = 0) => c.map((x) => `<div class="casc" style="padding-left:${d * 12}px">${x.how === 'destroy' ? 'destroys' : x.how === 'delete_all' ? 'deletes (no callbacks)' : x.how === 'nullify' ? 'unlinks' : x.how === 'restrict_with_error' || x.how === 'restrict_with_exception' ? 'refuses if it has' : x.how.replace('_', ' ')} its ${esc(x.assoc)}${x.then?.length ? walk(x.then, d + 1) : ''}</div>`).join('');
+    const walk = (c, d = 0) => c.map((x) => `<div class="casc" style="padding-left:${d * 12}px">${x.how === 'destroy' ? 'destroys' : x.how === 'delete_all' ? 'deletes (no callbacks)' : x.how === 'nullify' ? 'unlinks' : x.how === 'db-cascade' ? 'the database deletes' : x.how === 'db-nullify' ? 'the database unlinks' : x.how === 'restrict_with_error' || x.how === 'restrict_with_exception' ? 'refuses if it has' : x.how.replace('_', ' ')} ${x.db ? '' : 'its '}${esc(x.assoc)}${x.db ? ' <span class=\"h\">(foreign key)</span>' : ''}${x.then?.length ? walk(x.then, d + 1) : ''}</div>`).join('');
     main = `deleting a <b>${esc(it.model.split('::').pop())}</b> also:${walk(it.chain.slice(0, 12))}${it.chain.length > 12 ? `<div class="casc">+${it.chain.length - 12} more</div>` : ''}`;
   } else main = `<b>${esc((it.name || '').split('::').pop())}</b>`;
   return `<div class="fx-row" data-a="fx" data-i="${i}"><div class="t">${main}</div><div class="m">${tags}<span class="via">${esc(via)}</span></div></div>`;
@@ -985,6 +985,23 @@ function prHTML() {
       for (const x of b.removed.filter((x) => x.on === ev)) h += `<div class="pr-row rem">− ${esc(x.label)} <span class="pr-src">was ${esc(x.file.split('/').pop())}:${x.line}</span></div>`;
       const ws = b.writers[ev] || [];
       if (ws.length) h += `<div class="pr-w">${ev === 'create' ? 'Created' : ev === 'destroy' ? 'Destroyed' : 'Updated'} by ${ws.slice(0, 4).map((w) => `<span class="chip" data-a="go" data-id="${esc(w)}">${esc(short(w))}</span>`).join(' ')}${ws.length > 4 ? ` +${ws.length - 4}` : ''}</div>`;
+    }
+  }
+  if (pr.breaks?.length) {
+    h += `<div class="pr-sec">Could break</div>`;
+    for (const b of pr.breaks) {
+      h += `<div class="pr-brk"><div class="pr-bt"><span class="pr-bk">${esc({ nil: 'return value', signature: 'parameters', 'job-args': 'queued jobs', column: 'column', table: 'table' }[b.kind] || b.kind)}</span> <span class="chip" data-a="go" data-id="${esc(b.id)}">${esc(short(b.id))}</span> ${esc(b.text)}</div>`;
+      for (const x of b.sites || []) h += `<div class="pr-row" data-a="go" data-id="${esc(x.from)}" title="${esc(x.text)}">${esc(short(x.from))}${x.tests ? ' <span class="pr-mod">tests for nil</span>' : ''} <span class="pr-src">${esc((x.file || '').split('/').pop())}:${x.line}</span><div class="pr-code">${esc(x.text.slice(0, 90))}</div></div>`;
+      if (!b.sites?.length && b.siteNote) h += `<div class="pr-w">No ${esc(b.siteNote)} found.</div>`;
+      h += '</div>';
+    }
+  }
+  if (pr.effectsDiff?.length) {
+    h += `<div class="pr-sec">What it now causes, and no longer causes</div>`;
+    for (const e of pr.effectsDiff) {
+      h += `<div class="pr-ev"><span class="chip" data-a="go" data-id="${esc(e.id)}">${esc(short(e.id))}</span></div>`;
+      for (const x of e.added) h += `<div class="pr-row add">+ ${esc(x.label)}${x.later ? ' (later)' : ''} <span class="pr-src">${esc(short(x.via))}:${x.line}</span></div>`;
+      for (const x of e.removed) h += `<div class="pr-row rem">− ${esc(x.label)} <span class="pr-src">was ${esc(short(x.via))}:${x.line}</span></div>`;
     }
   }
   if (pr.changed.length || pr.removed.length) {
