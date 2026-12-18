@@ -743,3 +743,5 @@ Mark: "we've accumulated a bunch of cruft"; the canvas is the product, and "Flow
 - Not moved yet: model cards (Status: create/update/destroy with callbacks) and value tracing from parameters (server/trace.js is kept for it).
 
 **Files open as editors (Dec 18, Mark).** Clicking a file in the tree no longer starts any analysis: it opens the whole file as an editable card (⌘S saves and re-indexes; read-only in PR mode). Clicking a method in the tree opens its file at that method. Tracing is on request: **Trace** on the file card traces the method the caret is in (the button names it; disabled while there are unsaved edits). `Esc` from a trace returns to the file. `/api/file` now returns each method's line range for this. Saving accepts any existing source file of the four languages, not only .rb.
+
+**Cards can be dragged (Dec 18, Mark).** Any card (trace cards and the file editor) moves by its header or any part that isn't a control, step, code or editor text; lines follow live. Dragged positions override the automatic layout until the next trace starts (opening more cards keeps them). Only the dragged card moves, not its subtree.

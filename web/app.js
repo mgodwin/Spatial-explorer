@@ -28,7 +28,8 @@ const S = {
   kindsOff: new Set(),
   hist: [],
   cam: { x: 0, y: 0, k: 1 },
-  placed: new Map(),     // key -> {x, y, w, h, side, depth}
+  placed: new Map(),
+  moved: new Map(),      // key -> {x, y} for cards dragged by hand     // key -> {x, y, w, h, side, depth}
 };
 const $ = (s) => document.querySelector(s);
 const EMBED = !!qs.get('embed'); // the right side of a split
@@ -76,7 +77,7 @@ async function back() {
 async function focusOn(id, { keep = false } = {}) {
   if ((S.focus || S.file) && !keep) remember();
   S.focus = id; S.file = null;
-  S.open = new Map(); S.level = new Map(); S.pinned = new Set(); S.upOpen = new Set(); S.upAll = new Set();
+  S.open = new Map(); S.level = new Map(); S.pinned = new Set(); S.upOpen = new Set(); S.upAll = new Set(); S.moved = new Map();
   history.replaceState(null, '', `?repo=${S.repo}&m=${encodeURIComponent(id)}${S.pr ? `&pr=${S.pr.sha.slice(0, 12)}` : ''}`);
   document.title = `${short(id)} · Spatial`;
   $('#fempty').hidden = true;
@@ -450,8 +451,10 @@ function renderFileCard({ center = false } = {}) {
       <div class="ed-bar"><span>${esc(S.file)}${ro ? ' · read-only while reviewing' : ' · ⌘S saves'}${S.fileDirty ? ' · <b>unsaved</b>' : ''}</span>${ro ? '' : `<button data-a="fsave" ${S.fileDirty ? '' : 'disabled'}>Save</button>`}</div></div>`;
   cardsEl.innerHTML = `<div class="fc filecard focus" data-k="file:${esc(S.file)}"><div class="fc-h"><span class="fc-name"><span class="ow">${esc(S.file.split('/').slice(0, -1).join('/'))}</span><span class="mn"><b>${esc(S.file.split('/').pop())}</b></span></span><div class="fc-btns"><button class="ftrace" data-a="ftrace" disabled>Trace</button></div></div><div class="fc-b">${body}</div></div>`;
   svg.innerHTML = '';
-  S.placed = new Map([[`file:${S.file}`, { x: 0, y: 0 }]]);
-  S.lines = { down: { depth: new Map(), kids: new Map() }, up: { depth: new Map(), kids: new Map() } };
+  const fk = `file:${S.file}`, fp = S.moved.get(fk) || { x: 0, y: 0 };
+  S.placed = new Map([[fk, fp]]);
+  { const c = cardsEl.firstElementChild; c.style.left = fp.x + 'px'; c.style.top = fp.y + 'px'; }
+  S.lines = null; // nothing is traced in a file card
   renderRail();
   if (center) { S.cam = { x: 40, y: 24, k: 1 }; applyCam(); }
   const ta = cardsEl.querySelector('textarea.fed'); if (ta) syncTraceBtn(ta);
@@ -693,6 +696,7 @@ async function render({ center = false } = {}) {
   const ups = up.kids.get(S.focus) || [];
   const upH = ups.reduce((t, c) => t + size.get(c.key).h + GAP_Y, -GAP_Y);
   { let cy = Math.min(0, -(upH - size.get(S.focus).h) / 2); columns(up, xu, ups.map((c) => { const r = { key: c.key, want: cy }; cy += size.get(c.key).h + GAP_Y; return r; })); }
+  for (const [k, p] of S.moved) if (pos.has(k)) pos.set(k, { ...pos.get(k), x: p.x, y: p.y }); // cards someone dragged stay where they were put
   for (const [k, p] of pos) { const c = el.get(k); c.style.left = p.x + 'px'; c.style.top = p.y + 'px'; }
   S.placed = pos;
   // keep code windows scrolled to their method
@@ -830,7 +834,36 @@ cardsEl.addEventListener('scroll', (e) => {
 }, true);
 
 // ---------------------------------------------------------------- interaction
+// ---------------------------------------------------------------- dragging cards
+// Grab a card anywhere that isn't a control, a step, code or the editor, and move it.
+// Lines follow; the spot is kept until the next trace starts.
+let cardDrag = null, justDragged = false;
+cardsEl.addEventListener('pointerdown', (e) => {
+  const card = e.target.closest('.fc');
+  if (!card || e.button !== 0) return;
+  if (e.target.closest('button, textarea, input, select, .code, .st, .chip, .rb, .res, [data-a]:not([data-a="name"])')) return;
+  cardDrag = { card, k: card.dataset.k, x: e.clientX, y: e.clientY, l: card.offsetLeft, t: card.offsetTop, moved: false, id: e.pointerId };
+});
+window.addEventListener('pointermove', (e) => {
+  if (!cardDrag) return;
+  const dx = (e.clientX - cardDrag.x) / S.cam.k, dy = (e.clientY - cardDrag.y) / S.cam.k;
+  if (!cardDrag.moved && Math.hypot(dx, dy) < 3) return;
+  if (!cardDrag.moved) { cardDrag.moved = true; cardDrag.card.classList.add('dragging'); getSelection()?.removeAllRanges(); }
+  cardDrag.card.style.left = cardDrag.l + dx + 'px'; cardDrag.card.style.top = cardDrag.t + dy + 'px';
+  drawLines();
+});
+window.addEventListener('pointerup', () => {
+  if (!cardDrag) return;
+  const d = cardDrag; cardDrag = null;
+  if (!d.moved) return;
+  d.card.classList.remove('dragging');
+  const p = { x: d.card.offsetLeft, y: d.card.offsetTop };
+  S.moved.set(d.k, p);
+  if (S.placed.has(d.k)) S.placed.set(d.k, { ...S.placed.get(d.k), ...p });
+  justDragged = true; setTimeout(() => { justDragged = false; }, 0); // the click that ends a drag isn't a click
+});
 cardsEl.addEventListener('click', async (e) => {
+  if (justDragged) { e.stopPropagation(); return; }
   const t = e.target.closest('[data-a]');
   const card = e.target.closest('.fc');
   if (!t || !card) return;
