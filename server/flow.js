@@ -871,6 +871,50 @@ export function effects(idx, repoRoot, mid, { maxNodes = 500 } = {}) {
   idx._effects.set(mid, res);
   return res;
 }
+// Sibling gap check: other methods that create (or update, destroy) the same record as this one.
+// What most of them also cause, and this one doesn't, is worth a look: a missed step, or on purpose.
+const fxKey = (it) => it.type === 'db' ? `db|${it.model}|${it.op}` : it.type === 'cascade' ? null : `${it.type}|${(it.name || '').split('::').pop()}`;
+export function gaps(idx, repoRoot, mid) {
+  const F = flowIndex(idx, repoRoot);
+  const mine = effects(idx, repoRoot, mid);
+  const own = new Set(mine.items.map(fxKey).filter(Boolean));
+  const out = [];
+  // records this method writes itself, or one call down
+  const writes = mine.items.filter((it) => it.type === 'db' && !it.later && !it.maybe && it.path.length <= 3 && it.op !== 'update');
+  const done = new Set();
+  for (const w of writes) {
+    const k = `${w.model}|${w.op}`;
+    if (done.has(k)) continue; done.add(k);
+    const sibs = [];
+    // other callers of the method that does the write (they share its callbacks, so those cancel out)
+    const mineSet = new Set(mine.items.filter((it) => !it.maybe).flatMap((it) => it.path));
+    if (w.via !== mid) for (const e of F.inn.get(w.via) || []) if (e.conf !== 'choice' && e.conf !== 'override' && !mineSet.has(e.from) && e.from !== mid && !sibs.includes(e.from)) sibs.push(e.from);
+    for (const [id, es] of F.out) {
+      if (id === mid || mineSet.has(id) || sibs.includes(id)) continue; // not my own helpers
+      if (es.some((e) => e.kind === 'write' && e.model === w.model && (w.op === 'destroy' ? /destroy|delete/.test(e.persist) : /new record|create|insert|find_or_create/.test(e.persist)))) sibs.push(id);
+      if (sibs.length >= 16) break;
+    }
+    // peers only: services, controllers, jobs, handlers, commands; not model helpers
+    const peer = (id) => { const m = idx.methods.get(id); const ln = idx.entities.get(m?.owner)?.lane; return m && m.visibility !== 'private' && ln !== 'model' && ln !== 'view' && ln !== 'mail'; };
+    for (let i = sibs.length - 1; i >= 0; i--) if (!peer(sibs[i])) sibs.splice(i, 1);
+    // callers that only wrap a sibling are the same place
+    const top = sibs.filter((id) => !sibs.some((o) => o !== id && (F.out.get(o) || []).some((e) => e.to === id))).slice(0, 10);
+    if (!top.length) continue;
+    const count = new Map();
+    for (const id of top) for (const key of new Set(effects(idx, repoRoot, id).items.filter((it) => !it.maybe).map(fxKey).filter(Boolean))) {
+      if (key.startsWith(`db|${w.model}|`) || /^(redis|cache|file)\|/.test(key) || /^db\|.*\|update$/.test(key)) continue;
+      if (!count.has(key)) count.set(key, []);
+      count.get(key).push(id);
+    }
+    const miss = [...count].filter(([key, ids]) => !own.has(key) && ids.length >= (top.length <= 2 ? top.length : Math.ceil(top.length * 0.6))).map(([key, ids]) => {
+      const [type, a, b] = key.split('|');
+      return { key, type, label: type === 'db' ? `${b === 'create' ? 'create' : b === 'destroy' ? 'delete' : 'update'} ${a.split('::').pop()}` : `${{ job: 'start', mail: 'send', http: 'call', redis: 'Redis', cache: 'cache', broadcast: 'broadcast', search: 'index', file: 'file' }[type] || type} ${a}`, by: ids };
+    }).sort((x, y) => y.by.length - x.by.length).slice(0, 8);
+    if (miss.length) out.push({ model: w.model, op: w.op, siblings: top, missing: miss });
+  }
+  return out;
+}
+
 // dependent: :destroy / :delete_all chains from a model, a few levels deep
 function cascade(F, model, depth = 0, seen = new Set()) {
   if (depth > 3 || seen.has(model)) return [];

@@ -2,7 +2,7 @@
 // Holds behavioral-IR indexes in memory (one per repo@rev), answers lazy
 // neighborhood queries, serves source text, and computes semantic diffs.
 import { uiSearch } from './ui.js';
-import { columnReaders, columnUses, effects } from './flow.js';
+import { columnReaders, columnUses, effects, gaps } from './flow.js';
 import { flowNode, upstream, docComment, entries, prSummary } from './flow.js';
 import { buildStory, registeredAs } from './story.js';
 import { purpose } from './purpose.js';
@@ -402,7 +402,7 @@ async function handle(req, res) {
     }
     case '/api/flow/effects': {
       const idx = await getIndex(repo, rev);
-      return json(res, effects(idx, REPOS[repo], q.id));
+      return json(res, { ...effects(idx, REPOS[repo], q.id), gaps: gaps(idx, REPOS[repo], q.id) });
     }
     case '/api/flow/up': {
       const idx = await getIndex(repo, rev);

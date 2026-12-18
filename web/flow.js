@@ -916,6 +916,12 @@ function fxRail() {
   h += `<div class="r-sum"><b>${all.length} things</b> change outside this method, across ${fx.methods} methods it can run: <b>${now.length}</b> right away, <b>${later.length}</b> later in background jobs.${all.some((x) => x.maybe) ? ' Gray “possible” ones sit behind a choice made at runtime.' : ''}</div>`;
   if (esc_.length) h += `<div class="surprise"><b>${esc_.length} can't be undone by a rollback.</b> They run inside a database transaction, so if it fails they have already happened: ${esc_.slice(0, 3).map((x) => `<b>${esc((x.name || x.type).split('::').pop())}</b> (${esc(short(x.via))})`).join(', ')}${esc_.length > 3 ? ` and ${esc_.length - 3} more` : ''}.</div>`;
   h += '</div>';
+  for (const g of fx.gaps || []) {
+    const m = g.model.split('::').pop(), verb = g.op === 'destroy' ? 'delete' : 'create';
+    h += `<div class="r-g gap"><div class="r-gh">Other places that ${verb} a ${esc(m)}</div><div class="r-gs">${g.siblings.length === 1 ? `The other place that ${verb}s a ${esc(m)} also does these` : `Most of the ${g.siblings.length} other places that ${verb} a ${esc(m)} also do these`}, and this one doesn't. A missed step, or on purpose?</div>`;
+    for (const x of g.missing) h += `<div class="fx-row"><div class="t"><b>${esc(x.label)}</b> <span class="h">${x.by.length} of ${g.siblings.length}</span></div><div class="m">${x.by.slice(0, 3).map((b) => `<span class="chip" data-a="go" data-id="${esc(b)}">${esc(short(b))}</span>`).join(' ')}</div></div>`;
+    h += '</div>';
+  }
   for (const [t, title, sub] of FXG) {
     const xs = all.map((x, i) => [x, i]).filter(([x]) => x.type === t);
     if (!xs.length) continue;
