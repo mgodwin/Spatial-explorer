@@ -417,6 +417,12 @@ export function flowIndex(idx, repoRoot) {
   const WRITE_HASH = /\b(update!?|update_columns|update_column|update_all|create!?|new|build|insert!?|upsert|find_or_create_by!?|find_or_initialize_by|create_with|assign_attributes|first_or_create!?|where)\s*\(/;
   let resolved = 0, unresolved = 0, choices = 0;
   const fxOf = (o) => {
+    const lab = `${o.recv || ''}.${o.name || ''} ${o.label || ''}`;
+    if (/^(cache|redis)$/.test(o.name || '') && /^(Rails)?$/.test((o.recv || '').trim())) return null; // the accessor, not a use
+    if (/Rails\.cache\b/.test(lab)) return 'cache';
+    if (/\bredis\b.*\.publish\b|\bpublish\(|ActionCable\.server\.broadcast|\bbroadcast_to\b/.test(lab)) return 'broadcast';
+    if (/\bupdate_index\b|Index\.(import!?|update|delete|bulk)\b/.test(lab)) return 'search';
+    if (/\b(File|FileUtils|IO)\.(write|open|delete|rm|mv|cp|binwrite)|Paperclip|\.attach\(/.test(lab)) return 'file';
     if (o.external) return /HTTP|Net::HTTP|Faraday|Excon|Typhoeus/.test(o.external) ? 'http' : /Redis/.test(o.external) ? 'redis' : null;
     if (/^(redis|with_redis)\b/.test(o.recv || '') || o.name === 'with_redis') return 'redis';
     if (o.mail || /Mailer\b/.test(o.recv || '') && /deliver/.test(o.label)) return 'mail';
@@ -626,8 +632,10 @@ export function flowIndex(idx, repoRoot) {
   }
   const byCol = new Map();
   for (const ev of colEvents) { const k = `${ev.table}.${ev.col}`; if (!byCol.has(k)) byCol.set(k, []); byCol.get(k).push(ev); }
-  const columns = { byCol, tables, tableOf, colsOf, count: colEvents.length };
-  idx._flow = { out, inn, typeOfExpr, rake, impliedFor, stats: { resolved, unresolved, choices, ms: Date.now() - t0 }, read, macroDefs, routes: routesFor(repoRoot), columns };
+  const writesAt = new Map();
+  for (const ev of colEvents) if (ev.kind === 'write') { const k = `${ev.mid}|${ev.line}`; if (!writesAt.has(k)) writesAt.set(k, new Set()); writesAt.get(k).add(ev.col); }
+  const columns = { byCol, tables, tableOf, colsOf, writesAt, count: colEvents.length };
+  idx._flow = { out, inn, typeOfExpr, rake, impliedFor, stats: { resolved, unresolved, choices, ms: Date.now() - t0 }, read, macroDefs, routes: routesFor(repoRoot), columns, assocHooks, assocTarget: (model, name) => { for (const a of [model, ...idx.ancestors(model)]) { const as = (idx.entities.get(a)?.rails?.associations || []).find((x) => x.name === name); if (as) { const c = as.class_name || camel(name.replace(/s$/, '').replace(/ie$/, 'y')); return models.has(c) ? c : constRes(c, model) || c; } } return null; } };
   console.log(`flow index: ${overrides} override edges, ${choices} choice calls, ${colEvents.length} column uses, ${resolved} calls typed, ${rake.length} rake call sites, ${Date.now() - t0}ms`);
   return idx._flow;
 }
@@ -752,13 +760,13 @@ export function upstream(idx, repoRoot, mid, { maxNodes = 900, maxDepth = 14 } =
 }
 
 // ---- downstream -----------------------------------------------------------------------
-const FX = ['write', 'job', 'mail', 'http', 'redis', 'callback'];
+const FX = ['write', 'job', 'mail', 'http', 'redis', 'callback', 'cache', 'broadcast', 'search', 'file'];
 export function reach(idx, repoRoot, mid, { maxNodes = 400 } = {}) {
   const F = flowIndex(idx, repoRoot);
   idx._reach ||= new Map();
   if (idx._reach.has(mid)) return idx._reach.get(mid);
   const seen = new Map([[mid, { later: false, via: null }]]);
-  const r = { write: new Map(), job: new Map(), mail: new Map(), http: new Map(), redis: new Map(), callback: new Map(), methods: 0, unknown: 0 };
+  const r = { write: new Map(), job: new Map(), mail: new Map(), http: new Map(), redis: new Map(), callback: new Map(), cache: new Map(), broadcast: new Map(), search: new Map(), file: new Map(), methods: 0, unknown: 0 };
   let q = [mid];
   while (q.length && seen.size < maxNodes) {
     const next = [];
@@ -784,6 +792,70 @@ export function reach(idx, repoRoot, mid, { maxNodes = 400 } = {}) {
   for (const k of FX) res[k] = [...r[k]].map(([name, v]) => ({ name, ...v }));
   idx._reach.set(mid, res);
   return res;
+}
+
+// Everything a method can change outside itself, each with the path that causes it.
+// db writes carry their columns; destroys carry the cascade; anything that can't be undone
+// (job, email, HTTP, Redis, broadcast) but happens inside a transaction is flagged: if the
+// transaction rolls back, that already happened.
+const IRREVERSIBLE = new Set(['job', 'mail', 'http', 'redis', 'broadcast', 'search', 'file']);
+// Reads (get, exists?, pfcount) and client setup (Redis.new, HTTP.use) can't leak out of a rollback.
+const MUTATES = { redis: /\.(set|setex|incr|incrby|decr|del|unlink|expire|publish|pfadd|sadd|srem|zadd|zrem|zincrby|lpush|rpush|lpop|rpop|ltrim|hset|hdel|hincrby|mset|getdel|multi|pipelined)\b/, http: /\.(get|post|put|patch|delete|perform|request)\b|Request\.new/ };
+const mutates = (fx, name) => !MUTATES[fx] || MUTATES[fx].test(name || '');
+const TX_EVENTS = /^(before|after|around)_(save|create|update|destroy|validation)$|^validat/;
+export function effects(idx, repoRoot, mid, { maxNodes = 500 } = {}) {
+  const F = flowIndex(idx, repoRoot);
+  idx._effects ||= new Map();
+  if (idx._effects.has(mid)) return idx._effects.get(mid);
+  const txRanges = (id) => (idx.methods.get(id)?.ops || []).filter((o) => o.k === 'REGION' && /transaction/.test(o.label || o.kind || '') && o.loc).map((o) => [o.loc[0], o.loc[2]]);
+  const seen = new Map([[mid, { later: false, tx: false, maybe: false, parent: null, line: null }]]);
+  const items = new Map();
+  const pathTo = (id) => { const p = []; for (let c = id; c; c = seen.get(c)?.parent) p.unshift(c); return p; };
+  const add = (key, it) => { if (!items.has(key)) items.set(key, it); };
+  let q = [mid];
+  while (q.length && seen.size < maxNodes) {
+    const next = [];
+    for (const id of q) {
+      const st = seen.get(id);
+      const tr = txRanges(id);
+      for (const e of F.out.get(id) || []) {
+        if (e.conf === 'override') continue;
+        const later = st.later || e.kind === 'later';
+        const afterCommit = e.kind === 'implied' && /commit|rollback/.test(e.event || '');
+        const tx = !later && !afterCommit && (st.tx || tr.some(([a, b]) => e.line >= a && e.line <= b) || (e.kind === 'implied' && TX_EVENTS.test(e.event || '')));
+        const maybe = st.maybe || e.conf === 'choice' || e.conf === 'guess';
+        const base = { via: id, line: e.line, later, tx, maybe, path: pathTo(id) };
+        if (e.kind === 'write') {
+          const cols = [...(F.columns.writesAt.get(`${id}|${e.line}`) || [])];
+          const op = /destroy|delete/.test(e.persist) ? 'destroy' : /new record|create|insert|find_or_create/.test(e.persist) ? 'create' : 'update';
+          add(`db:${e.model}:${op}:${id}:${e.line}`, { type: 'db', model: e.model, table: F.columns.tableOf(e.model), op, persist: e.persist, columns: [...new Set(cols)], ...base });
+          if (op === 'destroy') add(`cascade:${e.model}`, { type: 'cascade', model: e.model, chain: cascade(F, e.model), ...base });
+        }
+        if (e.kind === 'effect') add(`${e.fx}:${id}`, { type: e.fx, name: e.label, ...base, escapes: tx && !maybe && IRREVERSIBLE.has(e.fx) && mutates(e.fx, e.label) });
+        if (e.kind === 'later') add(`job:${e.to || e.cls}`, { type: e.mail ? 'mail' : 'job', name: e.mail ? (e.to || e.cls) : ownerOf(e.to), ...base, later: st.later, escapes: tx && !maybe && !st.later });
+        if (e.to && !seen.has(e.to)) { seen.set(e.to, { later, maybe, tx: tx || (e.kind === 'implied' && TX_EVENTS.test(e.event || '')), parent: id, line: e.line }); next.push(e.to); }
+      }
+    }
+    q = next;
+  }
+  const out = [...items.values()];
+  const res = { id: mid, items: out, truncated: seen.size >= maxNodes, methods: seen.size - 1 };
+  idx._effects.set(mid, res);
+  return res;
+}
+// dependent: :destroy / :delete_all chains from a model, a few levels deep
+function cascade(F, model, depth = 0, seen = new Set()) {
+  if (depth > 3 || seen.has(model)) return [];
+  seen.add(model);
+  const hooks = F.assocHooks?.get(model) || [];
+  const out = [];
+  for (const h of hooks) {
+    const m = /dependent: (\w+) on (\w+)/.exec(h.label);
+    if (!m || m[1] === 'nil' || m[1] === 'false') continue;
+    const target = F.assocTarget?.(model, m[2]);
+    out.push({ assoc: m[2], how: m[1], model: target, then: target && m[1] === 'destroy' ? cascade(F, target, depth + 1, seen) : [] });
+  }
+  return out;
 }
 
 // One card: a method, its out-edges (one hop) with each target's own transitive reach.

@@ -81,6 +81,8 @@ async function focusOn(id, { keep = false } = {}) {
   const [d, up] = await Promise.all([node(id), api('flow/up', { id })]);
   if (d.error) { cardsEl.innerHTML = `<div class="fc" style="left:40px;top:40px;padding:12px">Unknown method ${esc(id)}</div>`; return; }
   S.up = up;
+  S.fx = null;
+  if (S.railTab === 'fx') loadFx();
   S.level.set(id, 2);
   openAll(id, d);
   // pin one path per kind of entry point, the shortest of each, so the left side starts useful
@@ -827,8 +829,9 @@ function renderRail() {
   rail.hidden = false; document.body.classList.add('rail-open');
   const up = S.up;
   const roots = up.roots;
+  if (S.railTab === 'fx' && !up.column) { rail.innerHTML = uiHTML() + prHTML() + fxRail(); return; }
   if (up.column) { rail.innerHTML = uiHTML() + prHTML() + columnRail(up); return; }
-  let h = uiHTML() + prHTML() + `<div class="r-h"><h2>Ways in<button class="x" data-a="close" title="Hide">×</button></h2><div class="for">${esc(short(up.id))}</div>`;
+  let h = uiHTML() + prHTML() + `<div class="r-h"><h2>${tabsHTML()}<button class="x" data-a="close" title="Hide">×</button></h2><div class="for">${esc(short(up.id))}</div>`;
   if (!roots.length) {
     h += `<div class="r-sum">${up.self ? `This is itself an entry point: <b>${esc(up.self.text)}</b>${up.self.routed ? ` <span class="cd" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">${esc(up.self.routed)}</span>` : ''}.` : rootOf(up.id) ? 'This is itself an entry point.' : 'Nothing in the app calls this. It may be called dynamically (by name), from a template, or only from tests.'}</div></div>`;
     rail.innerHTML = h; return;
@@ -861,6 +864,97 @@ function renderRail() {
   h += `<div class="r-note">Traced back through calls, jobs (later) and callbacks (on save) until code that nothing in the app calls: routes, commands, tasks, incoming activities. Click one to lay its path out on the left. ${up.truncated ? `Stopped after ${up.explored} methods; very long paths may be missing.` : ''}</div>`;
   rail.innerHTML = h;
 }
+
+// ---------------------------------------------------------------- what it changes (rail tab)
+// Everything that leaves the method: records and columns, cascades, jobs and email, HTTP, Redis,
+// cache, broadcasts, search, files. Each item keeps the path that causes it; click to lay it out.
+function tabsHTML() {
+  return `<span class="tabs"><span class="tab ${S.railTab !== 'fx' ? 'on' : ''}" data-a="tab" data-t="up">◎ Ways in</span><span class="tab ${S.railTab === 'fx' ? 'on' : ''}" data-a="tab" data-t="fx">⚡ What it changes</span></span>`;
+}
+async function loadFx() {
+  const id = S.focus;
+  const fx = await api('flow/effects', { id });
+  if (S.focus !== id) return;
+  S.fx = fx; renderRail();
+}
+const FXG = [
+  ['db', 'Database', 'Records it writes, and the columns it sets'],
+  ['cascade', 'Deletes that cascade', 'dependent: rules on the records it destroys'],
+  ['job', 'Jobs it starts', ''], ['mail', 'Email', ''],
+  ['http', 'Other servers (HTTP)', ''], ['broadcast', 'Live updates (streaming)', ''],
+  ['redis', 'Redis', ''], ['cache', 'Cache', ''], ['search', 'Search index', ''], ['file', 'Files', ''],
+];
+function fxRow(it, i) {
+  const via = it.via === S.focus ? `line ${it.line}` : `${short(it.via)}:${it.line}`;
+  const tags = `${it.later ? '<span class="b later">later</span>' : ''}${it.escapes ? '<span class="b esc" title="Runs inside a database transaction but cannot be undone: if the transaction rolls back, this already happened">not undone on rollback</span>' : ''}${it.maybe ? '<span class="b likely" title="On a path through a choice made at runtime (strategy or dispatch by type)">possible</span>' : ''}`;
+  let main = '';
+  if (it.type === 'db') {
+    const verb = it.op === 'create' ? 'creates' : it.op === 'destroy' ? 'deletes' : 'updates';
+    main = `${verb} <b>${esc(it.model.split('::').pop())}</b>${it.cols?.length ? ` <span class="cols">${it.cols.slice(0, 6).map((c) => `<span class="col" data-a="col" data-id="col:${esc(it.table)}.${esc(c)}">${esc(c)}</span>`).join('')}${it.cols.length > 6 ? ` +${it.cols.length - 6}` : ''}</span>` : ''}${it.n > 1 ? ` <span class="h">${it.n} places</span>` : ''}`;
+  } else if (it.type === 'cascade') {
+    const walk = (c, d = 0) => c.map((x) => `<div class="casc" style="padding-left:${d * 12}px">${x.how === 'destroy' ? 'destroys' : x.how === 'delete_all' ? 'deletes (no callbacks)' : x.how === 'nullify' ? 'unlinks' : x.how === 'restrict_with_error' || x.how === 'restrict_with_exception' ? 'refuses if it has' : x.how.replace('_', ' ')} its ${esc(x.assoc)}${x.then?.length ? walk(x.then, d + 1) : ''}</div>`).join('');
+    main = `deleting a <b>${esc(it.model.split('::').pop())}</b> also:${walk(it.chain.slice(0, 12))}${it.chain.length > 12 ? `<div class="casc">+${it.chain.length - 12} more</div>` : ''}`;
+  } else main = `<b>${esc((it.name || '').split('::').pop())}</b>`;
+  return `<div class="fx-row" data-a="fx" data-i="${i}"><div class="t">${main}</div><div class="m">${tags}<span class="via">${esc(via)}</span></div></div>`;
+}
+function fxRail() {
+  let h = `<div class="r-h"><h2>${tabsHTML()}<button class="x" data-a="close" title="Hide">×</button></h2><div class="for">${esc(short(S.focus))}</div>`;
+  const fx = S.fx;
+  if (!fx || fx.id !== S.focus) { if (!fx) loadFx(); return h + '<div class="r-sum">Following everything it runs…</div></div>'; }
+  // one row per model+operation for db writes (columns merged), one per item otherwise
+  const db = new Map(), rest = [];
+  for (const it of fx.items) {
+    if (it.type !== 'db') { rest.push(it); continue; }
+    const k = `${it.model}|${it.op}|${it.later}`;
+    const r = db.get(k);
+    if (r) { r.n++; for (const c of it.columns) if (!r.cols.includes(c)) r.cols.push(c); if (!it.maybe && r.maybe) Object.assign(r, { ...it, cols: r.cols, n: r.n }); }
+    else db.set(k, { ...it, cols: [...it.columns], n: 1 });
+  }
+  const all = [...db.values(), ...rest];
+  S.fxRows = all;
+  const now = all.filter((x) => !x.later), later = all.filter((x) => x.later), esc_ = all.filter((x) => x.escapes);
+  h += `<div class="r-sum"><b>${all.length} things</b> change outside this method, across ${fx.methods} methods it can run: <b>${now.length}</b> right away, <b>${later.length}</b> later in background jobs.${all.some((x) => x.maybe) ? ' Gray “possible” ones sit behind a choice made at runtime.' : ''}</div>`;
+  if (esc_.length) h += `<div class="surprise"><b>${esc_.length} can't be undone by a rollback.</b> They run inside a database transaction, so if it fails they have already happened: ${esc_.slice(0, 3).map((x) => `<b>${esc((x.name || x.type).split('::').pop())}</b> (${esc(short(x.via))})`).join(', ')}${esc_.length > 3 ? ` and ${esc_.length - 3} more` : ''}.</div>`;
+  h += '</div>';
+  for (const [t, title, sub] of FXG) {
+    const xs = all.map((x, i) => [x, i]).filter(([x]) => x.type === t);
+    if (!xs.length) continue;
+    xs.sort(([a], [b]) => a.maybe - b.maybe || a.later - b.later || a.path.length - b.path.length);
+    h += `<div class="r-g"><div class="r-gh">${esc(title)} <span class="why">${xs.length}</span></div>${sub ? `<div class="r-gs">${esc(sub)}</div>` : ''}`;
+    h += xs.slice(0, S.fxAll?.has(t) ? 999 : 8).map(([x, i]) => fxRow(x, i)).join('');
+    if (xs.length > 8 && !S.fxAll?.has(t)) h += `<div class="r-row" data-a="fxmore" data-k="${t}" style="color:var(--ink-3)"><span class="t">+ ${xs.length - 8} more</span></div>`;
+    h += '</div>';
+  }
+  h += `<div class="r-note">Everything this method's own code can cause, through calls, callbacks on save and jobs it starts. Click one to lay out the path that causes it on the right. ${fx.truncated ? 'Stopped after 500 methods.' : ''}</div>`;
+  return h;
+}
+// lay a path out on the canvas: open each hop from the focus to the method that causes the effect
+async function openPath(it) {
+  const p = it.path.length && it.path[0] === S.focus ? it.path : [S.focus, ...it.path];
+  const keys = [S.focus];
+  const add = (a, b) => { const set = S.open.get(a) || new Set(); set.add(b); S.open.set(a, set); };
+  for (let i = 0; i + 1 < p.length; i++) {
+    await node(p[i]);
+    const es = edgesOf(keys[keys.length - 1].startsWith('grp:') ? keys[keys.length - 2] : p[i]);
+    const e = es.find((x) => x.to === p[i + 1]);
+    if (!e) break;
+    if (e.kind === 'implied') { const g = `grp:${p[i]}:${e.at}:${e.model}`; add(p[i], g); add(g, p[i + 1]); keys.push(g); }
+    else add(p[i], e.childKey);
+    keys.push(p[i + 1]);
+  }
+  const last = p[p.length - 1];
+  if ((it.type === 'job' || it.type === 'mail')) {
+    await node(last);
+    const e = edgesOf(last).find((x) => x.kind === 'later' && x.line === it.line);
+    if (e?.childKey) { add(last, e.childKey); keys.push(e.childKey); }
+  }
+  S.hot = { key: last, line: it.line };
+  await render();
+  reveal(keys.slice(-3)); flash([last]);
+  const el = cardsEl.querySelector(`.fc[data-k="${CSS.escape(last)}"] [data-l^="${it.line}-"]`);
+  el?.classList.add('hot');
+}
+
 // a column's rail: who reads it, grouped by how; the serializers that send it out
 function columnRail(up) {
   const d = loaded(up.id);
@@ -906,6 +1000,10 @@ rail.addEventListener('click', (e) => {
   const t = e.target.closest('[data-a]');
   if (!t) return;
   if (t.dataset.a === 'close') { S.railOpen = false; renderRail(); return; }
+  if (t.dataset.a === 'tab') { S.railTab = t.dataset.t; renderRail(); return; }
+  if (t.dataset.a === 'fxmore') { (S.fxAll ||= new Set()).add(t.dataset.k); renderRail(); return; }
+  if (t.dataset.a === 'col') { focusOn(t.dataset.id); return; }
+  if (t.dataset.a === 'fx') { remember(); openPath(S.fxRows[+t.dataset.i]); return; }
   if (t.dataset.a === 'weak') { (S.showWeak ||= new Set()).add(t.dataset.k); renderRail(); return; }
   remember();
   if (t.dataset.a === 'pin') {
