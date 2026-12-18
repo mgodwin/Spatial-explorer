@@ -571,18 +571,32 @@ async function render({ center = false } = {}) {
     return xs;
   };
   const xd = colX(down, 1), xu = colX(up, -1);
+  // Each column is stacked on its own: a card sits level with its parent when there is room,
+  // otherwise just below the card above it. Opening a card adds cards to the next column and
+  // never moves the cards already in its own column.
   const pos = new Map();
-  const sub = (tree, k) => { const cs = tree.kids.get(k) || []; const t = cs.reduce((s, c) => s + sub(tree, c.key) + GAP_Y, -GAP_Y); return Math.max(size.get(k).h, cs.length ? t : 0); };
-  const place = (tree, xs, k, y) => {
-    if (!pos.has(k)) pos.set(k, { x: xs.get(tree.depth.get(k)), y });
-    let cy = y;
-    for (const c of tree.kids.get(k) || []) { place(tree, xs, c.key, cy); cy += sub(tree, c.key) + GAP_Y; }
+  const columns = (tree, xs, roots) => {
+    let level = roots;
+    for (let d = tree.depth.get(roots[0]?.key) ?? 1; level.length; d++) {
+      let bottom = -Infinity;
+      const next = [];
+      for (const { key, want } of level) {
+        if (pos.has(key)) continue;
+        const y = Math.max(want, bottom + GAP_Y);
+        pos.set(key, { x: xs.get(tree.depth.get(key)), y });
+        bottom = y + size.get(key).h;
+        let cy = y;
+        for (const c of tree.kids.get(key) || []) { next.push({ key: c.key, want: cy }); cy += size.get(c.key).h + GAP_Y; }
+      }
+      level = next;
+    }
   };
-  place(down, xd, S.focus, 0);
-  // upstream: a tree growing left, centered on the focus card's top
-  const upH = sub(up, S.focus);
-  let cy = Math.min(0, -(upH - size.get(S.focus).h) / 2);
-  for (const c of up.kids.get(S.focus) || []) { place(up, xu, c.key, cy); cy += sub(up, c.key) + GAP_Y; }
+  pos.set(S.focus, { x: 0, y: 0 });
+  { let cy = 0; columns(down, xd, (down.kids.get(S.focus) || []).map((c) => { const r = { key: c.key, want: cy }; cy += size.get(c.key).h + GAP_Y; return r; })); }
+  // upstream: the first column centered on the focus card, then the same stacking leftwards
+  const ups = up.kids.get(S.focus) || [];
+  const upH = ups.reduce((t, c) => t + size.get(c.key).h + GAP_Y, -GAP_Y);
+  { let cy = Math.min(0, -(upH - size.get(S.focus).h) / 2); columns(up, xu, ups.map((c) => { const r = { key: c.key, want: cy }; cy += size.get(c.key).h + GAP_Y; return r; })); }
   for (const [k, p] of pos) { const c = el.get(k); c.style.left = p.x + 'px'; c.style.top = p.y + 'px'; }
   S.placed = pos;
   // keep code windows scrolled to their method
