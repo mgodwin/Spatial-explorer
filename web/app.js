@@ -1,2482 +1,1162 @@
-// Spatial Software Explorer — canvas client.
+// Flow view. One method in the middle. To its right, everything of the app's own code
+// that runs because of it: direct calls (solid), what the framework runs for you when a
+// record is saved (dotted, from the exact line that saves), and work handed to jobs and
+// mailers (dashed, "later"). To its left, how the app gets there, traced back to the
+// entry points: HTTP routes, the command line, rake tasks, other servers, schedules.
 //
-// Model: a *materialized subgraph* of the repository's behavioral IR. Nothing is
-// shown until it is reached by search or by following a port. Every visible
-// object is a projection of an IR entity, and every port maps back to IR ops
-// with exact source locations.
-//
-// Detail is decided per card, not globally:
-//   footprint tier  ← focus (graph distance), pins, PR significance, local bias
-//   rendered LOD    ← projected screen size of that footprint (camera zoom)
-// so the focal method can show source while its neighbors show contracts and
-// the periphery shows names — foveated, not a scaled bitmap.
-import { dedupEdges, prSeed } from './core.js';
-import { regionHTML, regionSpan } from './region.js';
-import { storyHTML, effectsHTML, fullLines, mergeStories, storyTargets, markCrossings } from './story.js';
-import { initPanes, openPanes, paneIds, panesOpen } from './panes.js';
-import { highlightLine, langOf, esc } from './highlight.js';
+// Zoom is only the camera. − and + change one card's detail (name, purpose, steps,
+// source). </> flips a card to its real file. ▸ opens what a card runs; ◎ re-centers on
+// a card and lists its ways in. Everything comes from /api/flow/*, built from the IR.
 
-const $ = (s, el = document) => el.querySelector(s);
-const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const stage = $('#stage'), world = $('#world'), nodesEl = $('#nodes'), lanesEl = $('#lanes'), edgeG = $('#edgegroup');
+import { highlightLine, esc } from './highlight.js';
 
-// ------------------------------------------------------------------ state
+const qs = new URLSearchParams(location.search);
 const S = {
-  rgOpen: new Set(), // expanded helpers and callback lists inside behavior regions (mid|path)
-  detailZ: 0.55, // legacy (unused by method cards)
-  detail: 'auto',  // auto: fidelity follows the screen space each card has; manual: fixed level
-  fid: 2,          // requested level in manual mode (index into FID)
-  scope: 'uniform', // uniform: every card gets the level; focus: the focus gets more, the rest less
-  repo: null, head: 'WORKTREE', base: null,
-  pr: null,               // semantic diff payload
-  view: 'diff',           // before | diff | after (PR mode)
-  projection: 'execution',
-  cam: { x: 80, y: 60, z: 0.9 },
-  focus: null,            // method id or box id
-  selPort: null,          // {node, port}
-  valueHL: null,          // {method, ops:Set}
-  order: 0,
-  lens: 'folders',
+  repo: qs.get('repo') || 'mastodon',
+  rev: qs.get('rev') || '',
+  focus: null,
+  data: new Map(),       // method id -> /api/flow/node
+  src: new Map(),        // file -> lines
+  level: new Map(),      // card key -> 0 name | 1 purpose | 2 steps | 3 source
+  prevLevel: new Map(),
+  open: new Map(),       // card key -> Set of child keys shown to its right
+  up: null,
+  pinned: new Set(),
+  upOpen: new Set(),     // trie keys expanded on the left
+  upAll: new Set(),      // trie keys showing all callers, not just the top four
+  railOpen: !qs.get('embed'),
+  kindsOff: new Set(),
+  hist: [],
+  cam: { x: 0, y: 0, k: 1 },
+  placed: new Map(),     // key -> {x, y, w, h, side, depth}
 };
-const G = { boxes: new Map(), methods: new Map() };
-const cache = { method: new Map(), entity: new Map(), source: new Map(), consumers: new Map() };
+const $ = (s) => document.querySelector(s);
+const EMBED = !!qs.get('embed'); // the right side of a split
+if (EMBED) document.body.classList.add('embed');
+const world = $('#world'), cardsEl = $('#fcards'), svg = $('#flines'), stage = $('#stage'), rail = $('#rail');
+const api = (p, params) => fetch(`/api/${p}?` + new URLSearchParams({ repo: S.repo, ...(S.rev ? { rev: S.rev } : {}), ...params })).then((r) => r.json());
 
-// --------------------------------------------------------------------- api
-async function api(path, params = {}) {
-  const q = new URLSearchParams({ repo: S.repo, ...params });
-  const r = await fetch(`/api/${path}?${q}`);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-  return path === 'source' ? r.text() : r.json();
-}
-const revs = () => (S.pr ? [S.pr.head, S.pr.base] : [S.head]);
-async function getMethod(id, rev = S.pr ? S.pr.head : S.head) {
-  const k = `${rev}|${id}`;
-  if (!cache.method.has(k)) cache.method.set(k, api('method', { id, rev }).catch(() => null));
-  return cache.method.get(k);
-}
-async function getEntity(id, rev = S.pr ? S.pr.head : S.head) {
-  const k = `${rev}|${id}`;
-  if (!cache.entity.has(k)) cache.entity.set(k, api('entity', { id, rev }).catch(() => null));
-  return cache.entity.get(k);
-}
-async function getSource(path, rev) {
-  const k = `${rev}|${path}`;
-  if (!cache.source.has(k)) cache.source.set(k, api('source', { path, rev }).then((t) => t.split('\n')).catch(() => null));
-  return cache.source.get(k);
-}
-// synchronous peeks (data already loaded)
-const peek = new Map(); // `${rev}|${id}` -> resolved data
-async function load(kind, id, rev) {
-  const v = await (kind === 'm' ? getMethod(id, rev) : getEntity(id, rev));
-  peek.set(`${kind}|${rev}|${id}`, v);
-  return v;
-}
-const pm = (id, rev) => peek.get(`m|${rev}|${id}`);
-const pe = (id, rev) => peek.get(`e|${rev}|${id}`);
-const headRev = () => (S.pr ? S.pr.head : S.head);
-const baseRev = () => (S.pr ? S.pr.base : null);
-// which version of a method a card shows
-function mData(id) {
-  if (!S.pr) return pm(id, S.head);
-  if (S.view === 'before') return pm(id, S.pr.base) || pm(id, S.pr.head);
-  return pm(id, S.pr.head) || pm(id, S.pr.base);
-}
-function eData(id) {
-  if (!S.pr) return pe(id, S.head);
-  return (S.view === 'before' ? pe(id, S.pr.base) : pe(id, S.pr.head)) || pe(id, S.pr.head) || pe(id, S.pr.base);
-}
-async function loadMethodAllRevs(id) { await Promise.all(revs().map((r) => load('m', id, r))); }
-async function loadEntityAllRevs(id) { await Promise.all(revs().map((r) => load('e', id, r))); }
+const ownerOf = (t) => t.replace(/[#.][^#.]+$/, '');
+const shortOwner = (id) => ownerOf(id).split('::').pop();
+const nameOf = (t) => t.slice(ownerOf(t).length + 1);
+const short = (id) => (id.startsWith('rake:') ? id : id.startsWith('col:') ? id.slice(4) : `${shortOwner(id)}${id.slice(ownerOf(id).length)}`);
+const lvl = (k, d = 0) => (S.level.has(k) ? S.level.get(k) : d);
+const isCheck = (e) => e.kind === 'call' && /\?$/.test(e.to) && (e.reach?.methods ?? 0) <= 3 && !e.reach?.write?.length && !e.reach?.job?.length;
+const PH = (ev) => (/before|validat|validate/.test(ev) ? 'Before it is written' : /after_commit|commit|rollback/.test(ev) ? 'After the transaction commits' : 'After it is written');
 
-// ------------------------------------------------------------- graph model
-const LANES = [ // top to bottom: the request on top, background work at the bottom
-  ['http', 'HTTP requests'], ['view', 'Presentation'], ['service', 'Services'], ['model', 'Domain models'],
-  ['app', 'Supporting code (app/lib)'], ['lib', 'Library'], ['other', 'Other'], ['config', 'Config'], ['mail', 'Mailers'],
-  ['db', 'Database'], ['external', 'External systems'], ['job', 'Background jobs'],
-];
-const laneIndex = (l) => { const i = LANES.findIndex((x) => x[0] === l); return i < 0 ? LANES.findIndex((x) => x[0] === 'other') : i; };
+// ---------------------------------------------------------------- loading
+async function node(id) {
+  if (!S.data.has(id)) S.data.set(id, api('flow/node', { id }).then((d) => { S.data.set(id, d); return d; }));
+  return S.data.get(id);
+}
+const loaded = (id) => { const d = S.data.get(id); return d && !(d instanceof Promise) ? d : null; };
+async function source(file) {
+  if (!S.src.has(file)) S.src.set(file, fetch(`/api/source?` + new URLSearchParams({ repo: S.repo, path: file, ...(S.rev ? { rev: S.rev } : {}) })).then((r) => r.text()).then((t) => { const L = t.split('\n'); S.src.set(file, L); return L; }));
+  return S.src.get(file);
+}
+const srcNow = (f) => { const s = S.src.get(f); return Array.isArray(s) ? s : null; };
 
-function ownerOf(mid) { const m = mid.match(/^(.*?)[#.]([^#.]+)$/); return m ? m[1] : mid; }
-function shortName(mid) { const m = mid.match(/^(.*?)([#.][^#.]+)$/); return m ? m[2] : mid; }
-
-async function ensureClass(cid, anchorBox, dir) {
-  if (G.boxes.has(cid)) return G.boxes.get(cid);
-  await loadEntityAllRevs(cid);
-  const e = eData(cid);
-  const lane = e?.lane || 'other';
-  const a = anchorBox && G.boxes.get(anchorBox);
-  const b = { id: cid, kind: 'class', lane, col: a ? a.col + (dir || 1) : 0, order: S.order++, members: [] };
-  G.boxes.set(cid, b);
-  return b;
+// ---------------------------------------------------------------- history (Esc)
+const snap = () => JSON.stringify({ focus: S.focus, open: [...S.open].map(([k, v]) => [k, [...v]]), level: [...S.level], pinned: [...S.pinned], upOpen: [...S.upOpen], upAll: [...S.upAll] });
+function remember() { S.hist.push(snap()); if (S.hist.length > 80) S.hist.shift(); }
+async function back() {
+  const s = S.hist.pop();
+  if (!s) return;
+  const o = JSON.parse(s);
+  const refocus = o.focus !== S.focus;
+  S.open = new Map(o.open.map(([k, v]) => [k, new Set(v)]));
+  S.level = new Map(o.level);
+  S.pinned = new Set(o.pinned); S.upOpen = new Set(o.upOpen || []); S.upAll = new Set(o.upAll || []);
+  if (refocus) { S.focus = o.focus; S.up = await api('flow/up', { id: S.focus }); history.replaceState(null, '', `?repo=${S.repo}&m=${encodeURIComponent(S.focus)}`); }
+  await render();
 }
 
-async function revealMethod(mid, { anchor = null, dir = 1, focus = false, silent = false } = {}) {
-  if (!mid) return;
-  await loadMethodAllRevs(mid);
-  loadAnn(mid, false);
-  const d = mData(mid);
-  if (!d) { toast(`No indexed method ${mid}`); return; }
-  const cid = d.owner;
-  const anchorBox = anchor ? (G.methods.get(anchor)?.cls || anchor) : null;
-  const box = await ensureClass(cid, anchorBox, dir);
-  if (!G.methods.has(mid)) {
-    G.methods.set(mid, { id: mid, cls: cid, order: S.order++, pinned: false, bias: 0 });
-    box.members.push(mid);
+// ---------------------------------------------------------------- focus
+async function focusOn(id, { keep = false } = {}) {
+  if (S.focus && !keep) remember();
+  S.focus = id;
+  S.open = new Map(); S.level = new Map(); S.pinned = new Set(); S.upOpen = new Set(); S.upAll = new Set();
+  history.replaceState(null, '', `?repo=${S.repo}&m=${encodeURIComponent(id)}${S.pr ? `&pr=${S.pr.sha.slice(0, 12)}` : ''}`);
+  document.title = `${short(id)} · Spatial`;
+  $('#fempty').hidden = true;
+  const [d, up] = await Promise.all([node(id), api('flow/up', { id })]);
+  if (d.error) { cardsEl.innerHTML = `<div class="fc" style="left:40px;top:40px;padding:12px">Unknown method ${esc(id)}</div>`; return; }
+  S.up = up;
+  S.fx = null;
+  if (S.railTab === 'fx') loadFx();
+  S.level.set(id, 2);
+  openAll(id, d);
+  // pin one path per kind of entry point, the shortest of each, so the left side starts useful
+  // nothing pinned: the left side starts as the compressed tree of callers
+  await render({ center: true });
+}
+
+// open every child of a method card: calls (not tiny checks), save groups, jobs
+// A hidden choice: which code runs is decided at runtime. Say what decides it, on the line.
+function choiceNote(es) {
+  const cs = es.filter((e) => e.conf === 'choice');
+  if (!cs.length) return '';
+  const c = cs[0].choice, n = new Set(cs.map((e) => e.to)).size;
+  const what = c.how === 'case' ? 'picked by type' : c.how === 'send' ? 'method name built at runtime' : 'strategy';
+  const adapters = cs.every((e) => (loaded(e.to)?.reach || e.reach)?.http || (loaded(e.to)?.reach || e.reach)?.httpLater);
+  return `<span class="choice" title="${esc(cs.map((e) => short(e.to)).join('\n'))}"><b>one of ${n}</b> · ${what}, chosen by <code>${esc(c.cond)}</code> <span class="src">${esc((c.file || '').split('/').pop())}:${c.line}</span>${adapters ? ' · each wraps an external API (adapter)' : ''}</span>`;
+}
+function openAll(key, d) {
+  const set = S.open.get(key) || new Set();
+  for (const e of d.edges) {
+    const k = childKey(key, e);
+    if (!k) continue;
+    if (e.kind === 'call' && isCheck(e)) continue;
+    if (e.conf === 'override' || e.conf === 'choice') continue;
+    set.add(k);
   }
-  if (focus) S.focus = mid;
-  if (!silent) await relayout();
+  S.open.set(key, set);
+}
+function childKey(parent, e) {
+  if (e.kind === 'call' || (e.kind === 'later' && e.to)) return e.to;
+  if (e.kind === 'later' && e.mail) return `mail:${parent}:${e.line}`;
+  if (e.kind === 'implied') return `grp:${parent}:${e.at}:${e.model}`;
+  return null;
 }
 
-async function revealBox(kind, id, { anchor = null, dir = 1 } = {}) {
-  if (G.boxes.has(id)) return;
-  const a = anchor && (G.boxes.get(anchor) || G.boxes.get(G.methods.get(anchor)?.cls));
-  G.boxes.set(id, { id, kind, lane: kind === 'table' ? 'db' : 'external', col: a ? a.col + dir : 0, order: S.order++, members: [] });
-}
-
-// Domain concepts: a model as what it means (its links and rules), not as a table or
-// a list of methods. Shown when directly relevant (an input or a record written), and
-// expanded one association at a time by the reader.
-const conceptCache = new Map();
-async function conceptData(cid) {
-  if (!conceptCache.has(cid)) conceptCache.set(cid, api('meaning', { id: cid }).catch(() => null));
-  return conceptCache.get(cid);
-}
-// per-concept plain summaries (/api/explain): read from cache on reveal, written on focus
-const EXPL = new Map();
-async function loadExpl(cid, generate = false) {
-  if (EXPL.get(cid)?.summary || (EXPL.has(cid) && !generate)) return;
-  EXPL.set(cid, { pending: generate });
-  if (generate) { measureCache.clear(); annRelayoutSoon(); }
-  if (generate && !PRIMER?.product && !PRIMER?.error) await loadPrimer(true);
-  const x = await api('explain', { id: cid, mode: generate ? 'generate' : 'cached' }).catch(() => null);
-  EXPL.set(cid, x?.summary ? x : {});
-  measureCache.clear(); annRelayoutSoon();
-}
-async function revealConcept(cid, { anchor = null, dir = 1 } = {}) {
-  loadExpl(cid, false);
-  const id = `concept:${cid}`;
-  if (G.boxes.has(id)) return;
-  const [d] = await Promise.all([conceptData(cid), loadEntityAllRevs(cid)]);
-  if (!d?.id) return;
-  const a = anchor && (G.boxes.get(anchor) || G.boxes.get(G.methods.get(anchor)?.cls));
-  G.boxes.set(id, { id, kind: 'concept', ent: cid, data: d, col: a ? a.col + dir : 0, order: S.order++, members: [] });
-}
-const conceptLinks = (d) => [...(d?.fields || []).filter((f) => f.link).map((f) => ({ name: f.name, type: f.type, kind: 'belongs_to' })), ...(d?.links || []).filter((l) => l.type), ...(d?.inbound || []).map((x) => ({ name: x.name.replace(/_/g, ' '), type: x.from, kind: 'inbound' }))];
-function conceptLevel(b) {
-  if (b.fix != null) return b.fix;
-  const base = S.detail === 'manual' ? S.fid : autoLevel(b.fid);
-  if (S.scope !== 'focus' || !S.focus) return base;
-  return S.focus === b.id ? Math.min(5, base + 1) : Math.max(0, Math.min(base - 1, 2));
-}
-// Concept card content by fidelity: name -> purpose (what it is) -> links -> rules.
-function conceptRows(b, L) {
-  const links = conceptLinks(b.data);
-  const max = L >= 3 ? 10 : 5;
-  const vis = L >= 2 && linksShown(b);
-  return { links, shown: vis ? links.slice(0, max) : [], more: vis ? Math.max(0, links.length - max) : 0, about: L >= 1 ? (PRIMER?.glossary?.find((g) => g.model === b.ent)?.plain || EXPL.get(b.ent)?.summary || b.data?.about || b.data?.summary || '') : '', rules: L >= 3 ? (b.data?.rules || []).slice(0, 6) : [], life: !b.data?.actions && L >= 2 ? (b.data?.lifecycle || []).slice(0, L >= 3 ? 5 : 3) : [] };
-}
-// Small models show their relationships; big ones (Account has ~90) keep them indexed
-// and counted, drawn only on request. Actions lead: what you can do to the record.
-const linksShown = (b) => b.showLinks ?? conceptLinks(b.data).length <= 6;
-const fxText = (fx) => fx ? [fx.writes.length ? `writes ${fx.writes.map((x) => x.split('::').pop()).join(', ')}` : '', fx.later.length ? `later: ${fx.later.map((x) => x.split(/[#.]/)[0].split('::').pop()).join(', ')}` : '', fx.external.length ? `calls ${fx.external.join(', ')}` : ''].filter(Boolean).join(' · ') : '';
-function actionsHTML(b, L) {
-  const A = b.data?.actions;
-  if (!A || (!A.lifecycle.length && !A.methods.length)) return '';
-  const opened = new Set((b.opened || []).map((o) => o.port));
-  const life = A.lifecycle.map((l) => {
-    const later = [...new Set(l.callbacks.flatMap((c) => c.fx?.later || []))];
-    return `<div class="crow act ${opened.has(`life:${l.verb}`) ? 'shown' : ''} ${b.triggered?.has(l.verb) ? 'trig' : ''}" data-act="openLife" data-arg="${l.verb}" data-ports="life:${l.verb}" title="Show the callbacks ${esc(l.verb)} runs"><span class="cn">${l.verb}</span><span class="ct">${l.callbacks.length} callback${l.callbacks.length > 1 ? 's' : ''}${later.length ? ` · later: ${esc(later.map((x) => x.split(/[#.]/)[0].split('::').pop()).slice(0, 2).join(', '))}` : ''}</span><span class="dot"></span></div>`;
-  }).join('');
-  const cap = L >= 3 ? 10 : 5;
-  const meths = A.methods.slice(0, cap).map((m) => `<div class="crow act ${opened.has(`act:${m.id}`) ? 'shown' : ''}" data-act="openAction" data-arg="${esc(m.id)}" data-ports="act:${esc(m.id)}" title="${esc(m.id)}"><span class="cn">${esc(m.name)}</span><span class="ct">${esc(fxText(m.fx))}</span><span class="dot"></span></div>`).join('');
-  const more = A.methods.length > cap || A.more ? `<div class="crow more">+${A.methods.length - cap + A.more} more actions</div>` : '';
-  const skip = b.skips ? `<div class="crow more">${esc(b.skips)} skips callbacks</div>` : '';
-  return `<div class="csec-l">actions</div>${life}${skip}${meths}${more}`;
-}
-function conceptSize(b) {
-  const L = Math.min(b.fid ?? 0, 3), fs = FID_FONT[L], k = b.k || 1;
-  const w = Math.max(FID_W[Math.min(L, 2)], Math.round(b.ent.split('::').pop().length * fs * 0.62 + 40 + fs * 4));
-  const key = `concept|${b.id}|${L}|${w}|${G.boxes.size}|${!!EXPL.get(b.ent)?.summary}|${!!EXPL.get(b.ent)?.pending}|${linksShown(b)}|${(b.opened || []).length}`;
-  if (measureCache.has(key)) return [Math.round(w * k), Math.round(measureCache.get(key) * k)];
-  const el = measurer();
-  el.style.width = `${w}px`; el.style.fontSize = `${fs}px`;
-  el.className = `card concept measuring fid-${FID[L]}`;
-  el.innerHTML = conceptHTML(b, L);
-  const h = Math.ceil(el.scrollHeight + 4);
-  measureCache.set(key, h);
-  return [Math.round(w * k), Math.round(h * k)];
-}
-
-function conceptHTML(b, L, tiny = false) {
-  const r = conceptRows(b, L);
-  const name = b.ent.split('::').pop();
-  const head = `<div class="hd" data-act="meaning"><span class="cicon">◆</span><span class="nm">${esc(name)}</span><span class="lod">${b.data?.kind === 'record' ? 'record' : 'concept'}</span></div>`;
-  if (L === 0 || tiny) return head;
-  const ex = L >= 2 ? EXPL.get(b.ent) : null;
-  const aiAbout = r.about && (r.about === EXPL.get(b.ent)?.summary || r.about === PRIMER?.glossary?.find((g) => g.model === b.ent)?.plain);
-  const about = (EXPL.get(b.ent)?.pending && !r.about ? `<div class="aipend"><span class="amark">✦</span>writing summary…</div>` : '') + (r.about ? `<div class="cabout${aiAbout ? ' ai' : ''}">${gloss(r.about)}${aiAbout ? '<span class="amark" title="Written by Claude from the code, schema and docs">✦</span>' : ''}</div>` : '') + (ex?.summary && ex.summary !== r.about ? `<div class="cabout tech ai">${gloss(ex.summary)}<span class="amark">✦</span></div>` : '') + (L >= 3 && ex?.example ? `<div class="cabout tech">e.g. ${esc(ex.example)}</div>` : '');
-  const rows = r.shown.map((l) => {
-    const shown = G.boxes.has(`concept:${l.type}`);
-    return `<div class="crow ${shown ? 'shown' : ''}" data-act="expandConcept" data-arg="${esc(l.type)}" data-ports="assoc:${esc(l.name)}" title="${shown ? '' : 'Show '}${esc(l.type)}"><span class="cn">${esc(l.name)}</span><span class="ct">${l.kind === 'inbound' ? '← ' : l.kind === 'has_many' || l.kind === 'has_and_belongs_to_many' ? 'many ' : ''}${esc(l.type.split('::').pop())}</span><span class="dot"></span></div>`;
-  }).join('');
-  const more = r.more ? `<div class="crow more" data-act="lodp">+${r.more} more links</div>` : '';
-  const rules = r.rules.map((x) => `<div class="crules" data-act="meaning">${esc(x.text)}</div>`).join('');
-  const life = r.life.map((x) => `<div class="clife"><span class="clbl">${esc(x.event)}</span> ${esc(x.what)}</div>`).join('');
-  const acts = L >= 2 ? actionsHTML(b, L) : '';
-  const nl = r.links.length;
-  const linkHead = L >= 2 && nl ? `<div class="csec-l link" data-act="toggleLinks" title="${linksShown(b) ? 'Hide' : 'Show'} relationships">${nl} relationship${nl > 1 ? 's' : ''} ${linksShown(b) ? '▾' : '▸'}</div>` : '';
-  const sum = L === 1 && b.data?.actions ? `<div class="cabout sub">${(b.data.actions.lifecycle.length + b.data.actions.methods.length + b.data.actions.more)} actions · ${nl} relationships</div>` : '';
-  const body = about + sum + acts + linkHead + rows + more + rules + life;
-  return body ? head + `<div class="body">${body}</div>` : head;
-}
-function renderConceptBox(b, el) {
-  const L = Math.min(b.fid ?? 0, 3), fs = fontOf(b);
-  const tiny = fs * S.cam.z < 5.5;
-  el.style.fontSize = `${fs}px`;
-  el.className = `card concept fid-${FID[L]} ${b.fix != null ? 'fixed' : ''} ${S.focus === b.id ? 'focus' : ''}`;
-  const key = `${L}|${tiny}|${b.w}|${!!EXPL.get(b.ent)?.summary}|${!!EXPL.get(b.ent)?.pending}|${!!PRIMER?.product}|${linksShown(b)}|${(b.opened || []).length}|${[...(b.triggered || [])].join()}|${b.skips || ''}|${[...G.boxes.keys()].filter((k) => k.startsWith('concept:')).join()}`;
-  if (el.dataset.key === key) return;
-  el.dataset.key = key;
-  el.innerHTML = conceptHTML(b, L, tiny);
-}
-
-function removeNode(id) {
-  if (G.methods.has(id)) {
-    const m = G.methods.get(id);
-    G.methods.delete(id);
-    const b = G.boxes.get(m.cls);
-    if (b) { b.members = b.members.filter((x) => x !== id); if (!b.members.length) G.boxes.delete(b.id); }
-  } else if (G.boxes.has(id)) {
-    for (const mid of G.boxes.get(id).members) G.methods.delete(mid);
-    G.boxes.delete(id);
-  }
-  if (S.focus === id) S.focus = null;
-}
-
-// "Open" a class: its public interface, chosen by behavioral weight, not all members.
-// A model opens as a domain object: the concept itself, the records it points at, the
-// records that point at it, and the code that creates or changes it. Its own private
-// callbacks stay inside the concept card ("when saved"), not as separate boxes.
-async function openModel(cid) {
-  await revealConcept(cid);
-  loadExpl(cid, true); // opening a model is an explicit action: write its summary if missing
-  S.focus = `concept:${cid}`;
-  await relayout({ fit: true });
-}
-// An action on a model: reveal the method (or the callbacks a lifecycle verb runs)
-// and what it reaches, each card saying what it does.
-async function openAction(boxId, mid, { port = `act:${mid}`, label = '' } = {}) {
-  const b = G.boxes.get(boxId);
-  await revealMethod(mid, { anchor: boxId, dir: 1, silent: true });
-  (b.opened ||= []).some((o) => o.to === mid) || b.opened.push({ port, to: mid, label });
-  const d = pm(mid, headRev());
-  let n = 0;
-  if (d) for (const t of storyTargets(d.story || [])) if (n++ < 5) await revealMethod(t, { anchor: mid, dir: 1, silent: true });
-  wantAnn([mid, ...storyTargets(d?.story || []).slice(0, 5)], true);
-  // callbacks of what it writes are a badge inside the region, not auto-revealed
-}
-async function openClass(cid, opts = {}) {
-  const e = await getEntity(cid, headRev());
-  await loadEntityAllRevs(cid);
-  if (!e) return toast(`No class ${cid}`);
-  if ((e.ar || e.table) && e.kind !== 'module' && !opts.anchor && !opts.asClass) return openModel(cid);
-  const ranked = e.memberContracts.filter(Boolean)
-    .map((c) => ({ c, w: weight(c) }))
-    .sort((a, b) => b.w - a.w);
-  const pub = ranked.filter((x) => x.c.visibility === 'public');
-  const pick = (pub.length ? pub : ranked).slice(0, opts.max || 6).map((x) => x.c.id);
-  await ensureClass(cid, opts.anchor, opts.dir);
-  for (const mid of pick) await revealMethod(mid, { silent: true, anchor: opts.anchor, dir: opts.dir });
-  S.focus = cid;
-  // immediate neighborhood: resolved callees of the shown interface (as stubs)
-  if (!opts.noNeighbors) {
-    const callees = new Map();
-    for (const mid of pick) {
-      const d = pm(mid, headRev());
-      for (const o of d?.ops || []) if ((o.k === 'CALL' || o.k === 'SPAWN') && o.target && ownerOf(o.target) !== cid) callees.set(o.target, mid);
-      for (const x of [...(d?.summary?.spawns || []), ...(d?.summary?.calls || [])]) if (x.target && ownerOf(x.target) !== cid && !callees.has(x.target)) callees.set(x.target, mid);
+// ---------------------------------------------------------------- tree building
+// downstream: key -> [{key, edge}] ; upstream: key -> [{key, link}] (callers)
+function downTree() {
+  const kids = new Map(), depth = new Map([[S.focus, 0]]), extra = [];
+  const order = [S.focus];
+  for (let i = 0; i < order.length; i++) {
+    const k = order[i];
+    const set = S.open.get(k);
+    if (!set?.size) continue;
+    const list = [];
+    for (const e of edgesOf(k)) {
+      const ck = e.childKey;
+      if (!ck || !set.has(ck)) continue;
+      if (list.some((x) => x.key === ck)) { if (e.line !== list.find((x) => x.key === ck).edge.line) extra.push({ from: k, to: ck, edge: e }); continue; }
+      if (depth.has(ck) || ck === S.focus) { extra.push({ from: k, to: ck, edge: e }); continue; }
+      depth.set(ck, depth.get(k) + 1);
+      list.push({ key: ck, edge: e });
+      order.push(ck);
     }
-    let n = 0;
-    for (const [t, from] of callees) { if (n++ >= 8) break; await revealMethod(t, { anchor: from, dir: 1, silent: true }); }
-    if (pick[0]) await showEntries(pick[0]);
+    kids.set(k, list);
   }
-  await relayout({ fit: !opts.keepCamera });
+  return { kids, depth, extra };
 }
+// the edges a card can open, with their child keys
+function edgesOf(k) {
+  if (k.startsWith('grp:')) {
+    const [, parent, at, model] = /^grp:(.+):(\d+):(.+)$/.exec(k);
+    const d = loaded(parent);
+    return (d?.edges || []).filter((e) => e.kind === 'implied' && String(e.at) === at && e.model === model)
+      .map((e) => ({ ...e, childKey: e.to || (e.block ? `blk:${e.block.file}:${e.block.line}` : null) }));
+  }
+  if (k.startsWith('mail:')) {
+    const m = mailEdge(k);
+    return (m?.candidates || []).map((c) => ({ kind: 'call', to: c, childKey: c, line: m.line }));
+  }
+  if (k.startsWith('blk:') || k.startsWith('rake:')) return [];
+  const d = loaded(k);
+  if (!d) return [];
+  return d.edges.map((e) => ({ ...e, childKey: childKey(k, e) })).filter((e) => e.childKey);
+}
+function mailEdge(k) { const [, parent, line] = /^mail:(.+):(\d+)$/.exec(k); return loaded(parent)?.edges.find((e) => e.kind === 'later' && e.mail && String(e.line) === line); }
 
-function weight(c) {
-  const p = c.ports;
-  return p.writes.length * 3 + p.spawns.length * 4 + p.emits.length * 2 + p.external.length * 2 + p.calls.length + p.throws.length + (c.callers || 0) * 0.5 + Math.min(c.lines, 40) / 20 + (c.name === 'call' || c.name === 'perform' ? 5 : 0);
-}
-
-// Entry points: what reaches this code from outside (server/entry.js). Revealed
-// to the left of the target; long chains are summarized as one "via N" edge.
-async function showEntries(mid) {
-  const list = await fetch(`/api/entrypoints?repo=${encodeURIComponent(S.repo)}&id=${encodeURIComponent(mid)}`).then((r) => (r.ok ? r.json() : [])).catch(() => []);
-  S.entries = { target: mid, list: list.slice(0, 6) };
-  for (const e of S.entries.list) if (!e.entry.endsWith('::lifecycle')) await revealMethod(e.entry, { anchor: mid, dir: -1, silent: true });
-}
-function entryLabel(id) { return S.entries?.list.find((e) => e.entry === id); }
-
-// A write is executing code on a record: show the record, and the callbacks that this
-// kind of write runs on it (its side effects). Bulk writes skip callbacks; say so.
-const NO_CALLBACKS = /^(update_all|delete_all|update_columns?|delete|insert_all!?|upsert_all|increment_counter|decrement_counter|update_counters)$/;
-function verbsOf(persist = '') {
-  if (NO_CALLBACKS.test(persist)) return [];
-  if (/destroy/.test(persist)) return ['destroy'];
-  if (/create|insert/.test(persist)) return ['create'];
-  if (/^save!?$/.test(persist)) return ['create', 'update'];
-  return ['update'];
-}
-async function revealWriteEffects(mid) {
-  const d = pm(mid, headRev());
-  if (!d) return;
-  const seen = new Set();
-  for (const o of (d.ops || []).filter((o) => o.k === 'WRITE' && o.model)) {
-    const k = `${o.model}|${o.persist}`;
-    if (seen.has(k)) continue;
-    seen.add(k);
-    await revealConcept(o.model, { anchor: mid, dir: 1 });
-    const b = G.boxes.get(`concept:${o.model}`);
-    if (!b) continue;
-    const verbs = verbsOf(o.persist);
-    (b.triggered ||= new Set());
-    if (!verbs.length) { b.skips = o.persist; continue; }
-    for (const verb of verbs) {
-      b.triggered.add(verb);
-      const l = b.data?.actions?.lifecycle.find((x) => x.verb === verb);
-      const cbs = (l?.callbacks || []).filter((c) => c.target).sort((x, y) => (y.fx ? y.fx.later.length + y.fx.writes.length + y.fx.external.length : 0) - (x.fx ? x.fx.later.length + x.fx.writes.length + x.fx.external.length : 0));
-      for (const c of cbs.slice(0, 6)) {
-        await revealMethod(c.target, { anchor: b.id, dir: 1, silent: true });
-        (b.opened ||= []).some((x) => x.to === c.target) || b.opened.push({ port: `life:${verb}`, to: c.target, label: c.event, async: true });
-      }
-      wantAnn(cbs.slice(0, 6).map((c) => c.target), true);
+// Ways in, compressed: the paths from all entry points, merged into a tree that grows
+// left from the focus. Each branch shows its few busiest callers; the rest fold into a
+// "+N more" card, and an unexpanded branch shows a stack: how many entry points are
+// behind it, of which kinds, with a few examples. Single-caller chains open on their own.
+const idOfKey = (k) => (k.startsWith('u:') ? k.slice(2).split('>').pop() : k);
+function trie() {
+  if (S._trie?.up === S.up) return S._trie;
+  const nodes = new Map(); // key -> {key, id, parent, kids:[], roots:Set, link}
+  const linkOf = new Map(S.up.links.map((l) => [`${l.from}>${l.to}`, l]));
+  nodes.set(S.focus, { key: S.focus, id: S.focus, kids: [], roots: new Set() });
+  for (const r of S.up.roots) {
+    if (S.kindsOff.has(r.label.kind)) continue;
+    const p = [...r.path].reverse();
+    let parent = S.focus;
+    nodes.get(S.focus).roots.add(r.id);
+    for (let i = 1; i < p.length; i++) {
+      const key = 'u:' + p.slice(1, i + 1).join('>');
+      if (!nodes.has(key)) { nodes.set(key, { key, id: p[i], parent, kids: [], roots: new Set(), link: linkOf.get(`${p[i]}>${p[i - 1]}`) }); nodes.get(parent).kids.push(key); }
+      nodes.get(key).roots.add(r.id);
+      parent = key;
     }
   }
+  const isRoot = (k) => !nodes.get(k).kids.length;
+  const hops = (k) => Math.min(...[...nodes.get(k).roots].map((r) => rootOf(r)?.hops ?? 99));
+  const KR = { http: 0, federation: 1, cli: 2, scheduled: 3, rake: 4, job: 5, view: 6, unknown: 7 };
+  const rank = (k) => Math.min(...[...nodes.get(k).roots].map((r) => KR[rootOf(r)?.label.kind] ?? 8));
+  for (const n of nodes.values()) n.kids.sort((a, b) => rank(a) - rank(b) || isRoot(b) - isRoot(a) || hops(a) - hops(b) || nodes.get(b).roots.size - nodes.get(a).roots.size);
+  S._trie = { up: S.up, nodes };
+  return S._trie;
 }
-async function openMethod(mid, { neighbors = true } = {}) {
-  await revealMethod(mid, { focus: true, silent: true });
-  setTimeout(() => wantAnn([mid, ...[...G.methods.keys()].filter((k) => k !== mid).slice(0, 8)], true), 0);
-  const d = pm(mid, headRev());
-  if (neighbors && d) {
-    let n = 0;
-    // own-class helpers are inlined in the story; reveal the components it reaches
-    for (const t of storyTargets(d.story || [])) if (n++ < 8) await revealMethod(t, { anchor: mid, dir: 1, silent: true });
-    // the records it is handed (input types proven from what callers pass)
-    const ins = (d.ops || []).filter((o) => o.k === 'INPUT' && o.type).map((o) => o.type);
-    // records it creates or saves are drawn inside the region as data objects;
-    // their callbacks are a badge you can open, not auto-revealed neighbours
-    for (const t of new Set(ins)) await revealConcept(t, { anchor: mid, dir: -1 });
-    await showEntries(mid);
-  }
-  await relayout({ fit: true });
+function upTree() {
+  const kids = new Map(), depth = new Map([[S.focus, 0]]);
+  if (!S.up || !S.up.roots.length) return { kids, depth };
+  const { nodes } = trie();
+  const open = (k) => k === S.focus || S.upOpen.has(k) || (nodes.get(k)?.kids.length === 1 && nodes.get(nodes.get(k).parent)?.kids.length === 1 && open(nodes.get(k).parent));
+  const walk = (k, d) => {
+    const n = nodes.get(k);
+    if (!n?.kids.length) return;
+    const list = [];
+    if (open(k)) {
+      const all = S.upAll.has(k);
+      const shown = all ? n.kids : n.kids.slice(0, 4);
+      // keep anything pinned visible even past the first four
+      for (const c of n.kids) if (!shown.includes(c) && [...nodes.get(c).roots].some((r) => S.pinned.has(r))) shown.push(c);
+      for (const c of shown) list.push({ key: c, link: nodes.get(c).link });
+      const rest = n.kids.filter((c) => !shown.includes(c));
+      if (rest.length) list.push({ key: `more:${k}`, stack: true, rest });
+    } else list.push({ key: `stack:${k}`, stack: true });
+    kids.set(k, list);
+    for (const c of list) { depth.set(c.key, d + 1); if (!c.stack) walk(c.key, d + 1); }
+  };
+  walk(S.focus, 0);
+  return { kids, depth };
 }
+function stackCard(k) {
+  const { nodes } = trie();
+  const more = k.startsWith('more:');
+  const parentKey = k.slice(k.indexOf(':') + 1);
+  const n = nodes.get(parentKey);
+  const keys = more ? n.kids.slice(4).filter((c) => ![...nodes.get(c).roots].some((r) => S.pinned.has(r))) : [parentKey];
+  const roots = [...new Set(keys.flatMap((c) => [...nodes.get(c).roots]))].map((id) => rootOf(id)).filter(Boolean);
+  const kinds = {};
+  for (const r of roots) kinds[r.label.kind] = (kinds[r.label.kind] || 0) + 1;
+  const ex = roots.filter((r) => !r.label.weak).sort((a, b) => a.hops - b.hops).slice(0, 3);
+  const title = more ? `+${keys.length} more caller${keys.length === 1 ? '' : 's'}` : `${roots.length} entry point${roots.length === 1 ? '' : 's'} behind this`;
+  return `<div class="fc stack" data-k="${esc(k)}" data-a="expand"><div class="st-h">${esc(title)}</div><div class="st-kinds">${Object.entries(kinds).map(([kk, v]) => `<span class="kchip k-${kk}">${v} ${esc(KIND1S[kk] || kk)}</span>`).join('')}</div>${ex.map((r) => `<div class="st-ex"><span class="root-kind">${esc(r.label.kind)}</span> ${esc(r.label.text)}</div>`).join('')}${more ? `<div class="st-ex" style="color:var(--ink-3)">${keys.slice(0, 3).map((c) => esc(short(nodes.get(c).id))).join(', ')}${keys.length > 3 ? '…' : ''}</div>` : ''}<div class="st-go">${more ? 'show all' : 'expand'} ◂</div></div>`;
+}
+const KIND1S = { check: 'checks', query: 'queries', compute: 'computes', read: 'reads', serialize: 'sends out', http: 'HTTP', federation: 'federation', cli: 'CLI', rake: 'rake', scheduled: 'scheduled', job: 'job', view: 'template', unknown: 'no caller' };
 
-// ------------------------------------------------------------------- edges
-// Edges are derived from the IR of visible methods for the active projection.
-const PROJ = {
-  execution: new Set(['invoke', 'async', 'lifecycle', 'external', 'input', 'assoc']),
-  data: new Set(['data', 'async']),
-  state: new Set(['write', 'read', 'lifecycle']),
-  failure: new Set(['error', 'invoke']),
-  all: new Set(['invoke', 'async', 'lifecycle', 'external', 'data', 'write', 'read', 'error', 'input', 'assoc']),
-};
-
-function edgesFor(d, rev) {
+// ---------------------------------------------------------------- rendering cards
+const rootOf = (id) => S.up?.roots.find((r) => r.id === id);
+function badge(cls, text, title = '') { return `<span class="rb ${cls}" title="${esc(title)}">${text}</span>`; }
+function reachHTML(r, { compact = false } = {}) {
+  if (!r) return '';
   const out = [];
-  if (!d) return out;
-  const vis = (id) => G.methods.has(id);
-  const cv = (t) => t && G.boxes.has(`concept:${t}`);
-  for (const o of d.ops) {
-    const port = `op:${o.i}`;
-    if (o.k === 'INPUT' && cv(o.type)) out.push({ from: `concept:${o.type}`, fp: 'out', to: d.id, tp: port, kind: 'input', label: o.label });
-    if (o.k === 'WRITE' && cv(o.model)) out.push({ from: d.id, fp: port, to: `concept:${o.model}`, tp: 'in', kind: 'write', label: (o.attrs || []).map((a) => a.replace(/_id$/, '')).join(', ') || o.persist || '' });
-    if (o.k === 'READ' && cv(o.model) && !o.inferred) out.push({ from: `concept:${o.model}`, fp: 'out', to: d.id, tp: port, kind: 'read' });
-    if (o.k === 'CALL' && o.target && vis(o.target)) {
-      out.push({ from: d.id, fp: port, to: o.target, tp: 'in', kind: 'invoke' });
-      if ((o.defs && o.defs.length) || d.ops.some((r) => r.k === 'RETURN' && r.from === o.i)) {
-        // port-level data flow: if a return field is selected, connect that field to the exact read
-        const sel = S.selPort?.node === o.target && S.selPort.port.startsWith('field:') ? S.selPort.port.slice(6) : null;
-        const uses = sel ? (d.field_uses || []).filter((u) => (o.defs || []).includes(u.var) && u.field === sel) : [];
-        if (sel && uses.length) {
-          const callee = pm(o.target, rev);
-          const retOps = (callee?.ops || []).filter((r) => r.k === 'RETURN' && (r.fields || []).includes(sel)).map((r) => `op:${r.i}`);
-          const readOps = d.ops.filter((x) => x.loc && uses.some((u) => u.loc[0] === x.loc[0]) && x.i !== o.i).map((x) => `op:${x.i}`);
-          out.push({ from: o.target, fp: [`field:${sel}`, ...retOps].join(' '), to: d.id, tp: [...readOps, port].join(' '), kind: 'data', label: `:${sel}` });
-        } else out.push({ from: o.target, fp: 'ret', to: d.id, tp: port, kind: 'data', label: (o.defs || []).join(', ') });
-      }
-    }
-    if (o.k === 'SPAWN' && o.target && vis(o.target)) out.push({ from: d.id, fp: port, to: o.target, tp: 'in', kind: 'async', label: `payload: ${(o.payload || []).join(', ') || '∅'}` });
-    if (o.k === 'WRITE' && o.table && G.boxes.has(`table:${o.table}`)) out.push({ from: d.id, fp: port, to: `table:${o.table}`, tp: 'in', kind: 'write', label: (o.attrs || []).join(', ') });
-    if (o.k === 'READ' && o.table && G.boxes.has(`table:${o.table}`)) out.push({ from: `table:${o.table}`, fp: 'out', to: d.id, tp: port, kind: 'read' });
-    if (o.k === 'CALL' && (o.external || o.opaque) && G.boxes.has(`ext:${o.external || o.opaque}`)) out.push({ from: d.id, fp: port, to: `ext:${o.external || o.opaque}`, tp: 'in', kind: 'external' });
-    if (o.k === 'WRITE' && d.lifecycle && d.lifecycle[o.i]) {
-      for (const cb of d.lifecycle[o.i]) if (cb.target && vis(cb.target)) out.push({ from: d.id, fp: port, to: cb.target, tp: 'in', kind: 'lifecycle', label: cb.event });
-    }
-    if (o.k === 'THROW') {
-      if (S.focus === d.id) for (const c of d.callers || []) if (vis(c.from)) out.push({ from: d.id, fp: port, to: c.from, tp: `op:${c.op}`, kind: 'error', label: o.exc });
-    }
-  }
-  // effects through private helpers that are not on the canvas: attach to the summary port
-  const sm = d.summary;
-  if (sm) {
-    const has = new Set(out.map((e) => `${e.to}|${e.kind}`));
-    for (const x of sm.calls) if (vis(x.target) && !vis(x.via) && !has.has(`${x.target}|invoke`)) { out.push({ from: d.id, fp: `sum:${x.target}`, to: x.target, tp: 'in', kind: 'invoke', label: `via ${shortName(x.via)}` }); has.add(`${x.target}|invoke`); }
-    for (const x of sm.writes || []) if (cv(x.model) && !vis(x.via) && !has.has(`concept:${x.model}|write`)) { out.push({ from: d.id, fp: 'out', to: `concept:${x.model}`, tp: 'in', kind: 'write', label: `${(x.attrs || []).map((a) => a.replace(/_id$/, '')).join(', ') || x.persist || ''}` }); has.add(`concept:${x.model}|write`); }
-    for (const x of sm.spawns) if (x.target && vis(x.target) && !vis(x.via) && !has.has(`${x.target}|async`)) { out.push({ from: d.id, fp: `sum:${x.target}`, to: x.target, tp: 'in', kind: 'async', label: `payload: ${(x.payload || []).join(', ')} (via ${shortName(x.via)})` }); has.add(`${x.target}|async`); }
-  }
-  return out;
+  const nm = (s) => s.split('::').pop();
+  if (r.write?.length) out.push(badge('db', `⛁ ${r.write.slice(0, compact ? 1 : 2).map((w) => nm(w.name)).join(', ')}${r.write.length > (compact ? 1 : 2) ? ` +${r.write.length - (compact ? 1 : 2)}` : ''}`, 'Records written: ' + r.write.map((w) => nm(w.name) + (w.later ? ' (later, in a job)' : '')).join(', ')));
+  if (r.job?.length) out.push(badge('job', `⏱ ${r.job.length === 1 ? nm(r.job[0].name) : r.job.length + ' jobs'}`, 'Background jobs started: ' + r.job.map((j) => nm(j.name)).join(', ')));
+  if (r.mail?.length) out.push(badge('mail', '✉ email', 'Sends email later'));
+  if (r.http) out.push(badge('http', '↗ HTTP', r.httpLater ? 'Makes HTTP requests (in a background job)' : 'Makes HTTP requests'));
+  if (r.redis) out.push(badge('redis', '≋ Redis', 'Reads or writes Redis'));
+  if (r.callback && !compact) out.push(badge('cb', `⚡ ${r.callback}`, 'Callbacks and validations that run because records are saved'));
+  if (r.methods) out.push(badge(`n ${r.methods >= 40 ? 'heavy' : ''}`, `${r.methods} method${r.methods === 1 ? '' : 's'}${r.truncated ? '+' : ''}`, 'Methods of this app that can run because of this one'));
+  if (r.unknown && !compact) out.push(badge('n', `? ${r.unknown}`, 'Calls the index could not resolve (dynamic or untyped)'));
+  return out.length ? `<div class="reach">${out.join('')}</div>` : '';
+}
+function sigHTML(id, d, l = 1) {
+  if (id.startsWith('rake:')) return `<b>${esc(id.slice(5))}</b>`;
+  if (id.startsWith('col:')) { const [t, c] = id.slice(4).split('.'); return `<span class="ow">column on ${esc(t)}${d?.column?.models?.length ? ` · ${esc(d.column.models.join(', '))}` : ''}</span><span class="mn"><b>${esc(c)}</b></span>`; }
+  const own = ownerOf(id), sep = id.slice(own.length, own.length + 1);
+  const params = l >= 1 ? (d?.sig || '').replace(/^[^(]*/, '') : (d?.sig || '').includes('(') ? '(…)' : '';
+  return `<span class="ow">${esc(own)}${sep === '.' ? ' (class method)' : ''}</span><span class="mn"><b>${esc(nameOf(id)).replace(/_/g, '_<wbr>')}</b><span class="ar">${esc(params).replace(/\[([^\]]+)\]/g, '<span class="opt">[$1]</span>')}</span></span>`;
+}
+function btns(k, { code = true, open = true, ways = true } = {}) {
+  const l = lvl(k);
+  const set = S.open.get(k);
+  return `<div class="fc-btns">
+    <button data-a="minus" ${l <= 0 ? 'disabled' : ''} title="Less detail">−</button>
+    <button data-a="plus" ${l >= 3 ? 'disabled' : ''} title="More detail">+</button>
+    ${code ? `<button data-a="code" class="${l === 3 ? 'on' : ''}" title="Show the real file">&lt;/&gt;</button>` : ''}
+    ${l === 3 && !S.rev && S.data.get(k) && !String(k).includes(':') ? `<button data-a="edit" class="${S.editing === k ? 'on' : ''}" title="Edit this file (⌘S saves)">✎</button>` : ''}
+    ${open ? `<button data-a="open" class="${set?.size ? 'on' : ''}" title="Open everything it runs">▸</button>` : ''}
+    ${!String(k).includes(':') || k.startsWith('u:') ? `<button data-a="split" title="Trace this in a split (⌥-click a name does the same)">⫽</button>` : ''}
+    ${ways && k !== S.focus ? `<button data-a="ways" title="Center on this and show its ways in">◎</button>` : ''}
+  </div>`;
 }
 
-function computeEdges() {
-  const pairs = [];
-  if (!S.pr) {
-    for (const id of G.methods.keys()) for (const e of edgesFor(pm(id, S.head), S.head)) pairs.push([e, 'same']);
-  } else {
-    const H = [], B = [];
-    for (const id of G.methods.keys()) { H.push(...edgesFor(pm(id, S.pr.head), S.pr.head)); B.push(...edgesFor(pm(id, S.pr.base), S.pr.base)); }
-    // op indexes shift between revisions, so before/after matching ignores ports
-    // but keeps the label (field names, call labels) to tell relationships apart
-    const sk = (e) => `${e.from}|${e.to}|${e.kind}|${e.label || ''}`;
-    const hk = new Set(H.map(sk)), bk = new Set(B.map(sk));
-    if (S.view === 'before') B.forEach((e) => pairs.push([e, 'same']));
-    else if (S.view === 'after') H.forEach((e) => pairs.push([e, 'same']));
-    else { H.forEach((e) => pairs.push([e, bk.has(sk(e)) ? 'same' : 'added'])); B.forEach((e) => { if (!hk.has(sk(e))) pairs.push([e, 'removed']); }); }
-  }
-  // domain relationships between visible concepts
-  for (const b of G.boxes.values()) {
-    if (b.kind !== 'concept') continue;
-    if (linksShown(b)) for (const l of conceptLinks(b.data)) if (G.boxes.has(`concept:${l.type}`) && `concept:${l.type}` !== b.id)
-      pairs.push([{ from: b.id, fp: `assoc:${l.name}`, to: `concept:${l.type}`, tp: 'in', kind: 'assoc', label: l.name }, 'same']);
-    for (const o of b.opened || []) if (G.methods.has(o.to)) pairs.push([{ from: b.id, fp: o.port, to: o.to, tp: 'in', kind: o.async ? 'lifecycle' : 'invoke', label: o.label || '' }, 'same']);
-  }
-  if (S.entries && G.methods.has(S.entries.target)) for (const e of S.entries.list) {
-    if (!e.via.length || !G.methods.has(e.entry)) continue; // direct calls already have their edge
-    pairs.push([{ from: e.entry, fp: 'out', to: S.entries.target, tp: 'in', kind: e.async ? 'async' : 'invoke', label: `via ${e.via.map((v) => v.split(/[#.]/)[0].split('::').pop()).filter((v, i, a) => a.indexOf(v) === i).join(' › ')}` }, 'same']);
-  }
-  if (S.trace) for (const l of S.trace.links) if (G.methods.has(l.from) && G.methods.has(l.to)) pairs.push([{ ...l, trace: true }, 'same']);
-  return dedupEdges(pairs);
+function methodCard(k, side, id = k) {
+  const d = loaded(id);
+  const l = lvl(k);
+  const root = side === 'up' ? rootOf(id) : null;
+  const isJob = d?.lane === 'job' && /#perform$/.test(id);
+  const chg = S.prChanged?.has(id);
+  const cls = ['fc', `l${l}`, k === S.focus ? 'focus' : '', root ? `root k-${root.label.kind}` : '', isJob && side === 'down' ? 'job' : '', chg ? 'changed' : ''].join(' ');
+  let h = `<div class="${cls}" data-k="${esc(k)}" data-id="${esc(id)}">`;
+  h += `<div class="fc-h"><span class="fc-name" data-a="name" title="${esc(id)}">${sigHTML(id, d, l)}</span>${isJob && side === 'down' ? '<span class="fc-tag later">later</span>' : ''}${chg ? `<span class="fc-tag chg">${S.pr.changed.find((c) => c.id === id)?.added ? 'new in PR' : 'changed in PR'}</span>` : ''}${btns(k, { open: side !== 'up' || k === S.focus })}</div>`;
+  if (root) h += `<div class="root-label"><span class="root-kind">${esc(root.label.kind)}</span>${esc(root.label.text)}</div>`;
+  if (!d) return h + `<div class="fc-b"><span class="fc-file">loading…</span></div></div>`;
+  h += '<div class="fc-b">';
+  if (l >= 1 && d.doc) h += `<div class="fc-doc">${esc(d.doc)}</div>`;
+  if (l >= 1) h += `<div class="fc-file">${esc(d.file)}:${d.loc[0]}${d.callers ? ` · called from ${d.callers} place${d.callers === 1 ? '' : 's'}` : ''}</div>`;
+  if (side !== 'up' || k === S.focus) h += reachHTML(d.reach, { compact: l === 0 });
+  if (l === 2) h += side === 'up' && k !== S.focus ? stepsUp(k, d) : stepsHTML(k, d);
+  if (l === 3 && S.editing === k) h += editorHTML(k, d);
+  else if (l === 3) h += codeHTML(k, d.file, d.loc[0], d.loc[2], side === 'up' && k !== S.focus ? [] : d.edges);
+  if (l >= 2) h += footHTML(k, d);
+  return h + '</div></div>';
 }
-
-// ----------------------------------------------------------- tiers & layout
-const TIERS = ['stub', 'contract', 'flow', 'source'];
-function graphDistances(edges) {
-  const adj = new Map();
-  const link = (a, b) => { if (!adj.has(a)) adj.set(a, []); adj.get(a).push(b); };
-  for (const e of edges) { link(e.from, e.to); link(e.to, e.from); }
-  for (const b of G.boxes.values()) for (const m of b.members) { link(b.id, m); link(m, b.id); }
-  const dist = new Map();
-  if (!S.focus) return dist;
-  const q = [S.focus]; dist.set(S.focus, 0);
-  const isClassFocus = G.boxes.has(S.focus);
-  while (q.length) {
-    const x = q.shift();
-    for (const y of adj.get(x) || []) {
-      if (dist.has(y)) continue;
-      // class membership is containment, not a dependency: members of a focused class are at distance 0
-      const step = (G.boxes.has(x) && G.methods.has(y)) ? (x === S.focus && isClassFocus ? 0 : 1) : (G.methods.has(x) && G.boxes.has(y) ? 0 : 1);
-      dist.set(y, dist.get(x) + step);
-      q.push(y);
-    }
+function stepsUp(k, d) {
+  let h = '<div class="steps">';
+  const walk = (rs, depth) => { for (const r of rs) { if (r.k === 'hidden') continue; const tx = r.k === 'if' ? `<span class="kw">If</span> <span class="cd">${esc(r.cond)}</span>` : r.k === 'else' ? '<span class="kw">Otherwise</span>' : esc(r.text || r.code || r.k); h += `<div class="st" data-l="${r.lines ? r.lines.join('-') : ''}" style="padding-left:${10 + depth * 14}px"><span class="ln">${r.lines ? r.lines[0] : ''}</span><span class="tx">${tx}</span></div>`; walk(r.children || [], depth + 1); } };
+  walk(d.rows, 0);
+  return h + '</div>';
+}
+function footHTML(k, d) {
+  const checks = d.edges.filter((e) => e.kind === 'call' && isCheck(e) && !S.open.get(k)?.has(e.to));
+  const unk = d.edges.filter((e) => e.kind === 'unknown');
+  if (!checks.length && !unk.length) return '';
+  let h = '<div class="fc-foot">';
+  if (checks.length) h += `<div>Checks: <span class="chips">${[...new Set(checks.map((e) => e.to))].map((t) => `<span class="chip" data-a="chip" data-t="${esc(t)}">${esc(nameOf(t))}</span>`).join('')}</span></div>`;
+  if (unk.length) h += `<div>Not resolved: ${unk.slice(0, 4).map((e) => `<code>${esc(e.label)}</code> (${e.line})`).join(', ')}${unk.length > 4 ? ` +${unk.length - 4}` : ''}</div>`;
+  return h + '</div>';
+}
+// steps (pseudocode rows from the pane builder) with handles where something runs from them
+// which edges hang off which step: exact op first, then the step's line range
+function assignEdges(k, d) {
+  const flat = [];
+  const walk = (rs) => { for (const r of rs) { if (r.k !== 'hidden') flat.push(r); walk(r.children || []); } };
+  walk(d.rows);
+  const map = new Map(flat.map((r) => [r, []]));
+  const left = [];
+  for (const e of d.edges) {
+    if (!childKey(k, e)) continue;
+    const r = flat.find((x) => x.op === e.op && !['if', 'else', 'loop'].includes(x.k));
+    if (r) map.get(r).push(e); else left.push(e);
   }
-  return dist;
-}
-
-function significance(id) {
-  if (!S.pr) return 0;
-  const d = S.pr.methods[id];
-  if (d) return d.status === 'moved' ? 0 : d.significance || 1;
-  return S.pr.affected[id] ? 3 : 0;
-}
-
-function assignTiers(edges) {
-  assignLevels();
-  return;
-  const dist = graphDistances(edges);
-  const n = G.methods.size;
-  for (const m of G.methods.values()) {
-    let t;
-    const dd = dist.has(m.id) ? dist.get(m.id) : Infinity;
-    if (!S.focus) t = n <= 10 ? 1 : 0;
-    else if (dd === 0) t = G.boxes.has(S.focus) ? 1 : 2;
-    else if (dd === 1) t = 1;
-    else t = 0;
-    if (m.pinned) t = Math.max(t, 1);
-    const sig = significance(m.id);
-    if (sig >= 3) t = Math.max(t, 1);
-    if (sig >= 12 && (!S.focus || dd <= 1)) t = Math.max(t, 2);
-    t = Math.max(0, Math.min(3, t + m.bias));
-    m.tier = TIERS[t];
+  const rest = [];
+  for (const e of left) {
+    const r = flat.find((x) => x.lines && !x.children && !['if', 'else', 'loop'].includes(x.k) && e.line >= x.lines[0] && e.line <= x.lines[1] && (e.kind !== 'call' || !map.get(x).some((y) => y.kind === 'call')));
+    if (r) map.get(r).push(e); else rest.push(e);
   }
+  return { map, rest };
 }
-
-// ---------------------------------------------------------------- fidelity
-// Three independent things: the camera (position, magnification), the fidelity of each
-// card (how much it says), and focus (which cards deserve more). A level is a different
-// answer, not more of the same: what it is for -> what it takes, changes and starts ->
-// how it decides -> the operations -> the code. Each level has its own type size in
-// world units; in Auto a card takes the richest level whose text is readable at the
-// current magnification, so zooming in reveals more exactly when there is room for it.
-// Cards are sized to what they actually show (measured), never padded.
-const FID = ['name', 'purpose', 'contract', 'behavior', 'implementation', 'source'];
-const FID_LOD = ['name', 'gist', 'contract', 'flow', 'expr', 'source'];
-// A card keeps roughly the same world footprint at every level; deeper levels set their
-// text smaller in world units, so they only appear once magnification makes that text
-// readable. Zooming in is then exploring one object whose inside gets richer, not a
-// card that balloons and shoves its neighbours away.
-const FID_FONT = [22, 22, 12.8, 7.8, 5.3, 3.9];
-const FID_W = [240, 300, 320, 340, 360, 380];
-const FID_MAXH = [64, 230, 300, 900, 380, 380];
-const READ_UP = 11.5, READ_DOWN = 9.8;
-// A level chosen explicitly (Manual, a pin, or the focus boost) may be richer than the
-// current magnification can show; such a card is scaled up once, when the choice is
-// made, so its text is readable right away. Zooming never rescales it afterwards.
-const cLevel = (n) => (n.kind === 'concept' ? Math.min(n.fid ?? 0, 3) : (n.fid ?? 2));
-const fontOf = (n) => FID_FONT[cLevel(n)] * (n.k || 1); // on-screen px to gain / keep a level (hysteresis)
-function autoLevel(cur) {
-  const z = S.cam.z;
-  let L = 0;
-  for (let i = FID.length - 1; i > 0; i--) {
-    const need = i <= (cur ?? -1) ? READ_DOWN : READ_UP;
-    if (FID_FONT[i] * z >= need) { L = i; break; }
-  }
-  return L;
-}
-function levelFor(m) {
-  if (m.fix != null) return m.fix;
-  const base = S.detail === 'manual' ? S.fid : autoLevel(m.fid);
-  if (S.scope !== 'focus' || !S.focus) return base;
-  const inFocus = S.focus === m.id || (G.boxes.has(S.focus) && G.methods.get(m.id)?.cls === S.focus);
-  return inFocus ? Math.min(5, base + 1) : Math.max(0, Math.min(base - 1, 2));
-}
-const TIER_OF = ['stub', 'stub', 'contract', 'flow', 'flow', 'source'];
-function assignLevels() {
-  let changed = false;
-  const scale = (n, L, prev) => {
-    const explicit = n.fix != null || S.detail === 'manual' || L > autoLevel(prev);
-    const FL = FID_FONT[n.kind === 'concept' ? Math.min(L, 3) : L];
-    if (!explicit) n.k = 1;
-    else if (L !== prev || S.rescale || n.k == null) n.k = Math.round(100 * Math.max(1, READ_UP / (FL * S.cam.z))) / 100;
+function stepsHTML(k, d) {
+  const iface = d.iface;
+  let h = '';
+  if (iface?.params?.length) h += `<div class="fc-in">in ${iface.params.map((p) => (p.endsWith('?') ? `[${esc(p.slice(0, -1))}]` : `<b>${esc(p)}</b>`)).join(', ')}</div>`;
+  h += '<div class="steps">';
+  const set = S.open.get(k) || new Set();
+  const { map, rest: restE } = assignEdges(k, d);
+  const row = (r, depth) => {
+    if (r.k === 'hidden') return;
+    let tx;
+    if (r.k === 'if') tx = `<span class="kw">If</span> <span class="cd">${esc(r.cond)}</span>`;
+    else if (r.k === 'else') tx = `<span class="kw">Otherwise</span>`;
+    else if (r.k === 'guard') tx = `${esc(r.text)} <span class="cd">${esc(r.cond || '')}</span>`;
+    else if (r.k === 'loop') tx = `<span class="kw">For each</span> <span class="cd">${esc(r.text || r.cond || '')}</span>`;
+    else if (r.k === 'return') tx = `<span class="kw">Return</span> <span class="cd">${esc(r.text)}</span>`;
+    else if (r.k === 'unknown') tx = `<span class="cd">${esc(r.text)}</span>`;
+    else if (r.k === 'write' && ((map.get(r) || []).some((e) => e.kind === 'write') || d.edges.some((e) => e.kind === 'write' && e.op === r.op && e.model))) {
+      const w = (map.get(r) || []).find((e) => e.kind === 'write') || d.edges.find((e) => e.kind === 'write' && e.op === r.op && e.model);
+      const verb = /destroy|delete/.test(w.persist) ? 'Delete' : /create|new record|insert/.test(w.persist) ? 'Create' : /update/.test(w.persist) ? 'Update' : 'Save';
+      tx = `${verb} a <b>${esc(w.model.split('::').pop())}</b> <span class="cd">${esc(w.label.length < 40 ? w.label : '')}</span>`;
+    } else tx = esc(r.text || r.code || r.k);
+    const es = map.get(r) || [];
+    const kinds = [...new Set(es.map((e) => e.kind))];
+    const keys = [...new Set(es.map((e) => childKey(k, e)))];
+    const isOpen = keys.some((x) => set.has(x));
+    const fx = es.find((e) => e.reach)?.reach;
+    const ln = r.lines ? r.lines[0] : '';
+    h += `<div class="st ${keys.length ? 'has' : ''} ${isOpen ? 'open' : ''}" data-l="${r.lines ? r.lines.join('-') : ''}" ${keys.length ? `data-a="row" data-keys="${esc(keys.join('|'))}"` : ''} style="padding-left:${10 + depth * 14}px">
+      <span class="ln">${ln}</span><span class="tx">${tx}${choiceNote(es)}${es.some((e) => e.kind === 'implied') ? ` <span class="rb cb">⚡ saves ${esc(es.find((e) => e.kind === 'implied').model.split('::').pop())}</span>` : ''}${fx && (fx.write.length || fx.job.length || fx.http || fx.mail.length) ? reachHTML(fx, { compact: true }).replace('class="reach"', 'class="reach row-reach"') : ''}</span>
+      ${keys.length ? `<span class="dot ${kinds.includes('later') ? 'later' : kinds.includes('implied') && kinds.length === 1 ? 'implied' : ''}"></span>` : ''}</div>`;
+    for (const c of r.children || []) row(c, depth + 1);
   };
-  for (const m of G.methods.values()) {
-    const L = levelFor(m), prev = m.fid, k0 = m.k;
-    scale(m, L, prev);
-    if (L !== prev || m.k !== k0) { m.fid = L; changed = true; }
-    m.tier = TIER_OF[L];
+  for (const r of d.rows) row(r, 0);
+  // anything that runs but did not land on a row (e.g. a save inside a chain)
+  const rest = restE.filter((e) => !(e.kind === 'call' && isCheck(e)));
+  // calls on self that each subclass defines: one row per method name, listing the versions
+  const ov = new Map();
+  for (const e of rest.filter((x) => x.conf === 'override' || x.conf === 'choice')) { const nk = `${e.conf}:${e.name}:${e.line}`; if (!ov.has(nk)) ov.set(nk, []); ov.get(nk).push(e); }
+  for (const [nk, es] of ov) {
+    const name = es[0].name;
+    const keys = [...new Set(es.map((e) => e.to))];
+    if (es[0].conf === 'choice') { const on = keys.some((x) => set.has(x)); h += `<div class="st has ${on ? 'open' : ''}" data-l="${es[0].line}-${es[0].line}" data-a="row" data-keys="${esc(keys.join('|'))}" style="padding-left:10px"><span class="ln">${es[0].line}</span><span class="tx"><span class="cd">${esc(name)}</span> ${choiceNote(es)}</span><span class="dot"></span></div>`; continue; }
+    void nk;
+    const on = keys.some((x) => set.has(x));
+    h += `<div class="st has ${on ? 'open' : ''}" data-l="${es[0].line}-${es[0].line}" data-a="row" data-keys="${esc(keys.join('|'))}" style="padding-left:10px"><span class="ln">${es[0].line}</span><span class="tx"><span class="cd">${esc(name)}</span> <span class="kw">· template method: each subclass defines its own:</span> ${keys.map((x) => esc(shortOwner(x))).join(', ')}</span><span class="dot"></span></div>`;
   }
-  for (const b of G.boxes.values()) {
-    if (b.kind !== 'concept') continue;
-    const L = conceptLevel(b), prev = b.fid, k0 = b.k;
-    scale(b, L, prev);
-    if (L !== prev || b.k !== k0) { b.fid = L; changed = true; }
-  }
-  S.rescale = false;
-  return changed;
-}
-// measured content heights: rendered off-screen at the level's width and type size
-const measureCache = new Map();
-let measureEl = null;
-function measurer() {
-  if (!measureEl) { measureEl = document.createElement('div'); measureEl.className = 'card measuring'; measureEl.style.cssText = 'position:absolute;left:-99999px;top:0;visibility:hidden;height:auto;'; nodesEl.appendChild(measureEl); }
-  return measureEl;
-}
-// Behavior regions widen with branch nesting (lanes sit side by side).
-function cardW(m, L) {
-  if (L !== 3) return FID_W[L];
-  const d = mData(m.id);
-  if (!d) return FID_W[L];
-  if (m._spanFor !== d) { m._spanFor = d; m._span = regionSpan(storyOf(m, d)); }
-  return Math.round(FID_W[L] * Math.min(2.6, 1 + 0.55 * (m._span - 1)));
-}
-
-function measureCard(m, L) {
-  const d = mData(m.id);
-  const k = `${m.id}|${L}|${[...S.rgOpen].filter((x) => x.startsWith(m.id + '|')).join(',')}|${!!d}|${S.pr?.head || ''}|${S.view}|${d?.purpose?.steps?.length || 0}|${JSON.stringify(m.sx || {})}`;
-  if (measureCache.has(k)) return measureCache.get(k);
-  let h;
-  if (L === 5) h = 40 + 15.5 * ((d?.lines || 10) + (S.pr ? 6 : 0)) / (14 / FID_FONT[5]) + 12;
-  else {
-    measurer();
-    measureEl.style.width = `${cardW(m, L)}px`;
-    measureEl.style.fontSize = `${FID_FONT[L]}px`;
-    measureEl.className = `card measuring lod-${FID_LOD[L]}`;
-    measureEl.innerHTML = cardHTML(m, d, FID_LOD[L], diffStatus(m.id));
-    h = measureEl.scrollHeight + 4;
-  }
-  h = Math.max(L === 0 ? 34 : 48, Math.min(FID_MAXH[L], Math.ceil(h)));
-  measureCache.set(k, h);
-  return h;
-}
-
-function methodSize(m) {
-  if (m.fid != null) return [Math.round(cardW(m, m.fid) * (m.k || 1)), Math.round(measureCard(m, m.fid) * (m.k || 1))];
-  const d = mData(m.id);
-  const nOps = d ? d.ops.filter((o) => !(o.attr_read || (o.k === 'READ' && o.assoc && !o.defs?.length) || (o.opaque && !o.defs?.length))).length : 6;
-  const lines = d ? d.lines : 10;
-  switch (m.tier) {
-    case 'stub': return [240, 36];
-    case 'contract': return d?.purpose?.steps.length ? [400, 44 + purposeH(d)] : [300, 92];
-    case 'flow': return d?.purpose?.steps.length ? [480, 44 + purposeH(d)] : [500, 140];
-    case 'source': return [620, Math.min(660, Math.max(150, 44 + 17 * (lines + (S.pr ? 6 : 0)) + 14))];
-  }
-}
-function purposeH(d) {
-  const P = d.purpose;
-  let h = 30 + (P.aliases.length ? 20 * Math.ceil(Math.min(3, P.aliases.length) / 2) : 0);
-  for (const x of P.steps.slice(0, 5)) h += 24 + 18 * (x.question ? x.branches.length : Math.min(3, x.effects.length));
-  return h + (P.steps.length > 5 ? 18 : 0) + 8;
-}
-function contractRows(d) {
-  const p = d.ports;
-  const l = d.params.length + 1;
-  const sm = d.summary || { writes: [], spawns: [], calls: [], external: [], throws: [] };
-  const r = Math.min(6, sm.spawns.length + new Set(sm.calls.map((x) => x.target)).size + groupBy(sm.writes, (x) => x.model).size + sm.external.length + new Set(sm.throws.map((x) => x.exc)).size) + 1 + (d.returns.fields.length ? 1 : 0) + groupBy(p.writes, (o) => o.model || o.label).size + (p.reads.length ? 1 : 0) + p.spawns.length + p.emits.length +
-    new Set(p.throws.map((o) => o.exc)).size + p.external.length + Math.min(5, new Set(p.calls.map((o) => o.target)).size) + (p.unknown ? 1 : 0);
-  return { l, r };
-}
-
-// Grouping lenses: alternative regionings of the same components. A lens only
-// changes which region a component sits in; it never adds or removes edges.
-const LENSES = {
-  folders: null,
-  domain: {
-    label: 'Domain (coupling clusters)',
-    // deterministic groups from shared records, calls and jobs (server/domains.js)
-    of: (b) => (S.domains?.of[b.id] || [])[0] || (b.kind === 'table' ? 'db' : '(ungrouped)'),
-  },
-  context: { label: 'Execution context', of: (b, e) => e?.lane || 'other' },
-  namespace: { label: 'Namespace', of: (b) => (b.id.includes('::') ? b.id.split('::')[0] : '(top level)') },
-  folders2: { label: 'Folders (nested)', of: (b, e) => (e?.files?.[0] || '').split('/').slice(0, -1).join('/') || '.' },
-  transaction: {
-    label: 'Transaction boundary',
-    // where each component's behavior runs relative to database transactions:
-    // inside one (directly, or called from inside), after commit, in a background
-    // job, or outside any explicit transaction
-    of: (b) => {
-      const R = txnRoles();
-      const roles = b.members.map((mid) => R.get(mid)).filter(Boolean);
-      const pick = (k) => roles.find((r) => r.k === k);
-      return (pick('txn') || pick('commit') || pick('async') || { label: '4 · outside transactions' }).label;
-    },
-  },
-  ownership: {
-    label: 'Data ownership',
-    of: (b, e) => {
-      const n = new Map();
-      for (const mid of b.members) for (const o of mData(mid)?.ops || []) if (o.k === 'WRITE' && o.table) n.set(o.table, (n.get(o.table) || 0) + 1);
-      if (n.size) return `writes ${[...n].sort((x, y) => y[1] - x[1])[0][0]}`;
-      if (e?.table) return `writes ${e.table}`;
-      return '(no persistent writes)';
-    },
-  },
-};
-LENSES.folders = LENSES.folders2; delete LENSES.folders2;
-// Per visible method: its role relative to transactions, derived from the stories
-// of the visible methods (a method that opens a transaction, or is called inside
-// one, belongs to that transaction's region).
-let _txnRolesKey = null, _txnRoles = new Map();
-function txnRoles() {
-  const key = [...G.methods.keys()].join(',') + (S.pr?.head || '');
-  if (key === _txnRolesKey) return _txnRoles;
-  const R = new Map();
-  const set = (id, r) => { const cur = R.get(id); const rank = { txn: 0, commit: 1, async: 2 }; if (!cur || rank[r.k] < rank[cur.k]) R.set(id, r); };
-  for (const id of G.methods.keys()) {
-    const d = mData(id);
-    if (!d) continue;
-    const walk = (xs, txn) => {
-      for (const n of xs) {
-        if (n.t === 'block') {
-          if (n.kind === 'txn') { const lbl = `1 · ${n.label.replace('.transaction', '')} transaction`; set(id, { k: 'txn', label: lbl }); walk(n.children, lbl); }
-          else if (n.kind === 'commit') for (const c of n.children) c.target && set(c.target, { k: 'commit', label: '2 · after commit' });
-          else walk(n.children, txn);
-          continue;
-        }
-        if (txn && n.target && (n.kind === 'call' || n.kind === 'callback')) set(n.target, { k: 'txn', label: txn });
-        if (n.kind === 'spawn' && n.target) set(n.target, { k: 'async', label: '3 · background jobs' });
-        for (const c of n.commit || []) c.target && set(c.target, { k: 'commit', label: '2 · after commit' });
-        for (const c of n.fx?.commit || []) c.target && set(c.target, { k: 'commit', label: '2 · after commit' });
-      }
-    };
-    walk(d.story || [], null);
-    if (eData(ownerOf(id))?.lane === 'job') set(id, { k: 'async', label: '3 · background jobs' });
-  }
-  _txnRolesKey = key; _txnRoles = R;
-  return R;
-}
-
-function laneOf(b) {
-  if (b.kind === 'concept') return LENSES[S.lens].of({ ...b, id: b.ent }, eData(b.ent));
-  if (b.kind === 'table') return 'db';
-  if (b.kind === 'external') return 'external';
-  return LENSES[S.lens].of(b, eData(b.id));
-}
-function laneName(l) {
-  if (S.lens === 'context' || l === 'db' || l === 'external') return (LANES.find((x) => x[0] === l) || [0, l])[1];
-  if (S.lens === 'transaction') return l.replace(/^\d · /, '');
-  if (S.lens === 'folders') { const n = S.dirs?.[l]; return `${l.split('/').pop()}/${n ? `  · ${n} files` : ''}`; }
-  return l;
-}
-function laneOrder(a, b) {
-  const fixed = (l) => (l === 'db' ? 2 : l === 'external' ? 3 : (l.startsWith('(') ? 1 : 0));
-  if (S.lens === 'context') return laneIndex(a) - laneIndex(b);
-  return fixed(a) - fixed(b) || a.localeCompare(b);
-}
-
-const COLGAP = 150, LANEGAP = 46, LANEPAD = 44, STACKGAP = 26, CLSPAD = 10, CLSHEAD = 32, MEMGAP = 10;
-// Top-down layering: rows are call depth (entry points on top, then what they
-// call, down to data and external systems); groups of the active lens are
-// vertical bands across those rows. Generic: depth comes from the call graph.
-const ROWGAP = 90, BANDGAP = 40, BANDPAD = 24, CELLGAP = 24;
-// Lenses whose groups are peers (domains) use vertical bands under top-down layers;
-// lenses with a natural top-to-bottom order (execution context, folders as a tree,
-// transaction boundary) stack their groups as rows.
-function isVertical() { return S.orient ? S.orient === 'v' : S.lens === 'domain'; }
-function syncOrient() { const b = $('#orient'); if (b) { b.textContent = isVertical() ? '↓ Top-down' : '→ Left-right'; b.title = 'Layout direction (O)'; } }
-function layoutVertical(boxes, cols) {
-  const lanes = [...new Set(boxes.map((b) => b.lane))].sort(laneOrder);
-  const cell = groupBy(boxes, (b) => `${b.lane}|${b.col}`);
-  // a crowded cell wraps into rows of up to 3 boxes
-  const cellSize = new Map();
-  for (const [k, bs] of cell) {
-    const per = bs.length > 4 ? 3 : bs.length > 1 ? 2 : 1;
-    let w = 0, h = 0, rowW = 0, rowH = 0;
-    bs.forEach((b, i) => {
-      if (i % per === 0 && i) { w = Math.max(w, rowW - CELLGAP); h += rowH + CELLGAP; rowW = 0; rowH = 0; }
-      b.cx = rowW; b.cy = h; rowW += b.w + CELLGAP; rowH = Math.max(rowH, b.h);
-    });
-    cellSize.set(k, { w: Math.max(w, rowW - CELLGAP), h: h + rowH });
-  }
-  const bandW = new Map(lanes.map((l) => [l, Math.max(260, ...cols.map((c) => cellSize.get(`${l}|${c}`)?.w || 0))]));
-  const rowH = new Map(cols.map((c) => [c, Math.max(0, ...lanes.map((l) => cellSize.get(`${l}|${c}`)?.h || 0))]));
-  const rowY = new Map(); let y = BANDPAD + 34;
-  for (const c of cols) { rowY.set(c, y); y += rowH.get(c) + ROWGAP; }
-  const totalH = y - ROWGAP + BANDPAD;
-  S.laneRects = []; let x = 0;
-  for (const l of lanes) {
-    const bw = bandW.get(l) + 2 * BANDPAD;
-    for (const c of cols) {
-      const bs = cell.get(`${l}|${c}`) || [];
-      const cs = cellSize.get(`${l}|${c}`);
-      for (const b of bs) { b.x = x + BANDPAD + (bandW.get(l) - cs.w) / 2 + b.cx; b.y = rowY.get(c) + b.cy; }
-    }
-    S.laneRects.push({ lane: l, x, y: 0, w: bw, h: totalH });
-    x += bw + BANDGAP;
-  }
-  for (const m of G.methods.values()) { const b = G.boxes.get(m.cls); m.x = b.x + m.dx; m.y = b.y + m.dy; }
-}
-
-function layout(edges) {
-  assignTiers(edges);
-  // sizes
-  for (const b of G.boxes.values()) {
-    if (b.kind === 'class') {
-      // the header is part of the same object: its type scales with the members' fidelity
-      b.hf = Math.round(10 * Math.max(3, ...b.members.map((x) => fontOf(G.methods.get(x)) * 0.72))) / 10;
-      let w = 220, h = Math.round(b.hf * 2.3 + 4);
-      b.members.sort((x, y) => G.methods.get(x).order - G.methods.get(y).order);
-      for (const mid of b.members) {
-        const m = G.methods.get(mid);
-        [m.w, m.h] = methodSize(m);
-        m.dx = CLSPAD; m.dy = h; h += m.h + MEMGAP;
-        w = Math.max(w, m.w + 2 * CLSPAD);
-      }
-      b.w = w; b.h = h + CLSPAD - MEMGAP + 4;
-    } else if (b.kind === 'table') {
-      const cols = (b.columns || []).length || 4;
-      b.w = 250; b.h = 44 + Math.ceil(Math.min(cols, 24) / 2) * 15 + 10;
-    } else if (b.kind === 'concept') {
-      [b.w, b.h] = conceptSize(b);
-    } else { b.w = 230; b.h = 64; }
-  }
-  // columns and lanes, in stable order
-  const boxes = [...G.boxes.values()].sort((a, b) => a.order - b.order);
-  for (const b of boxes) b.lane = laneOf(b);
-  // folder tree: a collapsed folder becomes one compact row of class chips
-  for (const b of boxes) {
-    b.folded = false;
-    if (S.lens !== 'folders' || !S.folded?.size) continue;
-    const parts = b.lane.split('/');
-    for (let i = 1; i <= parts.length; i++) {
-      const pre = parts.slice(0, i).join('/');
-      if (S.folded.has(pre)) { b.lane = pre; b.folded = true; break; }
-    }
-    if (b.folded && b.kind === 'class') { b.w = 170; b.h = 34; }
-  }
-  const cols = [...new Set(boxes.map((b) => b.col))].sort((a, b) => a - b);
-  if (isVertical()) return layoutVertical(boxes, cols);
-  // a tall (lane, column) stack wraps into sub-columns so fan-outs stay compact
-  const cell = groupBy(boxes, (b) => `${b.lane}|${b.col}`);
-  const colW = new Map(cols.map((c) => [c, 0]));
-  for (const [, bs] of cell) {
-    const k = bs.length > 8 ? 3 : bs.length > 3 ? 2 : 1;
-    const mw = Math.max(...bs.map((b) => b.w));
-    bs.forEach((b, i) => { b.sub = i % k; b.subW = mw; });
-    colW.set(bs[0].col, Math.max(colW.get(bs[0].col), k * mw + (k - 1) * 30));
-  }
-  const colX = new Map(); let x = 0;
-  for (const c of cols) { colX.set(c, x); x += colW.get(c) + COLGAP; }
-  const lanes = [...new Set(boxes.map((b) => b.lane))].sort(laneOrder);
-  const laneY = new Map(); let y = 0;
-  S.laneRects = [];
-  const totalW = Math.max(400, x - COLGAP) + 2 * 60;
-  for (const l of lanes) {
-    let lh = 0;
-    for (const c of cols) {
-      const bs = cell.get(`${l}|${c}`) || [];
-      const k = Math.max(1, ...bs.map((b) => b.sub + 1));
-      const sh = new Array(k).fill(0);
-      const used = k * (bs[0]?.subW || 0) + (k - 1) * 30;
-      for (const b of bs) {
-        b.x = colX.get(c) + (colW.get(c) - used) / 2 + b.sub * (b.subW + 30) + (b.subW - b.w) / 2;
-        b.y = y + LANEPAD + sh[b.sub]; sh[b.sub] += b.h + STACKGAP;
-      }
-      lh = Math.max(lh, ...sh.map((h) => h - STACKGAP));
-    }
-    S.laneRects.push({ lane: l, x: -60, y, w: totalW, h: lh + LANEPAD + 30 });
-    laneY.set(l, y);
-    y += lh + LANEPAD + 30 + LANEGAP;
-  }
-  for (const m of G.methods.values()) { const b = G.boxes.get(m.cls); m.x = b.x + m.dx; m.y = b.y + m.dy; }
-}
-
-// ------------------------------------------------------------------ render
-let EDGES = [];
-async function relayout({ fit = false, anchor = S.focus } = {}) {
-  // make sure every visible method is loaded in each revision we show
-  await Promise.all([...G.methods.keys()].map(loadMethodAllRevs));
-  // table metadata
-  for (const b of G.boxes.values()) if (b.kind === 'table' && !b.columns) {
-    const t = await api('table', { name: b.id.slice(6), rev: headRev() }).catch(() => null);
-    b.columns = t?.columns || [];
-  }
-  const before = anchorScreen(anchor);
-  EDGES = computeEdges();
-  layout(EDGES);
-  $('#empty').style.display = G.boxes.size ? 'none' : '';
-  if (fit) {
-    // bounded: fit, re-pick levels for the new magnification, fit once more
-    fitAll(false);
-    if (assignLevels()) { EDGES = computeEdges(); layout(EDGES); fitAll(false); }
-  } else if (before) {
-    const p = nodeRect(anchor);
-    if (p) { S.cam.x = before.sx - p.x * S.cam.z; S.cam.y = before.sy - p.y * S.cam.z; }
-  }
-  world.classList.add('anim');
-  applyCamera();
-  renderAll();
-  edgeG.style.opacity = 0;
-  clearTimeout(relayout.t);
-  $('#labels').style.opacity = 0;
-  relayout.t = setTimeout(() => { world.classList.remove('anim'); drawEdges(); edgeG.style.opacity = 1; renderExplode(); renderMapLabels(); $('#labels').style.opacity = 1; }, 360);
-  writeHash();
-  renderPanel();
-  updateCrumbs();
-  scheduleFidelity(); // settles levels for the final camera (no fit, so it converges)
-}
-function anchorScreen(id) {
-  const r = id && nodeRect(id);
-  return r ? { sx: r.x * S.cam.z + S.cam.x, sy: r.y * S.cam.z + S.cam.y } : null;
-}
-function nodeRect(id) {
-  const n = G.methods.get(id) || G.boxes.get(id);
-  return n && n.x != null ? { x: n.x, y: n.y, w: n.w, h: n.h } : null;
-}
-
-function applyCamera() {
-  const mk = document.getElementById('arr');
-  if (mk) { const s = 7 / S.cam.z; mk.setAttribute('markerWidth', s); mk.setAttribute('markerHeight', s); }
-  world.style.transform = `translate(${S.cam.x}px, ${S.cam.y}px) scale(${S.cam.z})` + (S.explode ? explodeTilt() : '');
-  $('#zoomlbl').textContent = `${Math.round(S.cam.z * 100)}%`;
-  let g = 24 * S.cam.z; while (g < 14) g *= 4; // keep grid dots apart when zoomed out
-  stage.style.backgroundSize = `${g}px ${g}px`;
-  stage.style.backgroundPosition = `${S.cam.x}px ${S.cam.y}px`;
-}
-
-// LOD from projected size. Each LOD needs ~N characters per line to be legible.
-const LODS = [['source', 82], ['expr', 64], ['flow', 46], ['contract', 34], ['gist', 20], ['name', 14]];
-// richest LOD a footprint may reach by zooming, and its "native" LOD. Going beyond
-// native needs comfortably large text (zooming in on purpose), not merely legible text.
-const TIERCAP = { stub: 3, contract: 2, flow: 0, source: 0 };
-const NATIVE = { stub: 5, contract: 3, flow: 2, source: 0 };
-const BASEFS = 14, MINPX = 7.5, UPGRADEPX = 11.5;
-// Level of detail follows the camera only when zooming out (things too small to read
-// compress). Zooming in magnifies what is there; more detail is asked for explicitly
-// (Alt/Option+scroll, double-click, [ and ]).
-// Detail may lag the camera, but never by more than 3x: past that, magnified
-// shapes with nothing readable in them are just empty boxes.
-function lodZ() { return Math.min(S.cam.z, Math.max(S.detailZ, S.cam.z / 3)); }
-function pickLOD(w, tier, z) {
-  for (let i = TIERCAP[tier]; i < LODS.length; i++) {
-    const [lod, chars] = LODS[i];
-    const fs = Math.min(i >= 4 ? 22 : BASEFS, w / (chars * 0.62));
-    if (fs * z >= (i < NATIVE[tier] ? UPGRADEPX : MINPX)) return [lod, fs];
-  }
-  // a card that is big on screen never goes blank: it keeps at least its gist
-  if (w * S.cam.z > 150) return ['gist', Math.min(22, w / (LODS[4][1] * 0.62))];
-  return ['block', Math.min(BASEFS * 1.6, w / 10)];
-}
-
-function renderAll() {
-  const z = S.cam.z;
-  stage.classList.toggle('tracing', !!S.trace);
-  // lanes
-  lanesEl.innerHTML = '';
-  for (const r of S.laneRects || []) {
-    const el = document.createElement('div');
-    el.className = `lane ${S.lens === 'context' || r.lane === 'db' || r.lane === 'external' ? r.lane : 'other'}`;
-    el.dataset.path = r.lane;
-    Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
-    const fold = S.lens === 'folders' ? `<span class="fold">${S.folded?.has(r.lane) ? '▸' : '▾'}</span>` : '';
-    el.innerHTML = `<div class="lname" data-fold="${esc(r.lane)}">${fold}${esc(laneName(r.lane))}</div>`;
-    lanesEl.appendChild(el);
-  }
-  if (S.lens === 'folders') renderFolderFrames();
-  scaleLaneLabels();
-  const seen = new Set();
-  for (const b of G.boxes.values()) { seen.add(b.id); renderBox(b); }
-  for (const m of G.methods.values()) { seen.add(m.id); renderCard(m); }
-  for (const el of $$('[data-node]', nodesEl)) if (!seen.has(el.dataset.node)) el.remove();
-}
-function scaleLaneLabels() {
-  const s = Math.max(1, Math.min(6, 1 / S.cam.z));
-  for (const el of $$('.lane .lname', lanesEl)) { el.style.transform = `scale(${s})`; if (isVertical()) { el.style.maxWidth = `${el.parentElement.offsetWidth / s - 24}px`; el.style.overflow = 'hidden'; el.style.textOverflow = 'ellipsis'; el.style.whiteSpace = 'nowrap'; el.style.display = 'block'; } }
-  // folder lens: deep folder names fade out as you zoom out, enclosing folders fade in
-  // label the smallest folder regions that are still big enough to read on screen;
-  // as you zoom out, children get too small and their enclosing folder takes over
-  if (S.lens === 'folders') {
-    const MIN = 56;
-    const labeled = [];
-    for (const el of $$('.lane', lanesEl)) {
-      const on = el.offsetHeight * S.cam.z >= MIN || S.folded?.has(el.dataset.path);
-      el.querySelector('.lname').style.opacity = on ? 1 : 0;
-      if (on) labeled.push(el.dataset.path);
-    }
-    const frames = $$('.folder', lanesEl).sort((a, b) => b.dataset.path.length - a.dataset.path.length);
-    for (const el of frames) {
-      const p = el.dataset.path;
-      const on = el.offsetHeight * S.cam.z >= MIN && !labeled.some((q) => q && q.startsWith(p + '/'));
-      const f = el.querySelector('.fname');
-      f.style.opacity = on ? 1 : 0;
-      f.style.transform = `scale(${Math.max(1, Math.min(12, 1 / S.cam.z))})`;
-      el.style.borderColor = on ? 'rgba(29,34,48,.4)' : '';
-      if (on) labeled.push(p);
-    }
-  }
-}
-
-// Nested folder frames: every ancestor directory of a visible file becomes an
-// enclosing region, so zooming out reveals the containing folder, then its parent.
-function renderFolderFrames() {
-  const rects = (S.laneRects || []).filter((r) => r.lane !== 'db' && r.lane !== 'external');
-  const prefixes = new Map();
-  const maxDepth = Math.max(0, ...rects.map((r) => r.lane.split('/').length));
-  for (const r of rects) {
-    const parts = r.lane.split('/');
-    for (let i = 1; i < parts.length; i++) {
-      const pre = parts.slice(0, i).join('/');
-      if (!prefixes.has(pre)) prefixes.set(pre, []);
-      prefixes.get(pre).push(r);
-    }
-  }
-  for (const [pre, rs] of [...prefixes].sort((a, b) => a[0].length - b[0].length)) {
-    const depth = pre.split('/').length;
-    const pad = 14 * (maxDepth - depth);
-    const y0 = Math.min(...rs.map((r) => r.y)) - pad - 34, y1 = Math.max(...rs.map((r) => r.y + r.h)) + pad;
-    const x0 = Math.min(...rs.map((r) => r.x)) - pad, x1 = Math.max(...rs.map((r) => r.x + r.w)) + pad;
-    const el = document.createElement('div');
-    el.className = 'folder';
-    el.dataset.path = pre;
-    Object.assign(el.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
-    const n = S.dirs?.[pre];
-    el.innerHTML = `<div class="fname" data-fold="${esc(pre)}"><span class="fold">▾</span>${esc(pre)}/${n ? `  · ${n} files` : ''}</div>`;
-    lanesEl.insertBefore(el, lanesEl.firstChild);
-  }
-}
-
-function nodeEl(id, cls) {
-  let el = nodesEl.querySelector(`[data-node="${CSS.escape(id)}"]`);
-  if (!el) { el = document.createElement('div'); el.dataset.node = id; el.className = cls; nodesEl.appendChild(el); }
-  return el;
-}
-function place(el, n) { Object.assign(el.style, { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px` }); }
-
-function boxCollapsed(b) { return b.kind === 'class' && (b.folded || b.w * S.cam.z < 95 || S.cam.z < 0.2); }
-
-function renderBox(b) {
-  if (b.kind !== 'class') return renderLeafBox(b);
-  const el = nodeEl(b.id, 'cls');
-  el.style.zIndex = 1;
-  place(el, b);
-  const e = eData(b.id);
-  const total = e ? e.members.length : 0;
-  const hidden = total - b.members.length;
-  const collapsed = boxCollapsed(b);
-  const st = S.pr ? (S.pr.entities[b.id] === 'added' ? 'st-added' : S.pr.classChanges[b.id] ? 'st-changed' : '') : '';
-  el.className = `cls ${collapsed ? 'collapsed' : ''} ${S.focus === b.id ? 'focus' : ''} ${st}`;
-  const key = `${collapsed}|${hidden}|${b.w}|${b.h}|${b.hf}|${S.cam.z < 0.12}`;
-  if (el.dataset.key === key) return;
-  el.dataset.key = key;
-  const kind = e ? (e.ar ? 'model' : e.kind) : 'class';
-  const nm = b.id.split('::').pop();
-  const fsz = Math.min(b.h * 0.3, 18 / S.cam.z, (b.w * 0.9) / Math.max(4, nm.length * 0.62));
-  el.innerHTML = `<div class="ch" data-act="focusbox" style="font-size:${b.hf || 12}px;height:${Math.round((b.hf || 12) * 2.3)}px"><span class="kind">${esc(kind)}</span><span>${esc(b.id)}</span>${hidden > 0 ? `<span class="hidden" data-act="hidden" title="Members not on canvas (selective exploration)">+${hidden} hidden</span>` : ''}</div>
-    <div class="block" data-act="focusbox" title="${esc(b.id)}" style="font-size:${fsz}px">${esc(nm)}</div>`;
-}
-
-function renderLeafBox(b) {
-  const el = nodeEl(b.id, 'card');
-  place(el, b);
-  el.style.zIndex = 2;
-  if (b.kind === 'concept') return renderConceptBox(b, el);
-  const [lod, fs] = pickLOD(b.w, 'stub', lodZ());
-  el.style.fontSize = `${fs}px`;
-  b._fs = fs;
-  el.className = `card ${b.kind === 'table' ? 'table' : 'external'} lod-${lod} ${S.focus === b.id ? 'focus' : ''}`;
-  const written = new Set(), read = new Set();
-  for (const m of G.methods.keys()) for (const o of mData(m)?.ops || []) if (`table:${o.table}` === b.id) (o.k === 'WRITE' ? written : read).add(...(o.attrs?.length ? o.attrs : [o.attr || '*']));
-  const key = `${lod}|${[...written]}|${[...read]}`;
-  if (el.dataset.key === key) return;
-  el.dataset.key = key;
-  if (b.kind === 'table') {
-    el.innerHTML = `<div class="hd" data-act="focusbox"><span>⛁</span><span class="nm">${esc(b.id.slice(6))}</span><span class="lod">table</span></div>
-      ${lod === 'name' || lod === 'block' ? '' : `<div class="body"><div class="cols">${(b.columns || []).slice(0, 24).map((c) => `<div class="col ${written.has(c) ? 'w' : read.has(c) ? 'r' : ''}">${written.has(c) ? '✎ ' : ''}${esc(c)}</div>`).join('')}</div></div>`}`;
-  } else {
-    el.innerHTML = `<div class="hd" data-act="focusbox"><span>⇄</span><span class="nm">${esc(b.id.slice(4))}</span><span class="lod">external</span></div><div class="body muted" style="padding:.4em .7em;font-size:.85em">outside repository · not analyzed</div>`;
-  }
-}
-
-function diffStatus(id) {
-  if (!S.pr) return '';
-  const d = S.pr.methods[id];
-  if (d && d.status !== 'moved') return d.status;
-  if (S.pr.affected[id]) return 'affected';
-  return '';
-}
-
-function renderCard(m) {
-  const el = nodeEl(m.id, 'card');
-  const b = G.boxes.get(m.cls);
-  const hide = b && boxCollapsed(b);
-  el.style.display = hide ? 'none' : '';
-  if (hide) return;
-  place(el, m);
-  el.style.zIndex = 3;
-  const L = m.fid ?? 2;
-  const tiny = fontOf(m) * S.cam.z < 5.5; // too small to read anything: a labeled block
-  const lod = tiny ? 'block' : FID_LOD[L], fs = fontOf(m);
-  const st = diffStatus(m.id);
-  const ghost = S.pr && ((S.view === 'after' && st === 'removed') || (S.view === 'before' && st === 'added'));
-  el.className = `card lod-${lod} fid-${FID[L]} ${m.fix != null ? 'fixed' : ''} ${S.trace ? (onTrace(m.id) ? 'on-trace' : 'off-trace') : ''} ${S.focus === m.id ? 'focus' : ''} ${m.pinned ? 'pinned' : ''} ${st ? 'st-' + st : ''} ${ghost ? 'ghost' : ''}`;
-  el.style.fontSize = `${fs}px`;
-  const vh = S.valueHL && S.valueHL.method === m.id ? [...S.valueHL.ops].join(',') : '';
-  const key = `${lod}|${m.tier}|${S.view}|${S.projection}|${vh}|${S.selPort?.node === m.id ? S.selPort.port : ''}|${!!mData(m.id)}|${m.w}x${m.h}|${JSON.stringify(m.sx || {})}${m.sxMinor ? 'M' : ''}|${S.pr?.head || ''}|${S.trace?.key || ''}`;
-  if (el.dataset.key === key) return;
-  const scroll = $('.body', el)?.scrollTop || 0;
-  el.dataset.key = key;
-  el.classList.toggle('enter', !!el.dataset.lod && el.dataset.lod !== lod);
-  el.dataset.lod = lod;
-  const d = mData(m.id);
-  // keep the reader's place in a scrolled code region across unrelated re-renders
-  const prevBody = el.querySelector('.body');
-  if (prevBody?.scrollTop) m.scrollY = prevBody.scrollTop;
-  el.innerHTML = cardHTML(m, d, lod, st);
-  if (m.scrollY && (lod === 'source' || lod === 'expr')) { const b2 = el.querySelector('.body'); if (b2) b2.scrollTop = m.scrollY; }
-  if (lod === 'source') fillSource(el, m, d);
-  const body = $('.body', el); if (body) { body.scrollTop = scroll; body.addEventListener('scroll', scheduleEdges, { passive: true }); }
-}
-
-function cardHTML(m, d, lod, st) {
-  const name = shortName(m.id);
-  const badge = st ? `<span class="chg-badge">${st}</span>` : '';
-  if (!d) return `<div class="hd"><span class="nm">${esc(name)}</span></div>`;
-  const sm = d.summary || { spawns: [], writes: [], external: [], throws: [] };
-  const effects = `<span class="fx">${[
-    d.ports.spawns.length + sm.spawns.length ? '<i class="fxd spawn" title="spawns async work"></i>' : '',
-    d.ports.writes.length + sm.writes.length ? '<i class="fxd write" title="writes persistent state"></i>' : '',
-    d.ports.external.length + sm.external.length ? '<i class="fxd ext" title="external request"></i>' : '',
-    d.ports.throws.length + sm.throws.length ? '<i class="fxd throw" title="raises"></i>' : '',
-    d.ports.unknown ? `<i class="fxd unk" title="${d.ports.unknown} unresolved operations"></i>` : '',
-  ].join('')}</span>`;
-  const lodLbl = { source: 'source', expr: '', flow: '', contract: '', gist: '', name: '', block: '' }[lod];
-  const tools = lod === 'name' || lod === 'block' || lod === 'gist' ? '' :
-    `<span class="tools"><span class="tool" data-act="lodm" title="Less detail here ( [ )">−</span><span class="tool" data-act="lodp" title="More detail here ( ] )">+</span><span class="tool" data-act="pin" title="Pin (P)">⌖</span><span class="tool" data-act="close" title="Remove from canvas">×</span></span>`;
-  const ent = entryLabel(m.id)?.label;
-  const entChip = ent ? `<span class="entry k-${ent.kind}" title="${ent.convention ? 'route by Rails convention' : ''}">${esc(ent.text)}</span>` : '';
-  const head = `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${entChip}${d.visibility !== 'public' ? `<span class="vis">${d.visibility}</span>` : ''}${effects}${badge}${lodLbl ? `<span class="lod">${lodLbl}</span>` : ''}${tools}</div>`;
-  if (lod === 'block') return `<div class="hd" data-act="focus"><span class="nm" title="${esc(m.id)}">${esc(name)}</span>${entChip}</div>`;
-  if (lod === 'name') { const A0 = ann(m.id); return A0 ? head + `<div class="purpose name"><div class="phead ann">${gloss(A0.headline)}${annMark(A0)}</div></div>` : head + aiPending(m.id); }
-  const why = (l) => d.purpose && d.purpose.steps.length ? purposeHTML(d, l) : storyCardHTML(m, d, l);
-  if (lod === 'gist') return head + `<div class="body">${why('gist')}</div>`;
-  if (lod === 'contract') return head + `<div class="body">${why('contract')}</div>`;
-  if (lod === 'flow') return head + `<div class="body">${regionHTML(storyOf(m, d), { mid: m.id, open: S.rgOpen, ann, gloss, title: ann(m.id)?.headline || '', pending: ANN.get(m.id)?.pending, registeredAs: d.registeredAs })}</div>`;
-  if (lod === 'expr') return head + `<div class="body">${flowHTML(m, d, true)}</div>`;
-  return head + `<div class="body"><div class="src">loading source…</div></div>`;
-}
-
-// "What it does": headline, the names it works with, and its steps with what each
-// changes or starts. Built server-side from the IR (server/purpose.js).
-// ---- semantic annotations (Haiku, lazy, cached by source+dependency fingerprint) ----
-// Zoom/pan only ever reads the cache (mode=cached). Generation happens on explicit
-// actions: opening a method, focusing a card, or the card's "explain" control.
-const ANN = new Map(); // id -> annotation | {missing} | {pending} | {error}
-async function loadAnn(id, generate = false) {
-  const cur = ANN.get(id);
-  if (cur && (cur.headline || cur.pending || (cur.error && !generate) || (cur.missing && !generate))) return cur;
-  ANN.set(id, { ...(cur || {}), pending: generate });
-  if (generate) { measureCache.clear(); annRelayoutSoon(); }
-  if (generate && !PRIMER?.product && !PRIMER?.error) await loadPrimer(true); // summaries build on it
-  const a = await api('annotate', { id, rev: headRev(), mode: generate ? 'generate' : 'cached' }).catch((e) => ({ error: String(e) }));
-  ANN.set(id, a);
-  if (a.headline) { measureCache.clear(); annRelayoutSoon(); }
-  else if (generate && a.error) { renderPanel(); if (!loadAnn.warned) { loadAnn.warned = true; toast(a.error === 'no-credentials' ? 'Summaries need Anthropic credentials (ant auth login); showing static analysis only' : `Summary unavailable: ${a.error}`); } }
-  return a;
-}
-let annT = null;
-function annRelayoutSoon() { clearTimeout(annT); annT = setTimeout(() => relayoutAt(lastPointer), 120); }
-function wantAnn(ids, generate) { for (const id of ids) if (id && G.methods.has(id)) loadAnn(id, generate); }
-const ann = (id) => { const a = ANN.get(id); return a?.headline ? a : null; };
-// Shown while Claude writes a summary, so it is clear which text is AI-written and which is static analysis.
-const aiPending = (id) => (ANN.get(id)?.pending ? `<div class="aipend"><span class="amark">✦</span>writing summary…</div>` : '');
-function annMark(a) {
-  const ev = (a.evidence || []).map((e) => `${e.file}:${e.line} ${e.claim}`).join('\n');
-  return `<span class="amark" title="Summary by ${esc(a.model || 'Claude')} from the code below. ${esc(ev)}${a.unsure ? `\nUnsure: ${esc(a.unsure)}` : ''}">✦</span>`;
-}
-
-function purposeHTML(d, lod) {
-  const P = d.purpose;
-  if (!P) return '';
-  const ty = (x) => x.type ? `<span class="pty${x.guess === 'callers' ? ' known' : ''}" data-meaning="${esc(x.type)}" title="${x.guess === 'callers' ? `What is this? (type from what callers pass: ${esc((x.callers || []).join(', ') || 'association')})` : 'What is this? (type guessed from the name)'}">${esc(x.type.split('::').pop())}${x.many ? 's' : ''}${x.guess === 'callers' ? '' : '?'}</span>` : '';
-  const A = ann(d.id);
-  const role = (name) => A?.inputs?.find((x) => x.name === name)?.role;
-  const head = A
-    ? `<div class="phead ann">${gloss(A.headline)}${annMark(A)}</div>`
-    : ANN.get(d.id)?.pending ? aiPending(d.id) + `<div class="phead">${esc(P.headline.split(' · ')[0])}</div>`
-    : `<div class="phead">${esc(P.headline.split(' · ')[0])}${P.inputs[0] ? ` <span class="pin">${esc(P.inputs[0].name)}</span>${ty(P.inputs[0])}` : ''}</div>`;
-  if (lod === 'gist' && A) {
-    return `<div class="purpose gist">${head}<div class="pexpl ai">${gloss(A.summary || A.plain || '')}</div></div>`; // tier 1: one sentence
-  }
-  if (lod === 'gist') {
-    const names = P.steps.filter((x) => x.name).map((x) => esc(x.name));
-    return `<div class="purpose gist">${head}${names.length ? `<div class="psteps-g">${names.slice(0, 4).join(' <span class="parr">›</span> ')}${names.length > 4 ? ' …' : ''}</div>` : ''}</div>`;
-  }
-  const al = P.aliases.slice(0, 3).map((a) => `<span class="pal"><b>${esc(a.name)}</b>${ty(a)} = ${esc(a.from)}</span>`).join('');
-  if (lod === 'contract') {
-    // what it takes, what it changes now, what it starts for later, what it calls out to
-    const all = P.steps.flatMap((x) => x.effects || []);
-    const uniq = (xs) => xs.filter((e, i) => xs.findIndex((y) => y.text === e.text) === i);
-    const now = uniq(all.filter((e) => e.kind === 'write'));
-    const later = uniq(all.filter((e) => e.kind === 'spawn'));
-    const ext = uniq(all.filter((e) => e.kind === 'external'));
-    const decs = P.steps.filter((x) => x.question).length;
-    const ins = P.inputs.filter((x) => x.name !== 'options' || P.inputs.length === 1);
-    const sec = (label, cls, items) => items.length ? `<div class="csec"><span class="clbl ${cls}">${label}</span><div>${items.slice(0, 4).map((e) => `<div class="pfx">${esc(e.text.replace(/^later: /, ''))}</div>`).join('')}${items.length > 4 ? `<div class="pfx more">+${items.length - 4}</div>` : ''}</div></div>` : '';
-    return `<div class="purpose contract">${head}${A ? `<div class="pexpl ai">${gloss(A.summary || A.plain || '')}</div>` : ''}
-      ${ins.length ? `<div class="csec"><span class="clbl in">takes</span><div>${ins.map((x) => `<div class="pfx">${esc(x.name)}${ty(x)}${role(x.name) ? `<span class="prole"> ${esc(role(x.name))}</span>` : ''}</div>`).join('')}</div></div>` : ''}
-      ${sec('changes', 'write', now)}${sec('later', 'spawn', later)}${sec('calls out', 'ext', ext)}
-      ${decs ? `<div class="pfx more">${decs} decision${decs > 1 ? 's' : ''} inside</div>` : ''}</div>`;
-  }
-  const full = lod === 'flow';
-  const fxRow = (e) => {
-    const down = e.target && mData(e.target)?.purpose;
-    const why = down ? down.steps.filter((x) => x.name).slice(0, 3).map((x) => x.name).join(', ') : '';
-    return `<div class="pfx"><i class="fxd ${e.kind === 'external' ? 'ext' : e.kind}"></i>${esc(e.text)}${why ? `<span class="pwhy"> — ${esc(why)}</span>` : ''}</div>`;
-  };
-  const rows = P.steps.slice(0, full ? 12 : 5).map((x, i) => {
-    if (x.question) {
-      const br = x.branches.map((b) => `<div class="pbr"><span class="pwhen ${b.when}">${b.when}</span>${esc(b.items.join(', ') || '—')}${b.more ? ` +${b.more}` : ''}</div>`).join('');
-      return `<div class="pstep"><span class="pn dec">◇</span><div><div class="pname">${esc(x.question)}</div>${br}</div></div>`;
-    }
-    const async = x.effects.length && x.effects.every((e) => e.kind === 'spawn');
-    const cap = full ? 5 : 2;
-    const fx = x.effects.slice(0, cap).map(fxRow).join('') + (x.effects.length > cap ? `<div class="pfx more">+${x.effects.length - cap} more</div>` : '');
-    return `<div class="pstep"><span class="pn">${i + 1}</span><div><div class="pname">${esc(x.name || 'then')}${async ? '<span class="pasync">later</span>' : ''}</div>${fx}</div></div>`;
-  }).join('');
-  const conds = '';
-  return `<div class="purpose">${head}${A ? `<div class="pexpl ai">${gloss(A.detail || A.explanation || '')}</div>` : ''}${al ? `<div class="paliases">${al}</div>` : ''}${conds}${rows}${P.steps.length > 5 || P.more ? `<div class="pfx more">+${P.steps.length - 5 + P.more} more steps</div>` : ''}</div>`;
-}
-
-// Gist: the contract compressed to its few most consequential facts, in large type,
-// for the middle distance (too small for ports, too big for just a name).
-function gistHTML(d) {
-  const p = d.ports, sm = d.summary || { spawns: [], writes: [], calls: [], external: [], throws: [] };
-  const row = (dot, html) => `<div class="g">${dot ? `<i class="fxd ${dot}"></i>` : '<i class="fxd" style="background:var(--c-data)"></i>'}<span>${html}</span></div>`;
-  const lines = [];
-  if (d.params.length) lines.push(row('', esc(d.params.map((x) => x.name).join(', '))));
-  const spawns = [...p.spawns, ...sm.spawns];
-  if (spawns.length) lines.push(row('spawn', spawns.length === 1 ? `<b>${esc(shortId(spawns[0].target || spawns[0].label))}</b>` : `<b>${spawns.length}</b> async jobs`));
-  const writes = [...new Set([...p.writes, ...sm.writes].map((o) => shortModel(o.model || '?')))].filter((x) => x !== '?');
-  if (writes.length) lines.push(row('write', `writes <b>${esc(writes.slice(0, 2).join(', '))}</b>${writes.length > 2 ? ` +${writes.length - 2}` : ''}`));
-  const ext = [...p.external, ...sm.external];
-  if (ext.length) lines.push(row('ext', esc([...new Set(ext.map((o) => o.external))].join(', '))));
-  const calls = new Set([...p.calls, ...sm.calls].map((o) => o.target).filter((t) => t && ownerOf(t) !== d.owner));
-  if (calls.size) lines.push(`<div class="g"><i class="fxd" style="background:var(--c-invoke)"></i><span>calls <b>${calls.size}</b> component${calls.size > 1 ? 's' : ''}</span></div>`);
-  const thr = [...new Set([...p.throws, ...sm.throws].map((o) => o.exc))];
-  if (thr.length) lines.push(row('throw', `raises ${esc(thr[0].split('::').pop())}${thr.length > 1 ? ` +${thr.length - 1}` : ''}`));
-  if (!lines.length) lines.push(`<div class="g">returns ${esc(d.returns.kinds.join('|') || 'nil')}</div>`);
-  return `<div class="gist">${lines.slice(0, 5).join('')}</div>`;
-}
-
-const groupBy = (arr, f) => { const mm = new Map(); for (const x of arr) { const k = f(x); if (!mm.has(k)) mm.set(k, []); mm.get(k).push(x); } return mm; };
-const portsAttr = (ops) => `data-ports="${ops.map((o) => `op:${o.i ?? o}`).join(' ')}"`;
-
-function portDiffClass(m, kind, key) {
-  if (!S.pr || S.view !== 'diff') return '';
-  const a = pm(m.id, S.pr.base), b = pm(m.id, S.pr.head);
-  if (!a || !b) return '';
-  const has = (d) => {
-    const p = d.ports;
-    switch (kind) {
-      case 'param': return d.params.some((x) => x.name === key);
-      case 'field': return d.returns.fields.includes(key);
-      case 'write': return p.writes.some((o) => (o.model || o.label) === key.split('|')[0] && `${o.persist}` === key.split('|')[1]);
-      case 'spawn': return p.spawns.some((o) => (o.target || o.label) === key);
-      case 'call': return p.calls.some((o) => o.target === key);
-      case 'throw': return p.throws.some((o) => o.exc === key);
-      default: return true;
-    }
-  };
-  const inA = has(a), inB = has(b);
-  return inA && inB ? '' : inB ? 'add' : 'rem';
-}
-
-// The story of a method in the current view (merged base/head in PR diff view).
-function storyOf(m, d) {
-  if (S.pr && S.view === 'diff') {
-    const a = pm(m.id, S.pr.base), b = pm(m.id, S.pr.head);
-    if (a && b) return (m._merged && m._mergedKey === S.pr.head ? m._merged : (m._mergedKey = S.pr.head, m._merged = markCrossings(mergeStories(a.story || [], b.story || []))));
-    if (a && !b) return (a.story || []).map((n) => ({ ...n, st: 'rem' }));
-  }
-  return d.story || [];
-}
-
-// Middle-zoom card: inputs on one row, then the behavioral story with as much
-// opened as the card's on-screen size allows.
-function storyCardHTML(m, d, lod) {
-  const sel = (port) => (S.selPort?.node === m.id && S.selPort.port === port ? 'sel' : '');
-  const fs = m._fs || 12;
-  const story = storyOf(m, d);
-  let top = '';
-  if (lod !== 'gist' && S.focus === m.id) {
-    const inputs = d.ops.filter((o) => o.k === 'INPUT');
-    for (const x of d.params) {
-      const op = inputs.find((o) => o.label === x.name);
-      top += `<span class="port in ${sel('param:' + x.name)} ${portDiffClass(m, 'param', x.name)}" data-act="param" data-arg="${esc(x.name)}" ${op ? portsAttr([op]) : ''} title="parameter ${esc(x.kind)}: click to follow this value"><span class="dot"></span>${esc(x.name)}${x.kind === 'key' || x.kind === 'keyopt' ? ':' : ''}${op?.type ? `<span class="n">${esc(op.type)}</span>` : ''}</span>`;
-    }
-    top += `<span class="port in" data-act="callers" data-ports="in" title="Reveal callers"><span class="dot"></span>callers <span class="n">${d.callers.length}</span></span>`;
-    if (d.ports.unknown) top += `<span class="port unknown" data-act="unknown" title="Operations whose target could not be resolved. Shown, not assumed irrelevant.">? ${d.ports.unknown}</span>`;
-    top = `<div class="sin">${top}</div>`;
-  }
-  const T = S.trace;
-  const hit = T ? (n) => n && (T.hit.has(n.src || `${m.id}:${n.op}`)) : null;
-  return top + effectsHTML(story, { sel, hit, max: lod === 'gist' ? 4 : 6 });
-}
-
-function contractHTML(m, d) {
-  const p = d.ports;
-  const sel = (port) => (S.selPort?.node === m.id && S.selPort.port === port ? 'sel' : '');
-  let L = '', R = '';
-  const inputs = d.ops.filter((o) => o.k === 'INPUT');
-  const params = [...d.params];
-  if (S.pr && S.view === 'diff') { const a = pm(m.id, S.pr.base); for (const x of a?.params || []) if (!params.some((y) => y.name === x.name)) params.push({ ...x, removed: true }); }
-  for (const x of params) {
-    const op = inputs.find((o) => o.label === x.name);
-    L += `<span class="port in ${sel('param:' + x.name)} ${x.removed ? 'rem' : portDiffClass(m, 'param', x.name)}" data-act="param" data-arg="${esc(x.name)}" ${op ? portsAttr([op]) : ''} title="parameter ${esc(x.kind)} — click to follow this value"><span class="dot"></span>${esc(x.name)}${x.kind === 'key' || x.kind === 'keyopt' ? ':' : ''}${op?.type ? `<span class="n">${esc(op.type)}</span>` : ''}</span>`;
-  }
-  if (d.ops.some((o) => o.k === 'INPUT' && o.source === 'http') || p.reads.length === 0 && false) L += '';
-  L += `<span class="port in" data-act="callers" data-ports="in" title="Reveal callers"><span class="dot"></span>callers <span class="n">${d.callers.length}</span></span>`;
-  const rets = d.ops.filter((o) => o.k === 'RETURN');
-  R += `<span class="port ret ${sel('ret')}" data-act="consumers" data-arg="" ${portsAttr(rets)} data-ports2="ret" title="Return value — click to find consumers">returns ${esc(d.returns.kinds.join('|') || 'nil')}<span class="dot"></span></span>`;
-  const fields = [...d.returns.fields];
-  if (S.pr && S.view === 'diff') { const a = pm(m.id, S.pr.base); for (const f of a?.returns.fields || []) if (!fields.includes(f)) fields.push(f); }
-  if (fields.length) R += `<span>${fields.map((f) => `<span class="port field ${sel('field:' + f)} ${portDiffClass(m, 'field', f)}" data-act="consumers" data-arg="${esc(f)}" data-ports="field:${esc(f)}" title="Return field — click to reveal only the consumers of :${esc(f)}">:${esc(f)}<span class="dot"></span></span>`).join('')}</span>`;
-  for (const [model, ops] of groupBy(p.writes, (o) => o.model || o.label)) {
-    for (const [persist, ops2] of groupBy(ops, (o) => o.persist || (o.dirty ? 'attr=' : 'write'))) {
-      const attrs = [...new Set(ops2.flatMap((o) => o.attrs || []))];
-      const sem = ops2[0].sem;
-      const lc = d.lifecycle?.[ops2[0].i]?.length;
-      const skipped = d.skipped?.[ops2[0].i]?.length;
-      R += `<span class="port write ${portDiffClass(m, 'write', `${model}|${persist}`)}" data-act="write" data-arg="${ops2[0].i}" ${portsAttr(ops2)} title="${esc(ops2.map((o) => o.label).join(', '))}${sem ? `\nvalidations: ${sem.validations}, callbacks: ${sem.callbacks}` : ''}">✎ ${esc(shortModel(model))}.${esc(persist)}${attrs.length ? `<span class="n">(${esc(attrs.slice(0, 3).join(','))})</span>` : ''}${lc ? `<span class="n" style="color:var(--k-emit)">+${lc} cb</span>` : ''}${skipped ? `<span class="n" style="color:var(--rem)">skips ${skipped} cb</span>` : ''}<span class="dot"></span></span>`;
-    }
-  }
-  if (p.reads.length) {
-    const models = [...new Set(p.reads.map((o) => shortModel(o.model || o.label)))];
-    R += `<span class="port read" data-act="reads" ${portsAttr(p.reads)} title="${esc(p.reads.map((o) => o.label).join('\n'))}">reads ${esc(models.slice(0, 3).join(', '))}${models.length > 3 ? ` +${models.length - 3}` : ''}<span class="dot"></span></span>`;
-  }
-  for (const o of p.spawns) R += `<span class="port spawn ${portDiffClass(m, 'spawn', o.target || o.label)}" data-act="spawn" data-arg="${esc(o.target || '')}" ${portsAttr([o])} title="${esc(o.label)} — async, payload: ${esc((o.payload || []).join(', '))}">⇢ ${esc(o.target ? shortId(o.target) : o.label)}<span class="n">async</span><span class="dot"></span></span>`;
-  for (const o of p.emits) R += `<span class="port emit" ${portsAttr([o])} title="${esc(o.label)}">◉ ${esc(o.event || o.label)}<span class="dot"></span></span>`;
-  for (const [exc, ops] of groupBy(p.throws, (o) => o.exc)) R += `<span class="port throw ${portDiffClass(m, 'throw', exc)}" data-act="throw" data-arg="${ops[0].i}" ${portsAttr(ops)} title="raises ${esc(exc)}">! ${esc(exc)}<span class="dot"></span></span>`;
-  for (const o of p.external) R += `<span class="port ext" data-act="external" data-arg="${esc(o.external)}" ${portsAttr([o])} title="${esc(o.label)}">⇄ ${esc(o.label)}<span class="dot"></span></span>`;
-  // calls into this class's own helpers are implementation, summarized above the fold
-  const helperCalls = p.calls.filter((o) => o.target && ownerOf(o.target) === d.owner && o.target !== m.id);
-  const calls = [...groupBy(p.calls.filter((o) => o.target && o.target !== m.id && ownerOf(o.target) !== d.owner), (o) => o.target)];
-  if (helperCalls.length) R += `<span class="port call" data-act="helpers" title="${esc([...new Set(helperCalls.map((o) => o.target))].join('\n'))}">uses ${new Set(helperCalls.map((o) => o.target)).size} own helpers<span class="dot"></span></span>`;
-  for (const [t, ops] of calls.slice(0, 5)) R += `<span class="port call ${G.methods.has(t) ? '' : 'hidden-link'} ${portDiffClass(m, 'call', t)}" data-act="reveal" data-arg="${esc(t)}" ${portsAttr(ops)} title="calls ${esc(t)}">→ ${esc(shortId(t))}<span class="dot"></span></span>`;
-  if (calls.length > 5) R += `<span class="port call" data-act="morecalls" title="More resolved calls">+${calls.length - 5} more calls</span>`;
-  // effects reached through private helpers (cached semantic summary), shown on the public contract
-  const sm = d.summary;
-  if (sm && (sm.writes.length || sm.spawns.length || sm.calls.length || sm.external.length || sm.throws.length)) {
-    const via = (x) => `<span class="n" title="via ${esc(x.via)}">via ${esc(shortName(x.via))}</span>`;
-    const sp = (x) => `data-ports="sum:${esc(x.target || x.label)}"`;
-    for (const [k, xs] of groupBy(sm.writes, (x) => `${x.model || x.label}|${x.persist || ''}`)) R += `<span class="port write" title="${esc(xs.map((x) => `${x.label} via ${x.via}`).join('\n'))}">✎ ${esc(shortModel(xs[0].model || xs[0].label))}.${esc(xs[0].persist || 'write')}${via(xs[0])}<span class="dot"></span></span>`;
-    for (const x of sm.spawns) R += `<span class="port spawn" data-act="spawn" data-arg="${esc(x.target || '')}" ${sp(x)} title="${esc(x.label)} via ${esc(x.via)}">⇢ ${esc(x.target ? shortId(x.target) : x.label)}${via(x)}<span class="dot"></span></span>`;
-    for (const [t, xs] of [...groupBy(sm.calls, (x) => x.target)].slice(0, 6)) R += `<span class="port call ${G.methods.has(t) ? '' : 'hidden-link'}" data-act="reveal" data-arg="${esc(t)}" ${sp(xs[0])} title="calls ${esc(t)} via ${esc(xs.map((x) => x.via).join(', '))}">→ ${esc(shortId(t))}${via(xs[0])}<span class="dot"></span></span>`;
-    if (new Set(sm.calls.map((x) => x.target)).size > 6) R += `<span class="port call" data-act="morecalls">+${new Set(sm.calls.map((x) => x.target)).size - 6} more via helpers</span>`;
-    for (const x of sm.external) R += `<span class="port ext" data-act="external" data-arg="${esc(x.external)}" title="${esc(x.label)} via ${esc(x.via)}">⇄ ${esc(x.label)}${via(x)}<span class="dot"></span></span>`;
-    for (const [exc, xs] of groupBy(sm.throws, (x) => x.exc)) R += `<span class="port throw" title="raises ${esc(exc)} via ${esc(xs[0].via)}">! ${esc(exc)}${via(xs[0])}<span class="dot"></span></span>`;
-  }
-  if (p.unknown) R += `<span class="port unknown" data-act="unknown" title="Operations whose target could not be resolved. Shown, not assumed irrelevant.">? ${p.unknown} unresolved</span>`;
-  return `<div class="ports"><div class="col in">${L}</div><div class="col out">${R}</div></div>`;
-}
-const shortModel = (s) => (s || '').split('::').pop();
-const shortId = (id) => { const o = ownerOf(id).split('::').pop(); return `${o}${shortName(id)}`; };
-
-// interleave removed base ops into head ops for the diff view
-function diffOps(m) {
-  const head = pm(m.id, S.pr.head), base = pm(m.id, S.pr.base);
-  const dd = S.pr.methods[m.id];
-  if (!head || !base || !dd || dd.status !== 'changed') return (head || base).ops.map((o) => ({ o, st: '' }));
-  const added = new Set(dd.added), removed = new Set(dd.removed);
-  const opMap = dd.opMap; // head -> base
-  const out = [];
-  let bi = 0;
-  for (const o of head.ops) {
-    const mapped = opMap[o.i];
-    if (mapped != null) { while (bi < mapped) { if (removed.has(bi)) out.push({ o: base.ops[bi], st: 'rem' }); bi++; } bi = mapped + 1; }
-    const chg = dd.changes.some((c) => c.op === o.i || (c.ops || []).includes(o.i));
-    out.push({ o, st: added.has(o.i) ? 'add' : chg ? 'chg' : '' });
-  }
-  while (bi < base.ops.length) { if (removed.has(bi)) out.push({ o: base.ops[bi], st: 'rem' }); bi++; }
-  return out;
-}
-
-function flowHTML(m, d, expr) {
-  const rows = S.pr && S.view === 'diff' && pm(m.id, S.pr.head) && pm(m.id, S.pr.base) ? diffOps(m) : d.ops.map((o) => ({ o, st: '' }));
-  const vh = S.valueHL && S.valueHL.method === m.id ? S.valueHL : null;
-  let h = '<div class="ops">';
-  for (const { o, st } of rows) {
-    // control-flow LOD compresses expression-level detail (attribute reads, association
-    // traversal, opaque library calls); the expressions LOD shows every op.
-    if (!expr && !st && (o.attr_read || (o.k === 'READ' && o.assoc && !o.defs?.length) || (o.opaque && !o.defs?.length)) && !(vh && vh.ops.has(o.i))) continue;
-    const depth = (o.guard || []).length;
-    const txn = (o.ctx || []).some((c) => c.startsWith('transaction'));
-    const link = o.target || o.table || o.k === 'SPAWN' || (o.k === 'WRITE' && d.lifecycle?.[o.i]?.length) || o.external || o.defs?.length;
-    let lbl = esc(expr && o.expr ? o.expr : o.label || '');
-    if (o.k === 'WRITE' && st !== 'rem') {
-      const lc = d.lifecycle?.[o.i];
-      if (lc?.length) lbl += ` <span class="lc" title="framework lifecycle">⟲ ${esc(lc.map((c) => `${c.event} ${c.method}`).join(', '))}</span>`;
-      const sk = d.skipped?.[o.i];
-      if (sk?.length) lbl += ` <span class="lc" style="color:var(--rem)" title="this operation bypasses callbacks and validations">⊘ skips ${esc(sk.map((c) => c.method).join(', '))}</span>`;
-      if (o.sem && !o.sem.validations && o.sem.callbacks === false) lbl += ' <span class="gd">no validations</span>';
-    }
-    if (o.k === 'SPAWN') lbl += ` <span class="gd">payload(${esc((o.payload || []).join(', '))})</span>`;
-    if (o.k === 'INPUT' && o.type) lbl += ` <span class="gd">: ${esc(o.type)}${o.type_conf === 'name' ? ' (by name)' : ''}</span>`;
-    if (o.conf === 'name' || o.conf === 'convention') lbl += ` <span class="gd" title="resolved by ${o.conf} convention">~</span>`;
-    const g = (o.guard || []).at(-1);
-    const gl = g && g[1] !== 'then' && g[1] !== 'loop' && g[1] !== 'block' ? `<span class="gd">${esc(g[1])}</span> ` : '';
-    const cls = [`op k-${o.k}`, o.unknown ? 'unk' : '', o.opaque ? 'opq' : '', txn ? 'txn' : '', o.k === 'SPAWN' ? 'async' : '', link ? 'link' : '', st ? `d-${st}` : '', vh && vh.ops.has(o.i) && st !== 'rem' ? (vh.src === o.i ? 'vhl-src' : 'vhl') : ''].join(' ');
-    h += `<div class="${cls}" ${st === 'rem' ? '' : `data-ports="op:${o.i}" data-op="${o.i}"`} data-act="op" style="padding-left:${0.6 + depth * 1.1}em" title="${esc(o.expr || o.label || '')}${o.loc ? `\nline ${o.loc[0]}` : ''}"><span class="k">${o.k}</span><span class="lbl">${gl}${lbl}</span><span class="ln">${o.loc ? o.loc[0] : ''}</span></div>`;
+  const restKeys = [...new Set(rest.filter((e) => e.conf !== 'override' && e.conf !== 'choice').map((e) => childKey(k, e)))];
+  for (const ck of restKeys) {
+    const e = rest.find((x) => childKey(k, x) === ck);
+    const label = e.kind === 'implied' ? `Saving ${e.model.split('::').pop()} runs callbacks` : e.kind === 'later' ? `Start ${short(e.to || e.cls || '')} later` : short(e.to);
+    h += `<div class="st has ${set.has(ck) ? 'open' : ''}" data-l="${e.line}-${e.line}" data-a="row" data-keys="${esc(ck)}" style="padding-left:10px"><span class="ln">${e.line}</span><span class="tx">${esc(label)}</span><span class="dot ${e.kind === 'later' ? 'later' : e.kind === 'implied' ? 'implied' : ''}"></span></div>`;
   }
   return h + '</div>';
 }
-
-async function fillSource(el, m, d) {
-  const body = $('.body', el);
-  const headD = S.pr ? pm(m.id, S.pr.head) : d, baseD = S.pr ? pm(m.id, S.pr.base) : null;
-  const showRev = S.pr ? (S.view === 'before' ? S.pr.base : S.pr.head) : S.head;
-  const dd = S.view === 'before' ? (baseD || headD) : (headD || baseD);
-  const lines = await getSource(dd.file, S.pr && !(S.view === 'before' ? baseD : headD) ? (S.view === 'before' ? S.pr.head : S.pr.base) : showRev);
-  if (!lines || !el.isConnected) return;
-  const take = (D, L) => L.slice(D.loc[0] - 1, D.loc[2]).map((t, i) => ({ t, n: D.loc[0] + i }));
-  let rows = take(dd, lines).map((r) => ({ ...r, st: '' }));
-  if (S.pr && S.view === 'diff' && headD && baseD && diffStatus(m.id) === 'changed') {
-    const bl = await getSource(baseD.file, S.pr.base);
-    rows = lineDiff(take(baseD, bl), take(headD, lines));
+function codeHTML(k, file, a, b, edges = []) {
+  const L = srcNow(file);
+  if (!L) { source(file).then(() => render()); return `<div class="code"><div class="cl"><span class="n"></span>loading ${esc(file)}…</div></div>`; }
+  const set = S.open.get(k) || new Set();
+  const byLine = new Map();
+  for (const e of edges) { const ck = childKey(k, e); if (!ck || (e.kind === 'call' && isCheck(e) && !set.has(ck))) continue; (byLine.get(e.line) || byLine.set(e.line, []).get(e.line)).push(ck); }
+  let h = `<div class="code" data-a="scroll" data-from="${a}">`;
+  for (let i = 0; i < L.length; i++) {
+    const n = i + 1, ks = [...new Set(byLine.get(n) || [])];
+    const on = ks.some((x) => set.has(x));
+    const pc = S.pr?.hunks.some((x) => x.file === file && x.added && n >= x.neu[0] && n <= x.neu[1]) || (S.edited?.file === file && S.edited.lines.has(n));
+    h += `<div class="cl ${n >= a && n <= b ? 'in' : ''} ${pc ? 'pr' : ''} ${ks.length ? 'has' : ''} ${on ? 'open' : ''}" data-l="${n}-${n}" ${ks.length ? `data-a="row" data-keys="${esc(ks.join('|'))}"` : ''}><span class="n">${n}</span><span>${highlightLine(L[i]) || ' '}</span>${ks.length ? `<span class="mk">${on ? '●' : '▸'}</span>` : ''}</div>`;
   }
-  // IR markers per line
-  const marks = new Map();
-  for (const o of dd.ops) if (o.loc && o.k !== 'INPUT') { if (!marks.has(o.loc[0])) marks.set(o.loc[0], []); marks.get(o.loc[0]).push(o); }
-  const vh = S.valueHL && S.valueHL.method === m.id ? S.valueHL : null;
-  const hlLines = new Set(vh ? [...vh.ops].map((i) => dd.ops[i]?.loc?.[0]) : []);
-  body.innerHTML = `<div class="src">${rows.map((r) => {
-    const mk = r.st === 'rem' ? null : marks.get(r.n);
-    const ports = mk ? `data-ports="${mk.map((o) => `op:${o.i}`).join(' ')}"` : '';
-    const sym = r.st === 'add' ? '+' : r.st === 'rem' ? '−' : mk ? `<span class="mk" data-act="op" data-op="${mk.find((o) => o.target || o.k === 'SPAWN' || o.k === 'WRITE')?.i ?? mk[0].i}" title="${esc(mk.map((o) => `${o.k} ${o.label}`).join('\n'))}" style="color:var(--k-${mk[0].k.toLowerCase()})">●</span>` : '';
-    return `<div class="l ${r.st} ${hlLines.has(r.n) && r.st !== 'rem' ? 'hl' : ''}" ${ports}><span class="g">${r.st === 'rem' ? '' : r.n}</span><span class="m">${sym}</span><span>${highlightLine(r.t, langOf(dd.file))}</span></div>`;
-  }).join('')}</div>`;
-  scheduleEdges();
+  return h + '</div>';
+}
+// ---------------------------------------------------------------- editor card
+// The most zoomed-in card is an editor on the real file. Save writes it, the server
+// re-indexes, and the canvas redraws with what the change now sets off.
+function editorHTML(k, d) {
+  if (S.edText == null) S.edText = (srcNow(d.file) || []).join('\n');
+  return `<div class="edw"><div class="edbox"><pre class="edhl" aria-hidden="true">${edHL(S.edText)}</pre><textarea class="ed" spellcheck="false" data-k="${esc(k)}" data-from="${d.loc[0]}">${esc(S.edText)}</textarea></div><div class="ed-bar"><span>${esc(d.file)} · ⌘S saves · Esc cancels</span><button data-a="save">Save</button></div></div>`;
+}
+const edHL = (t) => t.split('\n').map((l, i) => `<div><span class="n">${i + 1}</span>${highlightLine(l) || ' '}</div>`).join('') + '<div> </div>';
+function toast(html, ms = 6000) {
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.append(t); }
+  t.innerHTML = html; t.hidden = false;
+  clearTimeout(t._h); t._h = setTimeout(() => { t.hidden = true; }, ms);
+}
+const reachSet = (r) => new Set([...(r?.write || []).map((w) => `record ${w.name}`), ...(r?.job || []).map((j) => `job ${j.name}`), ...(r?.mail || []).map((m) => `email ${m.name}`), ...(r?.http ? ['HTTP'] : [])]);
+async function saveEdit() {
+  const k = S.editing; if (!k) return;
+  const d = loaded(k);
+  const before = reachSet(loaded(S.focus)?.reach), beforeN = loaded(S.focus)?.reach?.methods;
+  const oldLines = srcNow(d.file) || [];
+  const keysBefore = new Set((d.edges || []).map((e) => childKey(k, e)).filter(Boolean));
+  toast('Saving and re-indexing…', 20000);
+  const r = await fetch(`/api/flow/save?repo=${S.repo}`, { method: 'POST', body: JSON.stringify({ file: d.file, text: S.edText }) }).then((x) => x.json());
+  if (r.error) { toast(esc(r.error)); return; }
+  { // mark the lines this save changed (a plain LCS-free check: lines not in the old file, by position window)
+    const nl = S.edText.split('\n'), olds = new Map(); for (const x of oldLines) olds.set(x, (olds.get(x) || 0) + 1);
+    const ch = new Set(); nl.forEach((x, i) => { if (olds.get(x)) olds.set(x, olds.get(x) - 1); else ch.add(i + 1); });
+    S.edited = { file: d.file, lines: ch };
+  }
+  S.editing = null; S.edText = null;
+  S.data = new Map(); S.src = new Map();
+  S.up = await api('flow/up', { id: S.focus });
+  await node(S.focus);
+  for (const kk of S.placed.keys()) if (!/^(grp|blk|mail|rake|stack|more|u):/.test(kk)) await node(kk).catch(() => {});
+  // what the edit added to this card opens right away, so the change shows on the canvas
+  const nd = await node(k);
+  const added = (nd.edges || []).map((e) => childKey(k, e)).filter((x) => x && !keysBefore.has(x));
+  if (added.length) { const set = S.open.get(k) || new Set(); for (const x of added) set.add(x); S.open.set(k, set); }
+  for (const x of added) if (!x.includes(':')) await node(x).catch(() => {});
+  const placed0 = new Set(S.placed.keys());
+  await render();
+  const freshK = [...S.placed.keys()].filter((x) => !placed0.has(x)); flash(freshK); if (freshK.length) reveal([k, ...freshK]);
+  const after = reachSet(loaded(S.focus)?.reach), afterN = loaded(S.focus)?.reach?.methods;
+  const add = [...after].filter((x) => !before.has(x)), del = [...before].filter((x) => !after.has(x));
+  toast(`Saved · re-indexed in ${(r.ms / 1000).toFixed(1)} s. ${short(S.focus)} now ${add.length || del.length ? `${add.map((x) => `<b class="add">+ ${esc(x)}</b>`).join(' ')} ${del.map((x) => `<b class="del">− ${esc(x)}</b>`).join(' ')}` : 'sets off the same records, jobs and email'}${afterN !== beforeN ? ` · ${beforeN} → ${afterN} methods` : ''}.`, 9000);
+}
+cardsEl.addEventListener('input', (e) => {
+  if (!e.target.classList.contains('ed')) return;
+  S.edText = e.target.value;
+  const hl = e.target.previousElementSibling; hl.innerHTML = edHL(S.edText); hl.scrollTop = e.target.scrollTop; hl.scrollLeft = e.target.scrollLeft;
+});
+cardsEl.addEventListener('scroll', (e) => { if (e.target.classList?.contains('ed')) { const hl = e.target.previousElementSibling; hl.scrollTop = e.target.scrollTop; hl.scrollLeft = e.target.scrollLeft; } }, true);
+cardsEl.addEventListener('keydown', (e) => {
+  if (!e.target.classList?.contains('ed')) return;
+  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); saveEdit(); }
+  if (e.key === 'Escape') { e.stopPropagation(); S.editing = null; S.edText = null; render(); }
+  if (e.key === 'Tab') { e.preventDefault(); const t = e.target, a = t.selectionStart; t.setRangeText('  ', a, t.selectionEnd, 'end'); S.edText = t.value; }
+});
+// ⌘-click a name in code view: open the one thing that name calls (go to definition)
+function wordAt(x, y) {
+  const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+  const n = r?.startContainer; if (!n || n.nodeType !== 3) return null;
+  const t = n.textContent; let a = r.startOffset, b = a;
+  while (a > 0 && /[\w?!]/.test(t[a - 1])) a--;
+  while (b < t.length && /[\w?!]/.test(t[b])) b++;
+  return t.slice(a, b) || null;
+}
+// ---------------------------------------------------------------- split
+// A second trace beside this one. Cards that appear in both get a matching marker, and
+// hovering one lights up the other: that's where the two questions meet.
+function openSplit(id) {
+  if (EMBED) return parent.flow?.openSplit(id);
+  let sp = document.getElementById('split');
+  const src = `/?repo=${S.repo}&m=${encodeURIComponent(id)}&embed=1${S.rev ? `&rev=${S.rev}` : ''}${S.pr ? `&pr=${S.pr.sha.slice(0, 12)}` : ''}`;
+  if (!sp) {
+    sp = document.createElement('div'); sp.id = 'split';
+    sp.innerHTML = `<div class="sp-h"><span>Second trace</span><button title="Close the split">×</button></div><iframe></iframe>`;
+    sp.querySelector('button').onclick = closeSplit;
+    document.body.append(sp);
+    document.body.classList.add('split-open');
+    S.railOpen = false; renderRail(); // room for two traces
+  }
+  sp.querySelector('iframe').src = src;
+  requestAnimationFrame(() => requestAnimationFrame(() => fit()));
+}
+function closeSplit() { document.getElementById('split')?.remove(); document.body.classList.remove('split-open'); syncShared(); fit(); }
+const idsOnCanvas = (doc) => new Set([...doc.querySelectorAll('#fcards .fc[data-id]')].map((c) => c.dataset.id));
+function syncShared() {
+  const host = EMBED ? parent : window;
+  const other = EMBED ? parent.document : document.querySelector('#split iframe')?.contentDocument;
+  const mark = (doc, shared) => doc.querySelectorAll('#fcards .fc[data-id]').forEach((c) => c.classList.toggle('shared', shared.has(c.dataset.id)));
+  if (!other || !other.querySelector('#fcards')) { mark(document, new Set()); return; }
+  const a = idsOnCanvas(document), b = idsOnCanvas(other);
+  const shared = new Set([...a].filter((x) => b.has(x)));
+  mark(document, shared); mark(other, shared);
+  void host;
+}
+cardsEl.addEventListener('mouseover', (e) => {
+  const c = e.target.closest('.fc.shared'); if (!c) return;
+  const other = EMBED ? parent.document : document.querySelector('#split iframe')?.contentDocument;
+  other?.querySelectorAll('.fc.twin').forEach((x) => x.classList.remove('twin'));
+  other?.querySelectorAll(`#fcards .fc[data-id="${CSS.escape(c.dataset.id)}"]`).forEach((x) => x.classList.add('twin'));
+});
+cardsEl.addEventListener('mouseout', (e) => {
+  if (!e.target.closest('.fc.shared')) return;
+  const other = EMBED ? parent.document : document.querySelector('#split iframe')?.contentDocument;
+  other?.querySelectorAll('.fc.twin').forEach((x) => x.classList.remove('twin'));
+});
+function groupCard(k) {
+  const [, parent, at, model] = /^grp:(.+):(\d+):(.+)$/.exec(k);
+  const es = edgesOf(k);
+  const d = loaded(parent);
+  const persist = d?.edges.find((e) => e.kind === 'write' && String(e.line) === at)?.persist || es[0]?.persist || 'save';
+  const set = S.open.get(k) || new Set();
+  const creates = /create|insert|new/.test(persist);
+  let h = `<div class="fc group" data-k="${esc(k)}"><div class="g-h">${creates ? 'Creating' : 'Saving'} a ${esc(model.split('::').pop())} at line ${at} also runs<span class="sub"><code>${esc(persist)}</code> · ${creates ? 'create' : 'update'} callbacks and validations, in the order Rails runs them. The framework code in between is hidden.</span></div>`;
+  let ph = null;
+  for (const e of es) {
+    const p = PH(e.event);
+    if (p !== ph) { h += `<div class="g-ph">${p}</div>`; ph = p; }
+    const ck = e.childKey;
+    const r = e.to ? loaded(e.to)?.reach || e.reach : null;
+    const isBlock = !e.to;
+    if (e.note) { h += `<div class="g-row block note"><span class="nm">${esc(e.label)}</span><span class="src">${esc((e.declFile || '').split('/').pop())}:${e.declLine}</span></div>`; continue; }
+    h += `<div class="g-row ${isBlock ? 'block' : ''} ${set.has(ck) ? 'open' : ''}" data-a="row" data-keys="${esc(ck)}" data-l="g${esc(ck)}"><span class="nm">${isBlock ? esc(e.label) : esc(e.label.startsWith('valid') ? e.label : nameOf(e.to))}</span>${e.cond ? `<span class="cond">${esc(e.cond)}</span>` : ''}${r && (r.write?.length || r.job?.length || r.http || r.redis) ? reachHTML(r, { compact: true }) : ''}<span class="src">${esc((e.declFile || '').split('/').pop())}:${e.declLine}</span></div>`;
+  }
+  return h + '<div style="height:6px"></div></div>';
+}
+function blockCard(k) {
+  const [, file, line] = /^blk:(.+):(\d+)$/.exec(k);
+  const L = srcNow(file);
+  let end = +line;
+  if (L) { const ind = L[+line - 1].search(/\S/); for (let i = +line; i < L.length; i++) if (L[i].search(/\S/) === ind && /^\s*end\b/.test(L[i])) { end = i + 1; break; } }
+  return `<div class="fc l3" data-k="${esc(k)}"><div class="fc-h"><span class="fc-name"><span class="ow">block in </span><b>${esc(file.split('/').pop())}</b><span class="ar">:${line}</span></span></div><div class="fc-b"><div class="fc-doc">Defined by a class macro, so it has no method name. This is the code that runs.</div>${codeHTML(k, file, +line, end)}</div></div>`;
+}
+function mailCard(k) {
+  const m = mailEdge(k);
+  const set = S.open.get(k) || new Set();
+  return `<div class="fc job l1" data-k="${esc(k)}"><div class="fc-h"><span class="fc-name"><b>${esc(m?.cls || 'Mailer')}</b><span class="ar">.?</span></span><span class="fc-tag later">later</span></div><div class="fc-b"><div class="fc-doc">Sends an email later (<code>deliver_later</code>). Which email is picked at runtime, so here are the ones it can be:</div><div class="chips">${(m?.candidates || []).map((c) => `<span class="chip" data-a="row" data-keys="${esc(c)}" style="${set.has(c) ? 'border-color:var(--select)' : ''}">${esc(nameOf(c))}</span>`).join('')}</div></div></div>`;
+}
+function rakeCard(k, key = k) {
+  const t = S.up?.tasks?.[k];
+  const root = rootOf(k);
+  return `<div class="fc l1 root k-rake" data-k="${esc(key)}"><div class="fc-h"><span class="fc-name"><b>${esc(k.slice(5))}</b></span></div><div class="root-label"><span class="root-kind">rake</span>${esc(root?.label.text || k)}</div><div class="fc-b"><div class="fc-file">${esc(t?.file || '')}:${t?.line || ''}</div></div></div>`;
+}
+function cardHTML(k, side) {
+  if (k.startsWith('stack:') || k.startsWith('more:')) return stackCard(k);
+  if (k.startsWith('u:')) { const id = idOfKey(k); return id.startsWith('rake:') ? rakeCard(id, k) : methodCard(k, side, id); }
+  if (k.startsWith('grp:')) return groupCard(k);
+  if (k.startsWith('blk:')) return blockCard(k);
+  if (k.startsWith('mail:')) return mailCard(k);
+  if (k.startsWith('rake:')) return rakeCard(k);
+  return methodCard(k, side);
 }
 
-function lineDiff(a, b) {
-  const n = a.length, mm = b.length;
-  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(mm + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = mm - 1; j >= 0; j--) dp[i][j] = a[i].t.trim() === b[j].t.trim() ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-  const out = []; let i = 0, j = 0;
-  while (i < n || j < mm) {
-    if (i < n && j < mm && a[i].t.trim() === b[j].t.trim()) { out.push({ ...b[j], st: '' }); i++; j++; }
-    else if (j < mm && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) { out.push({ ...b[j], st: 'add' }); j++; }
-    else { out.push({ ...a[i], st: 'rem' }); i++; }
+// ---------------------------------------------------------------- layout + draw
+const GAP_X = 110, GAP_Y = 14;
+async function render({ center = false } = {}) {
+  const down = downTree(), up = upTree();
+  // load what is visible
+  const need = [...new Set([...down.depth.keys(), ...up.depth.keys()].map(idOfKey))].filter((k) => !/^(grp|blk|mail|rake|stack|more):/.test(k) && !loaded(k));
+  for (const k of [...down.depth.keys()]) if (k.startsWith('blk:')) source(k.split(':')[1]);
+  if (need.length) Promise.all(need.map(node)).then(() => render());
+  const sideOf = new Map();
+  for (const k of up.depth.keys()) sideOf.set(k, 'up');
+  for (const k of down.depth.keys()) sideOf.set(k, 'down');
+  const keys = [...new Set([...down.depth.keys(), ...up.depth.keys()])];
+  cardsEl.innerHTML = keys.map((k) => cardHTML(k, sideOf.get(k))).join('');
+  const el = new Map([...cardsEl.children].map((c) => [c.dataset.k, c]));
+  const size = new Map(keys.map((k) => [k, { w: el.get(k).offsetWidth, h: el.get(k).offsetHeight }]));
+  // columns
+  const colX = (tree, dir) => {
+    const maxW = new Map();
+    for (const [k, d] of tree.depth) maxW.set(d, Math.max(maxW.get(d) || 0, size.get(k).w));
+    const xs = new Map([[0, 0]]);
+    for (let d = 1; maxW.has(d); d++) xs.set(d, dir > 0 ? xs.get(d - 1) + maxW.get(d - 1) + GAP_X : xs.get(d - 1) - GAP_X - maxW.get(d));
+    return xs;
+  };
+  const xd = colX(down, 1), xu = colX(up, -1);
+  const pos = new Map();
+  const sub = (tree, k) => { const cs = tree.kids.get(k) || []; const t = cs.reduce((s, c) => s + sub(tree, c.key) + GAP_Y, -GAP_Y); return Math.max(size.get(k).h, cs.length ? t : 0); };
+  const place = (tree, xs, k, y) => {
+    if (!pos.has(k)) pos.set(k, { x: xs.get(tree.depth.get(k)), y });
+    let cy = y;
+    for (const c of tree.kids.get(k) || []) { place(tree, xs, c.key, cy); cy += sub(tree, c.key) + GAP_Y; }
+  };
+  place(down, xd, S.focus, 0);
+  // upstream: a tree growing left, centered on the focus card's top
+  const upH = sub(up, S.focus);
+  let cy = Math.min(0, -(upH - size.get(S.focus).h) / 2);
+  for (const c of up.kids.get(S.focus) || []) { place(up, xu, c.key, cy); cy += sub(up, c.key) + GAP_Y; }
+  for (const [k, p] of pos) { const c = el.get(k); c.style.left = p.x + 'px'; c.style.top = p.y + 'px'; }
+  S.placed = pos;
+  // keep code windows scrolled to their method
+  for (const c of cardsEl.querySelectorAll('.code[data-from]')) {
+    const st = S.scroll?.get(c.closest('.fc').dataset.k);
+    const ed = S.edited && !S.edited.shown && c.querySelector('.cl.pr');
+    const row = ed || c.querySelector(`[data-l="${c.dataset.from}-${c.dataset.from}"]`);
+    c.scrollTop = ed ? Math.max(0, ed.offsetTop - 60) : st ?? Math.max(0, (row?.offsetTop || 0) - 40);
+    if (ed) S.edited.shown = true;
   }
-  return out;
+  S.lines = { down, up };
+  drawLines();
+  renderRail();
+  if (center) { fit(); revealInTree(S.focus); } else renderTree();
+  syncShared();
 }
 
-// -------------------------------------------------------------- edge drawing
-let edgeTimer = null;
-function scheduleEdges() { if (edgeTimer) return; edgeTimer = requestAnimationFrame(() => { edgeTimer = null; drawEdges(); }); }
-
-function anchor(nodeId, port, side) {
-  const n = G.methods.get(nodeId) || G.boxes.get(nodeId);
-  if (!n || n.x == null) return null;
-  // collapsed class: member-specific stubs on the class boundary (never merge ports)
-  if (G.methods.has(nodeId)) {
-    const b = G.boxes.get(n.cls);
-    if (b && boxCollapsed(b)) {
-      const i = b.members.indexOf(nodeId);
-      return { x: side === 'out' ? b.x + b.w : b.x, y: b.y + (b.h * (i + 1)) / (b.members.length + 1), collapsed: b.id };
-    }
+function anchor(cardKey, line, sideRight = true, rowKey = null) {
+  const c = cardsEl.querySelector(`.fc[data-k="${CSS.escape(cardKey)}"]`);
+  if (!c) return null;
+  const wr = world.getBoundingClientRect(), k = S.cam.k;
+  const cr = c.getBoundingClientRect();
+  const x = ((sideRight ? cr.right : cr.left) - wr.left) / k;
+  let row = null;
+  if (rowKey) row = c.querySelector(`[data-l="g${CSS.escape(rowKey)}"]`);
+  if (!row && line != null) row = [...c.querySelectorAll('[data-l]')].find((r) => { const [a, b] = r.dataset.l.split('-').map(Number); return line >= a && line <= b; });
+  if (row) {
+    const rr = row.getBoundingClientRect();
+    let y = (rr.top + rr.height / 2 - wr.top) / k;
+    const scroller = row.closest('.code');
+    if (scroller) { const sr = scroller.getBoundingClientRect(); y = Math.min(Math.max(y, (sr.top - wr.top) / k + 4), (sr.bottom - wr.top) / k - 4); }
+    return { x, y, row: true };
   }
-  const el = nodesEl.querySelector(`[data-node="${CSS.escape(nodeId)}"]`);
-  const fallback = { x: side === 'out' ? n.x + n.w : n.x, y: n.y + Math.min(18, n.h / 2) };
-  if (!el || !port || port === 'in' || port === 'out') return fallback;
-  let pel = null;
-  if (port === 'ret') pel = el.querySelector('[data-ports2="ret"]');
-  else for (const tok of port.split(' ')) { pel = el.querySelector(`[data-ports~="${CSS.escape(tok)}"]`); if (pel) break; }
-  if (!pel) return fallback;
-  const er = el.getBoundingClientRect(), pr = pel.getBoundingClientRect();
-  const z = S.cam.z;
-  let y = n.y + (pr.top + pr.height / 2 - er.top) / z;
-  y = Math.max(n.y + 6, Math.min(n.y + n.h - 6, y));
-  let x = side === 'out' ? n.x + n.w : n.x;
-  // ports in the right column of a contract anchor on the right edge, left column on the left
-  return { x, y };
+  return { x, y: (cr.top - wr.top) / k + 15, row: false };
 }
-
-function drawEdges() {
-  const allow = PROJ.execution;
-  const focusSet = S.focus ? new Set([S.focus, ...(G.boxes.get(S.focus)?.members || [])]) : null;
-  // execution arrows always; data, state and error arrows only for the focused card
-  const near = (e) => focusSet && (focusSet.has(e.from) || focusSet.has(e.to));
-  const vis = EDGES.filter((e) => e.trace || allow.has(e.kind) || (near(e) && PROJ.all.has(e.kind)));
-  // bundle edges whose endpoints are both inside collapsed classes
-  const drawn = [];
-  const bundles = new Map();
-  for (const e of vis) {
-    const a = anchor(e.from, e.fp, 'out'), b = anchor(e.to, e.tp, 'in');
+function drawLines() {
+  if (!S.lines) return;
+  const { down, up } = S.lines;
+  let h = '';
+  const path = (a, b, cls, label) => {
+    const dx = Math.max(40, (b.x - a.x) / 2);
+    h += `<path class="${cls}" d="M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}"/>`;
+    if (label) { const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2; h += `<rect class="lab" x="${mx - label.length * 3 - 4}" y="${my - 7}" width="${label.length * 6 + 8}" height="13" rx="3"/><text x="${mx - label.length * 3}" y="${my + 3}" class="${cls === 'later' ? '' : 'ln'}">${esc(label)}</text>`; }
+  };
+  const target = (k) => anchor(k, null, false);
+  const draw = (from, to, e) => {
+    const a = anchor(from, e.line ?? e.at, true, from.startsWith('grp:') ? to : null), b = target(to);
+    if (!a || !b) return;
+    const kind = e.kind === 'later' ? 'later' : e.kind === 'implied' ? 'implied' : 'call';
+    const label = kind === 'later' ? 'later' : !a.row && e.line ? `line ${e.line}` : '';
+    path(a, b, kind, label);
+  };
+  for (const [k, cs] of down.kids) for (const c of cs) draw(k, c.key, k.startsWith('grp:') ? { kind: 'call', line: null } : c.edge);
+  for (const x of down.extra) draw(x.from, x.to, x.edge);
+  for (const [callee, cs] of up.kids) for (const c of cs) {
+    if (c.stack) { const a = anchor(c.key, null, true), b = target(callee); if (a && b) path({ x: a.x, y: a.y + 10 }, b, 'stackl', ''); continue; }
+    if (!c.link) continue;
+    const a = anchor(c.key, c.link.line, true), b = target(callee);
     if (!a || !b) continue;
-    if (a.collapsed && b.collapsed) {
-      const k = `${a.collapsed}|${b.collapsed}|${e.kind}|${e.st}`;
-      if (!bundles.has(k)) bundles.set(k, { e, a, b, n: 0, labels: new Set() });
-      const bb = bundles.get(k); bb.n++; if (e.label) bb.labels.add(e.label);
-      // keep per-member stubs: bundle shares the middle of the path only
-      drawn.push({ e, a, b, bundle: k });
-    } else drawn.push({ e, a, b });
+    const kind = c.link.kind === 'later' ? 'later' : c.link.kind === 'implied' ? 'implied' : 'call';
+    path(a, b, kind, kind === 'later' ? 'later' : kind === 'implied' ? `saves ${String(c.link.model || '').split('::').pop()}` : !a.row && c.link.line ? `line ${c.link.line}` : '');
   }
-  let svg = '';
-  const labels = [];
-  for (const { e, a, b, bundle } of drawn) {
-    const self = e.from === e.to;
-    const fromBox = G.methods.get(e.from)?.cls, toBox = G.methods.get(e.to)?.cls;
-    const sameBox = fromBox && fromBox === toBox && !a.collapsed;
-    let d;
-    if (self) { d = `M${a.x},${a.y} c 40,0 40,30 0,30`; }
-    else if (sameBox) {
-      // call between members of one class: a tight arc along the class's right edge
-      const t = G.methods.get(e.to), bx = t.x + t.w;
-      const by = b.y, bulge = 26 + Math.min(60, Math.abs(by - a.y) / 6);
-      d = `M${a.x},${a.y} C${a.x + bulge},${a.y} ${bx + bulge},${by} ${bx + 2},${by}`;
-    }
-    else if (isVertical()) {
-      // top-down: leave the bottom of the caller, enter the top of the callee
-      const ra = (a.collapsed && G.boxes.get(a.collapsed)) || nodeRect(e.from), rb = (b.collapsed && G.boxes.get(b.collapsed)) || nodeRect(e.to);
-      const ax = ra.x + ra.w / 2, ay = ra.y + ra.h, bx = rb.x + rb.w / 2, by = rb.y;
-      if (by > ay + 20) { const dy = Math.max(30, (by - ay) / 2); d = `M${ax},${ay} C${ax},${ay + dy} ${bx},${by - dy} ${bx},${by - 2}`; }
-      else { // same row or upward: go around the side
-        const sx = bx > ax ? ra.x + ra.w : ra.x, tx = bx > ax ? rb.x : rb.x + rb.w, ty = rb.y + Math.min(rb.h / 2, 24), sy = ra.y + Math.min(ra.h / 2, 24);
-        const dx = Math.max(40, Math.abs(tx - sx) / 2) * (bx > ax ? 1 : -1);
-        d = `M${sx},${sy} C${sx + dx},${sy} ${tx - dx},${ty} ${tx},${ty}`;
-      }
-      a.x = ax; a.y = ay; b.x = bx; b.y = by;
-    }
-    else if (b.x > a.x + 20) {
-      const bb = bundle && bundles.get(bundle);
-      if (bb) { // converge to the bundle midpoint so parallel class-level flows read as one
-        const mx = (bb.a.x + bb.b.x) / 2, my = (bb.a.y + bb.b.y) / 2;
-        d = `M${a.x},${a.y} C${a.x + 60},${a.y} ${mx - 60},${my} ${mx},${my} S${b.x - 60},${b.y} ${b.x},${b.y}`;
-      } else {
-        const dx = Math.max(40, (b.x - a.x) / 2);
-        d = `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`;
-      }
-    } else {
-      // backwards edge: leave right, loop around, enter left
-      const out = 50, ex = b.x - out;
-      const midY = Math.abs(a.y - b.y) < 40 ? Math.max(a.y, b.y) + 70 : (a.y + b.y) / 2;
-      d = `M${a.x},${a.y} C${a.x + out * 2},${a.y} ${a.x + out * 2},${midY} ${(a.x + ex) / 2},${midY} S${ex - out},${b.y} ${b.x},${b.y}`;
-    }
-    const hl = focusSet && (focusSet.has(e.from) || focusSet.has(e.to));
-    const dim = focusSet && !hl && G.methods.size > 6;
-    const cls = `e ${e.kind} ${e.trace ? 'trace' : ''} ${e.st && e.st !== 'same' ? 'st-' + e.st : ''} ${bundle ? 'bundle' : ''} ${hl ? 'hl' : ''} ${dim ? 'dim' : ''}`;
-    svg += `<path class="${cls}" d="${d}" marker-end="url(#arr)"><title>${esc(`${e.kind}: ${e.from} → ${e.to}${e.label ? ` (${e.label})` : ''}`)}</title></path>`;
-    if (e.label && (lodZ() > 0.62 || (hl && drawn.length < 5)) && (e.kind === 'async' || e.kind === 'lifecycle' || e.kind === 'error' || (e.kind === 'write' && lodZ() > 0.5) || (e.kind === 'data' && lodZ() > 0.6) || e.trace) && !bundle) {
-      labels.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 6, t: e.label, k: e.kind });
-    }
-  }
-  for (const [, bb] of bundles) if (bb.n > 1) labels.push({ x: (bb.a.x + bb.b.x) / 2, y: (bb.a.y + bb.b.y) / 2 - 8, t: `${bb.n} ${bb.e.kind}`, k: bb.e.kind });
-  const fsz = 11 / S.cam.z;
-  // greedy label placement: drop labels that would overlap an already placed one
-  const placed = [];
-  labels.sort((a, b) => (a.k === 'async' ? 0 : 1) - (b.k === 'async' ? 0 : 1));
-  for (const l of labels) {
-    const w = Math.min(48, l.t.length) * fsz * 0.55, h = fsz * 1.2;
-    const box = { x0: l.x - w / 2, x1: l.x + w / 2, y0: l.y - h, y1: l.y };
-    if (placed.some((p) => p.x0 < box.x1 && box.x0 < p.x1 && p.y0 < box.y1 && box.y0 < p.y1)) { l.skip = true; continue; }
-    placed.push(box);
-  }
-  for (const l of labels.filter((x) => !x.skip)) svg += `<text class="elabel ${l.k}" x="${l.x}" y="${l.y}" text-anchor="middle" style="font-size:${fsz}px">${esc(l.t.length > 48 ? l.t.slice(0, 47) + '…' : l.t)}</text>`;
-  edgeG.innerHTML = svg;
-  // size the SVG to the content: a huge fixed layer gets dropped by some browsers
-  // (Safari) once the canvas is scaled up, which hides every edge
+  svg.innerHTML = h;
+}
+
+// ---------------------------------------------------------------- camera
+function applyCam(smooth = false) {
+  world.style.transition = smooth ? 'transform .5s cubic-bezier(.2,.7,.2,1)' : '';
+  world.style.transform = `translate(${S.cam.x}px,${S.cam.y}px) scale(${S.cam.k})`;
+  if (smooth) setTimeout(() => { world.style.transition = ''; drawLines(); }, 520);
+}
+// bring newly opened cards into view without changing zoom
+function reveal(keys) {
+  const ps = keys.map((k) => [k, S.placed.get(k)]).filter(([, p]) => p);
+  if (!ps.length) return;
+  const r = stage.getBoundingClientRect(), k = S.cam.k;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const n of [...G.boxes.values(), ...G.methods.values()]) if (n.x != null) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + n.w); y1 = Math.max(y1, n.y + n.h); }
-  if (!isFinite(x0)) { x0 = y0 = 0; x1 = y1 = 1; }
-  const M = 400;
-  const svgEl = edgeG.ownerSVGElement;
-  Object.assign(svgEl.style, { left: `${x0 - M}px`, top: `${y0 - M}px`, width: `${x1 - x0 + 2 * M}px`, height: `${y1 - y0 + 2 * M}px` });
-  edgeG.setAttribute('transform', `translate(${M - x0},${M - y0})`);
+  for (const [key, p] of ps) { const c = cardsEl.querySelector(`.fc[data-k="${CSS.escape(key)}"]`); x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + (c?.offsetWidth || 300)); y1 = Math.max(y1, p.y + Math.min(c?.offsetHeight || 200, 500)); }
+  let { x, y } = S.cam;
+  if (x + x1 * k > r.width - 30) x = r.width - 30 - x1 * k;
+  if (x + x0 * k < 30) x = 30 - x0 * k;
+  if (y + y1 * k > r.height - 30) y = r.height - 30 - y1 * k;
+  if (y + y0 * k < 30) y = 30 - y0 * k;
+  if (x !== S.cam.x || y !== S.cam.y) { S.cam.x = x; S.cam.y = y; applyCam(true); }
 }
-
-// ------------------------------------------------------------ exploded view
-// Experimental: tilt the canvas like a CAD exploded assembly. Application code
-// stays on the top plate; the framework behavior that the IR dialects model
-// (persistence lifecycle, generated association readers, job enqueueing) is drawn
-// on a plate *behind* it, pinned under the exact op that triggers it.
-const UNDER = 320;
-function explodeTilt() {
-  const c = S.explodeCenter || { x: 0, y: 0 };
-  return ` translate(${c.x}px, ${c.y}px) rotateX(40deg) rotateZ(-6deg) translate(${-c.x}px, ${-c.y}px)`;
-}
-function renderExplode() {
-  let under = $('#under');
-  if (!S.explode) { under?.remove(); world.classList.remove('exploded'); return; }
-  world.classList.add('exploded');
-  if (!under) { under = document.createElement('div'); under.id = 'under'; world.insertBefore(under, world.firstChild); }
-  let html = '';
-  for (const m of G.methods.values()) {
-    const d = mData(m.id);
-    if (!d || m.x == null) continue;
-    const el = nodesEl.querySelector(`[data-node="${CSS.escape(m.id)}"]`);
-    let k = 0;
-    for (const o of d.ops) {
-      let plate = null;
-      if (o.k === 'WRITE' && o.sem) {
-        const cbs = d.lifecycle?.[o.i] || [], skipped = d.skipped?.[o.i] || [];
-        const stages = o.sem.callbacks
-          ? [...(o.sem.validations ? ['validate'] : []), 'before_*', `SQL ${/destroy|delete/.test(o.persist) ? 'DELETE' : /create/.test(o.persist) ? 'INSERT' : 'UPDATE'} ${o.table || ''}`, 'after_*', ...(o.sem.transaction ? ['COMMIT'] : []), 'after_commit']
-          : [`SQL ${/delete/.test(o.persist) ? 'DELETE' : /insert|upsert/.test(o.persist) ? 'INSERT' : 'UPDATE'} ${o.table || ''} (bulk, no callbacks, no validations)`];
-        plate = `<div class="pt">ActiveRecord · ${esc(o.persist)}</div>${stages.map((st) => {
-          const hits = cbs.filter((c) => (st === 'validate' && /validat/.test(c.event)) || (st === 'before_*' && c.event.startsWith('before')) || (st === 'after_*' && /^after_(save|create|update|destroy|touch)$/.test(c.event)) || (st === 'after_commit' && /commit/.test(c.event)));
-          return `<div class="st">${esc(st)}${hits.map((c) => `<span class="cb">⟲ ${esc(c.method)}${c.declared_in && !c.target?.startsWith(d.owner) ? ` <i>(${esc(c.declared_in)})</i>` : ''}</span>`).join('')}</div>`;
-        }).join('')}${skipped.length ? `<div class="st sk">bypassed: ${esc(skipped.map((c) => c.method).join(', '))}</div>` : ''}`;
-      } else if (o.k === 'READ' && o.assoc) {
-        plate = `<div class="pt">generated reader · ${esc(o.assoc_kind)} :${esc(o.assoc)}</div><div class="st">lazy ${esc(o.assoc_kind === 'belongs_to' ? 'SELECT … WHERE id = fk' : 'SELECT … WHERE fk = id')} on ${esc(o.table || '?')}</div><div class="st">cached on the record after first load</div>`;
-      } else if (o.k === 'SPAWN') {
-        plate = `<div class="pt">${o.async === 'deliver_later' ? 'ActionMailer' : 'ActiveJob / Sidekiq'} · ${esc(o.async)}</div><div class="st">serialize payload (${esc((o.payload || []).join(', '))})</div><div class="st">enqueue → queue adapter</div><div class="st">worker process → ${esc(o.target ? shortId(o.target) : '?')}</div>`;
-      } else if (o.k === 'REGION' && o.region === 'transaction') {
-        plate = `<div class="pt">transaction</div><div class="st">BEGIN</div><div class="st">… ops inside run on one connection …</div><div class="st">COMMIT → after_commit callbacks fire</div>`;
-      }
-      if (!plate) continue;
-      let y = m.y + 20;
-      const pe = el?.querySelector(`[data-ports~="op:${o.i}"]`);
-      if (pe && el) y = Math.max(m.y, Math.min(m.y + m.h, m.y + (pe.getBoundingClientRect().top - el.getBoundingClientRect().top) / S.cam.z));
-      const x = m.x + m.w - 150 + (k++) * 290;
-      html += `<div class="plate" style="left:${x}px;top:${y}px">${plate}</div><div class="pin" style="left:${x + 10}px;top:${y + 4}px"></div>`;
-    }
-  }
-  under.innerHTML = html;
-}
-
-// ------------------------------------------------------------ camera input
-let lastLOD = '';
-function onCamera() {
-  applyCamera();
-  updateCrumbs();
-  renderMapLabels();
-  scaleLaneLabels();
-  // re-render only cards whose LOD or collapse state changed
-  if (S.detail === 'auto' || S.scope === 'focus') scheduleFidelity();
-  const sig = [...G.methods.values()].map((m) => (fontOf(m) * S.cam.z < 5.5 ? 'b' : m.fid)).join() + [...G.boxes.values()].map(boxCollapsed).join() + [...G.boxes.values()].filter((b) => b.kind === 'concept').map((b) => (fontOf(b) * S.cam.z < 5.5 ? 'b' : b.fid)).join();
-  if (sig !== lastLOD) { lastLOD = sig; renderAll(); scheduleEdges(); }
-  writeHashSoon();
-}
-// Level changes during a gesture are applied after a short pause, keeping the point
-// under the pointer (or the screen centre) fixed, so the card grows around your gaze.
-let fidT = null;
-function scheduleFidelity() {
-  clearTimeout(fidT);
-  fidT = setTimeout(() => {
-    const before = new Map([...G.methods.values()].map((m) => [m.id, m.fid]));
-    for (const m of G.methods.values()) before.set(m.id, levelFor(m));
-    if ([...G.methods.values()].every((m) => before.get(m.id) === m.fid)) return;
-    relayoutAt(lastPointer);
-  }, 140);
-}
-async function relayoutAt(pt) {
+function centerOn(k) {
+  const p = S.placed.get(k);
+  if (!p) return;
   const r = stage.getBoundingClientRect();
-  const px = pt && pt.x ? pt : { x: r.width / 2, y: r.height / 2 };
-  const el = document.elementFromPoint(px.x + r.left, px.y + r.top)?.closest('[data-node]');
-  const id = el?.dataset.node;
-  const rect = id && nodeRect(id);
-  const wx = (px.x - S.cam.x) / S.cam.z, wy = (px.y - S.cam.y) / S.cam.z;
-  const frac = rect ? { fx: (wx - rect.x) / rect.w, fy: (wy - rect.y) / rect.h } : null;
-  await relayout({ anchor: null });
-  const after = id && nodeRect(id);
-  if (after && frac) {
-    S.cam.x = px.x - (after.x + Math.max(0, Math.min(1, frac.fx)) * after.w) * S.cam.z;
-    S.cam.y = px.y - (after.y + Math.max(0, Math.min(1, frac.fy)) * after.h) * S.cam.z;
-    applyCamera();
-  }
+  S.cam.x = r.width * 0.5 - (p.x + 200) * S.cam.k;
+  S.cam.y = Math.max(60, r.height * 0.18) - p.y * S.cam.k;
+  applyCam();
 }
-
-// Map-style labels: when a class or method is too small to carry readable text,
-// its name is drawn in screen space at a constant size, with collision avoidance
-// (focus and PR-significant items win), like place names on a map.
-function renderMapLabels() {
-  const L = $('#labels');
-  const z = S.cam.z;
-  const items = [];
-  const vw = stage.clientWidth, vh = stage.clientHeight;
-  const toS = (x, y) => [x * z + S.cam.x, y * z + S.cam.y];
-  for (const b of G.boxes.values()) {
-    if (b.x == null || b.kind !== 'class' || !boxCollapsed(b)) continue;
-    const [sx, sy] = toS(b.x + b.w / 2, b.y + b.h / 2);
-    const st = S.pr ? (S.pr.entities[b.id] === 'added' ? 'st-added' : S.pr.classChanges[b.id] || b.members.some((m) => diffStatus(m)) ? 'st-changed' : '') : '';
-    const pri = (S.focus === b.id || b.members.includes(S.focus)) ? 0 : st ? 1 : 2;
-    items.push({ id: b.id, sx, sy, t: b.id.split('::').pop(), k: 'c', pri, st, bw: b.w * z, bh: b.h * z });
-  }
-  for (const m of G.methods.values()) {
-    const b = G.boxes.get(m.cls);
-    if (m.x == null || !b || boxCollapsed(b)) continue;
-    if (fontOf(m) * S.cam.z >= 5.5) continue;
-    const [sx, sy] = toS(m.x + m.w / 2, m.y + m.h / 2);
-    const st = diffStatus(m.id);
-    items.push({ id: m.id, sx, sy, t: shortName(m.id), k: 'm', pri: S.focus === m.id ? 0 : st ? 1 : 3, st: st ? `st-${st}` : '', bw: m.w * z, bh: m.h * z });
-  }
-  items.sort((a, b) => a.pri - b.pri);
-  const placed = [], shown = new Set();
-  let html = '';
-  for (const it of items) {
-    if (it.sx < -50 || it.sy < -20 || it.sx > vw + 50 || it.sy > vh + 20) continue;
-    // a label stays inside its box: shrink to fit, and drop it when the box is too small
-    const natural = it.t.length * (it.k === 'c' ? 6.6 : 6.4);
-    const fs = Math.min(it.k === 'c' ? 11 : 10.5, ((it.bw - 10) / natural) * 11, it.bh * 0.6);
-    if (fs < 7 && it.pri > 0) continue;
-    it.fs = Math.max(fs, 7);
-    const w = Math.min(natural * it.fs / 11 + 8, it.bw), h = it.fs + 6;
-    const r = { x0: it.sx - w / 2 - 3, x1: it.sx + w / 2 + 3, y0: it.sy - h / 2 - 2, y1: it.sy + h / 2 + 2 };
-    if (placed.some((p) => p.x0 < r.x1 && r.x0 < p.x1 && p.y0 < r.y1 && r.y0 < p.y1)) continue;
-    placed.push(r); shown.add(it.id);
-    html += `<div class="ml ${it.k === 'm' ? 'm' : ''} ${S.focus === it.id ? 'sel' : ''} ${it.st}" style="left:${it.sx}px;top:${it.sy}px;font-size:${it.fs}px;max-width:${Math.max(40, it.bw - 4)}px">${esc(it.t)}</div>`;
-  }
-  L.innerHTML = html;
-  for (const b of G.boxes.values()) nodesEl.querySelector(`[data-node="${CSS.escape(b.id)}"]`)?.classList.toggle('labelled', shown.has(b.id));
+function fit() {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const c of cardsEl.children) { const x = c.offsetLeft, y = c.offsetTop; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + c.offsetWidth); y1 = Math.max(y1, y + c.offsetHeight); }
+  const r0 = stage.getBoundingClientRect();
+  // the rail covers the left of the stage: fit into what is visible
+  const L = 0; // the stage already starts right of the rail
+  const r = { width: r0.width - L, height: r0.height };
+  S.cam.k = Math.max(0.78, Math.min(1, (r.width - 80) / (x1 - x0), (r.height - 80) / (y1 - y0)));
+  const p = S.placed.get(S.focus);
+  // fit if it all fits; otherwise keep the focus card in view, biased so the right side shows
+  const cx = (x1 - x0) * S.cam.k < r.width - 80 ? (x0 + x1) / 2 : p.x + 200;
+  S.cam.x = L + r.width / 2 - cx * S.cam.k;
+  if (p) { const fr = S.cam.x + (p.x + 420) * S.cam.k; if (fr > r0.width - 20) S.cam.x -= fr - (r0.width - 20); }
+  S.cam.y = (y1 - y0) * S.cam.k < r.height - 80 ? r.height / 2 - ((y0 + y1) / 2) * S.cam.k : 50 - Math.min(y0, p.y) * S.cam.k;
+  applyCam();
 }
+let drag = null;
+stage.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.fc')) return;
+  drag = { x: e.clientX, y: e.clientY, cx: S.cam.x, cy: S.cam.y };
+  stage.classList.add('drag');
+  stage.setPointerCapture(e.pointerId);
+});
+stage.addEventListener('pointermove', (e) => { if (!drag) return; S.cam.x = drag.cx + e.clientX - drag.x; S.cam.y = drag.cy + e.clientY - drag.y; applyCam(); });
+stage.addEventListener('pointerup', () => { drag = null; stage.classList.remove('drag'); });
+stage.addEventListener('wheel', (e) => {
+  const sc = e.target.closest('.code, textarea.ed');
+  if (sc && !e.ctrlKey && !e.metaKey && sc.scrollHeight > sc.clientHeight) return; // scroll the file, not the canvas
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) {
+    const r = stage.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const k2 = Math.min(2.5, Math.max(0.15, S.cam.k * Math.exp(-e.deltaY * 0.01)));
+    S.cam.x = mx - (mx - S.cam.x) * (k2 / S.cam.k); S.cam.y = my - (my - S.cam.y) * (k2 / S.cam.k); S.cam.k = k2;
+  } else { S.cam.x -= e.deltaX; S.cam.y -= e.deltaY; }
+  applyCam();
+}, { passive: false });
+cardsEl.addEventListener('scroll', (e) => {
+  if (!e.target.classList?.contains('code')) return;
+  (S.scroll ||= new Map()).set(e.target.closest('.fc').dataset.k, e.target.scrollTop);
+  drawLines();
+}, true);
 
-// IDE-style breadcrumbs for whatever is at the center of the view, as deep as the
-// zoom level makes meaningful: folders far out, then file, class, method up close.
-function updateCrumbs() {
-  // A level is added only once you are "inside" it: its region covers most of the
-  // screen. Zooming a little does not change the breadcrumb.
-  const el = $('#crumbs');
-  if (!G.boxes.size) { el.style.display = 'none'; return; }
-  const z = S.cam.z, vw = stage.clientWidth - ($('#panel').hidden ? 0 : 380), vh = stage.clientHeight;
-  const V = { x0: -S.cam.x / z, y0: -S.cam.y / z, x1: (vw - S.cam.x) / z, y1: (vh - S.cam.y) / z };
-  const va = (V.x1 - V.x0) * (V.y1 - V.y0);
-  const cov = (r) => Math.max(0, Math.min(V.x1, r.x + r.w) - Math.max(V.x0, r.x)) * Math.max(0, Math.min(V.y1, r.y + r.h) - Math.max(V.y0, r.y)) / va;
-  const IN = 0.6;
-  const parts = [S.repo];
-  const lanes = (S.laneRects || []).filter((r) => r.lane !== 'db' && r.lane !== 'external');
-  if (S.lens === 'folders') {
-    const pre = new Map(); // every folder prefix -> union of its lanes
-    for (const r of lanes) {
-      const ps = r.lane.split('/');
-      for (let i = 1; i <= ps.length; i++) {
-        const k = ps.slice(0, i).join('/'); const u = pre.get(k);
-        pre.set(k, u ? { x: Math.min(u.x, r.x), y: Math.min(u.y, r.y), w: Math.max(u.x + u.w, r.x + r.w) - Math.min(u.x, r.x), h: Math.max(u.y + u.h, r.y + r.h) - Math.min(u.y, r.y) } : { x: r.x, y: r.y, w: r.w, h: r.h });
-      }
+// ---------------------------------------------------------------- interaction
+cardsEl.addEventListener('click', async (e) => {
+  const t = e.target.closest('[data-a]');
+  const card = e.target.closest('.fc');
+  if (!t || !card) return;
+  const k = card.dataset.k, a = t.dataset.a;
+  if (a === 'split' || (e.altKey && card.dataset.id)) { e.preventDefault(); return openSplit(card.dataset.id || idOfKey(k)); }
+  if (a === 'name') return;
+  if ((e.metaKey || e.ctrlKey) && t.closest('.code')) {
+    const w = wordAt(e.clientX, e.clientY), line = e.target.closest('.cl');
+    const ks = (line?.dataset.keys || '').split('|').filter(Boolean);
+    const hit = ks.find((x) => !x.includes(':') && nameOf(x) === w) || ks.find((x) => x.includes(w || '\u0000'));
+    if (!hit) { toast(w ? `<code>${esc(w)}</code> isn’t a call into your code on this line.` : 'Nothing to open here.', 3000); return; }
+    // same file: it's already in this window, so jump in place and leave a way back
+    const hd = !hit.includes(':') ? await node(hit) : null;
+    const codeEl = t.closest('.code');
+    if (hd && !hd.error && hd.file === loaded(card.dataset.id || k)?.file && codeEl) {
+      const from = +line.querySelector('.n').textContent;
+      const target = codeEl.querySelector(`[data-l="${hd.loc[0]}-${hd.loc[0]}"]`);
+      codeEl.querySelectorAll('.cl.jump').forEach((x) => x.classList.remove('jump'));
+      if (target) { codeEl.scrollTo({ top: target.offsetTop - 30, behavior: 'smooth' }); target.classList.add('jump'); }
+      card.querySelector('.backpill')?.remove();
+      const pill = document.createElement('button'); pill.className = 'backpill'; pill.textContent = `← back to line ${from}`;
+      pill.onclick = (ev) => { ev.stopPropagation(); const r = codeEl.querySelector(`[data-l="${from}-${from}"]`); codeEl.scrollTo({ top: (r?.offsetTop || 0) - 60, behavior: 'smooth' }); pill.remove(); };
+      codeEl.parentElement.insertBefore(pill, codeEl);
+      return;
     }
-    let deep = '';
-    for (const [k, r] of pre) if (cov(r) >= IN && k.length > deep.length) deep = k;
-    if (deep) parts.push(...deep.split('/'));
-  } else {
-    const l = lanes.find((r) => cov(r) >= IN);
-    if (l) parts.push(laneName(l.lane));
-  }
-  const crumbs = parts.map((p) => `<span>${esc(p)}</span>`);
-  let tail = '';
-  const cls = [...G.boxes.values()].find((b) => b.kind === 'class' && b.x != null && cov(b) >= IN * 0.8);
-  if (cls) {
-    tail += ` › <b>${esc(cls.id)}</b>`;
-    const m = cls.members.map((id) => G.methods.get(id)).find((m) => m && cov(m) >= IN * 0.8);
-    if (m) tail += ` › <b>${esc(shortName(m.id))}</b>`;
-  }
-  el.innerHTML = crumbs.join(' / ') + tail;
-  el.style.display = 'block';
-}
-
-function zoomAt(sx, sy, factor) {
-  const z0 = S.cam.z, z1 = Math.max(0.04, Math.min(6, z0 * factor));
-  lastPointer = { x: sx, y: sy }; // fidelity changes keep this point fixed
-  S.cam.x = sx - ((sx - S.cam.x) * z1) / z0;
-  S.cam.y = sy - ((sy - S.cam.y) * z1) / z0;
-  S.cam.z = z1;
-  onCamera();
-}
-
-let zoomIdle = null, lastPointer = { x: 0, y: 0 }, altAcc = 0;
-stage.addEventListener('wheel', (ev) => {
-  if (ev.target.closest?.('#panes')) return; // panes scroll natively
-  const r = stage.getBoundingClientRect();
-  const sx = ev.clientX - r.left, sy = ev.clientY - r.top;
-  lastPointer = { x: sx, y: sy };
-  // independent source scrolling: plain wheel over a scrollable card body scrolls it
-  const body = ev.target.closest?.('.card .body');
-  if (body && !ev.ctrlKey && !ev.metaKey && body.scrollHeight > body.clientHeight + 2) {
-    const atTop = body.scrollTop <= 0 && ev.deltaY < 0, atBot = body.scrollTop + body.clientHeight >= body.scrollHeight - 1 && ev.deltaY > 0;
-    if (!atTop && !atBot) return;
-  }
-  ev.preventDefault();
-  if (ev.altKey) { // detail without moving the camera
-    altAcc += ev.deltaY;
-    if (Math.abs(altAcc) > 60) { const step = altAcc < 0 ? 1 : -1; altAcc = 0; lastPointer = { x: sx, y: sy }; setDetail('manual', Math.max(0, Math.min(5, (S.detail === 'manual' ? S.fid : (G.methods.get(S.focus)?.fid ?? 2)) + step))); }
+    remember();
+    const set = S.open.get(k) || new Set(); set.add(hit); S.open.set(k, set);
+    const before = new Set(S.placed.keys()); await render();
+    const fresh = [...S.placed.keys()].filter((x) => !before.has(x)); flash(fresh); reveal([k, ...fresh]);
     return;
   }
-  if (ev.ctrlKey || ev.metaKey || !ev.deltaX && Math.abs(ev.deltaY) >= 50 && ev.deltaMode === 0 && !ev.shiftKey && Number.isInteger(ev.deltaY)) {
-    // pinch (ctrlKey) or mouse wheel → zoom
-    const f = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.012 : 0.0022));
-    zoomAt(sx, sy, f);
-    clearTimeout(zoomIdle);
-
-  } else {
-    S.cam.x -= ev.deltaX; S.cam.y -= ev.deltaY; onCamera();
+  if (a === 'scroll') return;
+  if (a === 'save') return saveEdit();
+  if (a === 'edit') {
+    S.editing = S.editing === k ? null : k; S.edText = null;
+    if (S.editing) await source(loaded(k).file);
+    await render(); reveal([k]);
+    if (S.editing) { const ta = cardsEl.querySelector('textarea.ed'); if (ta) { const lh = parseFloat(getComputedStyle(ta).lineHeight) || 16; ta.scrollTop = (+ta.dataset.from - 4) * lh; ta.previousElementSibling.scrollTop = ta.scrollTop; ta.focus(); } }
+    return;
   }
-}, { passive: false });
-
-// Zooming into a card makes it the focus: foveation follows the user's attention.
-let zoomedIn = false;
-function autoFocusUnderPointer() {
-  const el = document.elementFromPoint(lastPointer.x + stage.getBoundingClientRect().left, lastPointer.y + stage.getBoundingClientRect().top)?.closest('.card[data-node]');
-  if (!el) return;
-  const id = el.dataset.node;
-  const m = G.methods.get(id);
-  if (!m) return;
-  const sw = m.w * S.cam.z, vw = stage.clientWidth;
-  return; // focus is explicit now (click); zoom never changes it
-}
-
-let drag = null;
-stage.addEventListener('pointerdown', (ev) => {
-  if (ev.button !== 0 || ev.target.closest('#panel, #panes, .popover, button, input')) return;
-  if (ev.target.closest('[data-act]') && !ev.target.closest('.cls .ch, .card .hd')) return;
-  drag = { x: ev.clientX, y: ev.clientY, cx: S.cam.x, cy: S.cam.y, moved: false, id: ev.pointerId };
+  remember();
+  if (a === 'expand') {
+    const pk = k.slice(k.indexOf(':') + 1);
+    if (k.startsWith('more:')) S.upAll.add(pk); else S.upOpen.add(pk);
+    const before = new Set(S.placed.keys());
+    await render();
+    const fresh = [...S.placed.keys()].filter((x) => !before.has(x));
+    flash(fresh); reveal(fresh);
+    return;
+  }
+  if (a === 'minus' || a === 'plus') { const l = lvl(k); S.level.set(k, Math.max(0, Math.min(3, l + (a === 'plus' ? 1 : -1)))); }
+  if (a === 'code') { const l = lvl(k); if (l === 3) S.level.set(k, S.prevLevel.get(k) ?? 2); else { S.prevLevel.set(k, l); S.level.set(k, 3); } }
+  if (a === 'open') {
+    const set = S.open.get(k);
+    if (set?.size) S.open.delete(k);
+    else { const d = await node(k); if (d && !d.error) openAll(k, d); }
+  }
+  if (a === 'ways') { S.hist.pop(); return focusOn(card.dataset.id || k); }
+  if (a === 'chip') { const set = S.open.get(k) || new Set(); set.add(t.dataset.t); S.open.set(k, set); }
+  if (a === 'row') {
+    const set = S.open.get(k) || new Set();
+    const ks = t.dataset.keys.split('|');
+    const on = ks.some((x) => set.has(x));
+    for (const x of ks) on ? set.delete(x) : set.add(x);
+    S.open.set(k, set);
+    if (!on) for (const x of ks) if (x.startsWith('grp:')) { /* a save group opens with its rows listed */ }
+  }
+  const before = new Set(S.placed.keys());
+  await render();
+  const fresh = [...S.placed.keys()].filter((x) => !before.has(x));
+  if (a === 'row' || a === 'open' || a === 'chip') { flash(fresh); reveal([k, ...fresh]); }
+  if (a === 'plus' || a === 'code') reveal([k]);
 });
-window.addEventListener('pointermove', (ev) => {
-  if (!drag) return;
-  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
-  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-  drag.moved = true; stage.classList.add('panning');
-  S.cam.x = drag.cx + dx; S.cam.y = drag.cy + dy; onCamera();
+cardsEl.addEventListener('dblclick', (e) => {
+  const card = e.target.closest('.fc');
+  if (!card || e.target.closest('button,.code,[data-a="row"]')) return;
+  const k = card.dataset.id || card.dataset.k;
+  if (/^(grp|blk|mail|rake|stack|more):/.test(k) || k === S.focus) return;
+  focusOn(k);
 });
-window.addEventListener('pointerup', (ev) => {
-  if (drag && !drag.moved && !ev.target.closest('[data-node], #panel, #panes, .popover, #bar')) { S.focus = null; S.valueHL = null; S.trace = null; relayout(); }
-  if (drag?.moved) stage.dataset.justDragged = '1';
-  drag = null; stage.classList.remove('panning');
-  setTimeout(() => delete stage.dataset.justDragged, 0);
+function flash(keys) { for (const k of keys) cardsEl.querySelector(`.fc[data-k="${CSS.escape(k)}"]`)?.classList.add('flash'); }
+window.addEventListener('keydown', (e) => {
+  if (e.target.closest?.('input')) { if (e.key === 'Escape') { e.target.blur(); $('#fresults').hidden = true; } return; }
+  if (e.key === 'Escape') { e.preventDefault(); back(); }
+  if (e.key === '/') { e.preventDefault(); $('#fsearch').focus(); }
+  if (e.key === 'f') centerOn(S.focus);
 });
 
-// touch pinch
-const touches = new Map();
-stage.addEventListener('touchstart', (e) => { for (const t of e.changedTouches) touches.set(t.identifier, t); }, { passive: true });
-stage.addEventListener('touchmove', (e) => {
-  if (e.touches.length !== 2) return;
-  e.preventDefault();
-  const [a, b] = e.touches, pa = touches.get(a.identifier), pb = touches.get(b.identifier);
-  if (!pa || !pb) return;
-  const d0 = Math.hypot(pa.clientX - pb.clientX, pa.clientY - pb.clientY), d1 = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-  const r = stage.getBoundingClientRect();
-  zoomAt((a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top, d1 / d0);
-  touches.set(a.identifier, a); touches.set(b.identifier, b);
-}, { passive: false });
-stage.addEventListener('touchend', (e) => { for (const t of e.changedTouches) touches.delete(t.identifier); });
-
-function fitAll(apply = true, ids = null) {
-  const rects = ids ? ids.map(nodeRect).filter(Boolean) : [...G.boxes.values()].filter((b) => b.x != null).map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h }));
-  if (!rects.length) return;
-  const x0 = Math.min(...rects.map((r) => r.x)) - 60, y0 = Math.min(...rects.map((r) => r.y)) - 60;
-  const x1 = Math.max(...rects.map((r) => r.x + r.w)) + 60, y1 = Math.max(...rects.map((r) => r.y + r.h)) + 60;
-  const vw = stage.clientWidth - ($('#panel').hidden ? 0 : 380), vh = stage.clientHeight;
-  const z = Math.min(2.2, vw / (x1 - x0), vh / (y1 - y0));
-  S.cam = { z, x: (vw - (x1 - x0) * z) / 2 - x0 * z, y: (vh - (y1 - y0) * z) / 2 - y0 * z };
-  if (apply) { world.classList.add('anim'); onCamera(); setTimeout(() => { world.classList.remove('anim'); scheduleEdges(); }, 360); }
+// ---------------------------------------------------------------- ways in (left rail)
+const KIND = { check: 'Checks it (if / unless / ?)', query: 'Queries by it (where)', compute: 'Computes with it', read: 'Reads it', serialize: 'Sends it out', http: 'HTTP endpoints', federation: 'Other servers (ActivityPub)', cli: 'Command line', rake: 'Rake tasks', scheduled: 'Schedules', job: 'Jobs started by name', view: 'Templates', mail: 'Mailers', unknown: 'No caller found' };
+const KIND1 = { check: 'check', query: 'query', compute: 'computation', read: 'read', serialize: 'serializer', http: 'HTTP endpoint', federation: 'kind of incoming activity', cli: 'tootctl command', rake: 'rake task', scheduled: 'scheduled job', job: 'job', view: 'template', mail: 'mailer', unknown: 'unreached root' };
+const PLURAL = { 'kind of incoming activity': 'kinds of incoming activity', 'tootctl command': 'tootctl commands', 'HTTP endpoint': 'HTTP endpoints', 'rake task': 'rake tasks', 'scheduled job': 'scheduled jobs' };
+const plural = (n, s) => `${n} ${n === 1 ? s : PLURAL[s] || s + 's'}`;
+// where the person started, when they came in from words on the screen
+function uiHTML() {
+  const u = S.fromUI;
+  if (!u) return '';
+  return `<div class="r-ui"><div class="k">Started from the screen</div>
+    <div class="s"><span class="n">1</span>The button or label <b>“${esc(u.label)}”</b><div class="cd">${esc(u.shownIn)} · text key ${esc(u.key)}</div></div>
+    <div class="s"><span class="n">2</span>runs <code>${esc(u.action)}()</code>${u.by === 'name' ? ' <span class="b likely" style="font-size:10px;padding:0 4px;border-radius:4px;border:1px solid var(--border-strong);color:var(--ink-3)" title="The screen does not import it directly; matched by name">matched by name</span>' : ''}<div class="cd">${esc(u.actionFile)}:${u.actionLine}</div></div>
+    <div class="s"><span class="n">3</span>which sends <b>${esc(u.request)}</b></div>
+    <div class="s"><span class="n">4</span>handled by <span class="chip" data-a="go" data-id="${esc(u.id)}">${esc(short(u.id))}</span> (the card on the canvas)</div></div>`;
 }
-
-// ------------------------------------------------------------ interactions
-document.addEventListener('click', (ev) => {
-  const t = ev.target.closest('[data-meaning]');
-  if (!t) return;
-  ev.stopPropagation(); ev.preventDefault();
-  openMeaning(t.dataset.meaning);
-}, true);
-nodesEl.addEventListener('click', async (ev) => {
-  if (stage.dataset.justDragged) return;
-  const t = ev.target.closest('[data-act]');
-  const nodeEl = ev.target.closest('[data-node]');
-  if (!nodeEl) return;
-  const id = nodeEl.dataset.node;
-  const act = t?.dataset.act;
-  const arg = t?.dataset.arg;
-  ev.stopPropagation();
-  closePopover();
-  switch (act) {
-    case 'focus': case undefined:
-      if (S.focus === id && act === 'focus') { fitAll(true, [id]); return; }
-      S.focus = id; S.valueHL = null; if (S.trace && !S.trace.methods.includes(id)) S.trace = null; wantAnn([id], true); return relayout({ anchor: id });
-    case 'focusbox': S.focus = id; return relayout({ anchor: id });
-    case 'meaning': S.focus = id; if (G.boxes.get(id)?.ent) loadExpl(G.boxes.get(id).ent, true); openMeaning(G.boxes.get(id)?.ent || id); return relayout({ anchor: id });
-    case 'openAction': { S.focus = arg; await openAction(id, arg); return relayout({ anchor: id }); }
-    case 'openLife': {
-      const b = G.boxes.get(id);
-      const l = b.data?.actions?.lifecycle.find((x) => x.verb === arg);
-      for (const c of (l?.callbacks || []).slice(0, 8)) if (c.target) { await revealMethod(c.target, { anchor: id, dir: 1, silent: true }); (b.opened ||= []).some((o) => o.to === c.target) || b.opened.push({ port: `life:${arg}`, to: c.target, label: c.event, async: true }); }
-      wantAnn((l?.callbacks || []).map((c) => c.target).filter(Boolean).slice(0, 8), true);
-      return relayout({ anchor: id });
-    }
-    case 'toggleLinks': { const b = G.boxes.get(id); b.showLinks = !linksShown(b); return relayout({ anchor: id }); }
-    case 'expandConcept': {
-      const cid = `concept:${arg}`;
-      if (G.boxes.has(cid)) { S.focus = cid; return relayout({ anchor: cid }); }
-      await revealConcept(arg, { anchor: id, dir: 0 });
-      return relayout({ anchor: id });
-    }
-    case 'lodp': case 'lodm': { const m = G.methods.get(id) || G.boxes.get(id); m.fix = Math.max(0, Math.min(5, (m.fix ?? m.fid ?? 2) + (act === 'lodp' ? 1 : -1))); S.rescale = true; return relayout({ anchor: id }); }
-    case 'sx': { // open/close one block of the story
-      const m = G.methods.get(id); m.sx ||= {};
-      const isOpen = t.parentElement.classList.contains('open');
-      m.sx[arg] = !isOpen;
-      renderCard(m); return scheduleEdges();
-    }
-    case 'sxminor': { const m = G.methods.get(id); m.sxMinor = !m.sxMinor; renderCard(m); return scheduleEdges(); }
-    case 'rgToggle': { const k = `${id}|${arg}`; S.rgOpen.has(k) ? S.rgOpen.delete(k) : S.rgOpen.add(k); measureCache.clear(); return relayoutAt(lastPointer); }
-    case 'pin': { const m = G.methods.get(id) || G.boxes.get(id); m.pinned = m.fix == null; m.fix = m.pinned ? m.fid : null; S.rescale = true; syncDetailBar(); return relayout({ anchor: id }); }
-    case 'close': removeNode(id); return relayout({ anchor: S.focus });
-    case 'hidden': return showHiddenMembers(id, t);
-    case 'callers': return revealCallers(id, t);
-    case 'reveal': await revealMethod(arg, { anchor: id, dir: 1 }); return;
-    case 'spawn': if (arg) { await revealMethod(arg, { anchor: id, dir: 1 }); toast('Async boundary: payload crosses into a separate execution context'); } return;
-    case 'consumers': return arg ? traceFrom(id, { field: arg }) : revealConsumers(id, arg, t);
-    case 'param': return traceFrom(id, { param: arg });
-    case 'write': return revealWrite(id, +arg);
-    case 'reads': return revealReads(id, t);
-    case 'throw': return revealThrow(id, +arg);
-    case 'external': await revealBox('external', `ext:${arg}`, { anchor: id }); return relayout({ anchor: id });
-    case 'unknown': return showUnknown(id, t);
-    case 'morecalls': return showMoreCalls(id, t);
-    case 'helpers': { const d = mData(id); const hs = [...new Set(d.ports.calls.filter((o) => o.target && ownerOf(o.target) === d.owner).map((o) => o.target))]; return popover(t, 'Own helpers (implementation)', hs.map((h) => ({ label: shortName(h), act: () => revealMethod(h, { anchor: id, dir: 0 }) }))); }
-    case 'op': return opClick(id, +t.dataset.op, t);
+function renderRail() {
+  if (!S.up || !S.railOpen) { rail.hidden = true; document.body.classList.remove('rail-open'); return; }
+  rail.hidden = false; document.body.classList.add('rail-open');
+  const up = S.up;
+  const roots = up.roots;
+  if (S.railTab === 'fx' && !up.column) { rail.innerHTML = uiHTML() + prHTML() + fxRail(); return; }
+  if (up.column) { rail.innerHTML = uiHTML() + prHTML() + columnRail(up); return; }
+  let h = uiHTML() + prHTML() + `<div class="r-h"><h2>${tabsHTML()}<button class="x" data-a="close" title="Hide">×</button></h2><div class="for">${esc(short(up.id))}</div>`;
+  if (!roots.length) {
+    h += `<div class="r-sum">${up.self ? `This is itself an entry point: <b>${esc(up.self.text)}</b>${up.self.routed ? ` <span class="cd" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">${esc(up.self.routed)}</span>` : ''}.` : rootOf(up.id) ? 'This is itself an entry point.' : 'Nothing in the app calls this. It may be called dynamically (by name), from a template, or only from tests.'}</div></div>`;
+    rail.innerHTML = h; return;
   }
-});
-nodesEl.addEventListener('dblclick', (ev) => {
-  const el = ev.target.closest('.card[data-node]');
-  if (!el || ev.target.closest('.body')) return;
-  const m = G.methods.get(el.dataset.node);
-  if (!m) return;
-  if (ev.shiftKey) inspect(m.id); else openPanes([m.id]); // double-click opens the method as panes; shift = inspect on canvas
-});
-// Inspect: bring one card to comfortable reading size, centred, without changing levels
-function inspect(id) {
-  const m = G.methods.get(id);
-  if (!m) return;
-  S.focus = id;
-  const vw = stage.clientWidth - ($('#panel').hidden ? 0 : 380), vh = stage.clientHeight;
-  const z = Math.min(14 / fontOf(m), (vw * 0.92) / m.w, Math.max(14 / fontOf(m) * 0.75, (vh * 0.9) / m.h));
-  S.cam.z = z;
-  S.cam.x = vw / 2 - (m.x + m.w / 2) * z;
-  S.cam.y = vh / 2 - (m.y + m.h / 2) * z;
-  if (m.h * z > vh) S.cam.y = 24 - m.y * z;
-  world.classList.add('anim'); applyCamera(); renderAll(); scheduleEdges();
-  setTimeout(() => world.classList.remove('anim'), 400);
-}
-
-async function opClick(mid, i, el) {
-  const d = mData(mid);
-  const o = d?.ops[i];
-  if (!o) return;
-  if (o.target && (o.k === 'CALL' || o.k === 'SPAWN')) return revealMethod(o.target, { anchor: mid, dir: 1 });
-  if (o.k === 'WRITE' && (o.table || d.lifecycle?.[i]?.length)) return revealWrite(mid, i);
-  if (o.k === 'READ' && o.table) { await revealBox('table', `table:${o.table}`, { anchor: mid }); return relayout({ anchor: mid }); }
-  if (o.external || o.opaque) { await revealBox('external', `ext:${o.external || o.opaque}`, { anchor: mid }); return relayout({ anchor: mid }); }
-  if (o.k === 'THROW') return revealThrow(mid, i);
-  if (o.defs?.length || o.uses?.length) return followValue(mid, null, i);
-}
-
-// Follow a value: transitive def→use within the method (data dependencies),
-// plus the guards that control its uses (supporting dependencies).
-// Cross-method value trace: reveal the methods a value passes through, light up
-// the steps that touch it, and fade everything else.
-async function traceFrom(mid, { param, field }) {
-  const t = await api('trace', { id: mid, ...(param ? { param } : { field }) });
-  t.hit = new Set(t.hops.map((h) => `${h.method}:${h.op}`).concat(t.origins.map((o) => `${o.method}:${o.op}`)));
-  t.links = t.links.concat(t.origins.filter((o) => o.kind === 'write').map((o) => ({ from: o.method, fp: `op:${o.op}`, to: mid, tp: 'in', kind: 'data', label: `sets ${t.seed.split('.').pop()}` })));
-  t.key = `${mid}|${param || ''}|${field || ''}`;
-  S.trace = t; S.valueHL = null;
-  S.selPort = { node: mid, port: param ? `param:${param}` : `field:${field}` };
-  const anchors = new Set(t.links.flatMap((l) => [l.from, l.to]).concat(t.origins.map((o) => o.method)));
-  for (const id of [...anchors].slice(0, 12)) if (!G.methods.has(id)) {
-    const up = t.links.some((l) => l.to === mid && l.from === id) || t.origins.some((o) => o.method === id);
-    await revealMethod(id, { anchor: mid, dir: up ? -1 : 1, silent: true });
+  const kinds = Object.keys(KIND).filter((k) => roots.some((r) => r.label.kind === k));
+  const n = (k) => roots.filter((r) => r.label.kind === k).length;
+  const strong = roots.filter((r) => !r.label.weak);
+  const asyncN = strong.filter((r) => r.async).length, likelyN = strong.filter((r) => r.likely).length, saveN = strong.filter((r) => r.implied).length;
+  h += `<div class="r-sum"><b>${strong.length} entry point${strong.length === 1 ? '' : 's'}</b> reach this: ${kinds.filter((k) => !['view', 'mail', 'unknown', 'job'].includes(k)).map((k) => plural(n(k), KIND1[k])).join(', ')}.`;
+  if (asyncN) h += ` ${asyncN} of them get here only through a background job.`;
+  if (saveN) h += ` ${saveN} only because a record is saved (a callback).`;
+  h += '</div>';
+  // the surprising ones: kinds in the minority
+  const main = kinds.includes('http') ? 'http' : kinds.sort((a, b) => n(b) - n(a))[0];
+  const odd = strong.filter((r) => r.label.kind !== main && ['cli', 'rake', 'federation', 'scheduled'].includes(r.label.kind));
+  if (odd.length && strong.length > 1) {
+    const ex = [...new Map(odd.map((r) => [r.label.kind, r])).values()].slice(0, 3);
+    h += `<div class="surprise">Not only ${KIND[main] === KIND.http ? 'web requests' : KIND[main].toLowerCase()}: also ${ex.map((r) => `<b>${esc(r.label.text)}</b>`).join(', ')}${odd.length > ex.length ? ` and ${odd.length - ex.length} more` : ''}.</div>`;
   }
-  S.focus = mid;
-  const n = new Set(t.hops.map((h) => h.method)).size;
-  toast(`${t.seed}: ${t.hops.length} step${t.hops.length === 1 ? '' : 's'} in ${n} method${n === 1 ? '' : 's'}${t.origins.length ? ` · set in ${t.origins.length} place${t.origins.length > 1 ? 's' : ''}` : ''}. Esc to clear.`);
-  return relayout({ anchor: mid });
-}
-const onTrace = (mid) => S.trace && (S.trace.methods.includes(mid) || S.trace.links.some((l) => l.from === mid || l.to === mid));
-
-function followValue(mid, param, fromOp = null) {
-  const d = mData(mid);
-  if (!d) return;
-  const start = fromOp != null ? d.ops[fromOp] : d.ops.find((o) => o.k === 'INPUT' && o.label === param);
-  if (!start) return;
-  const ops = new Set([start.i]);
-  const vars = new Set(start.defs || []);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const o of d.ops) {
-      if (ops.has(o.i)) continue;
-      if ((o.uses || []).some((u) => vars.has(u))) { ops.add(o.i); grew = true; for (const v of o.defs || []) vars.add(v); }
-    }
+  h += `<div class="r-kinds">${kinds.map((k) => `<span class="r-kind ${S.kindsOff.has(k) ? 'off' : ''}" data-a="kind" data-k="${k}">${esc(KIND[k])} ${n(k)}</span>`).join('')}</div></div>`;
+  for (const k of kinds) {
+    const rs = roots.filter((r) => r.label.kind === k).sort((a, b) => !!a.label.weak - !!b.label.weak || a.async - b.async || a.hops - b.hops);
+    h += `<div class="r-g"><div class="r-gh">${esc(KIND[k])} <span class="why">${rs.length}</span></div>`;
+    const weak = rs.filter((r) => r.label.weak), strongRs = rs.filter((r) => !r.label.weak);
+    const showWeak = S.showWeak?.has(k);
+    for (const r of showWeak || k === 'unknown' ? rs : strongRs) h += `<div class="r-row ${S.pinned.has(r.id) ? 'on' : ''}" data-a="pin" data-id="${esc(r.id)}" title="${esc(r.path.map(short).join(' → '))}"><span class="t">${esc(r.label.text)}</span>${r.async ? '<span class="b later">later</span>' : ''}${r.implied ? '<span class="b save">on save</span>' : ''}${r.likely ? '<span class="b likely" title="A step on this path calls a method on a variable whose type was guessed from its name">likely</span>' : ''}<span class="h">${r.hops} step${r.hops === 1 ? '' : 's'}</span></div>`;
+    if (weak.length && !showWeak && k !== 'unknown') h += `<div class="r-row" data-a="weak" data-k="${k}" style="color:var(--ink-3)"><span class="t">+ ${weak.length} ${k === 'unknown' ? 'more' : 'more through before-action filters'}</span></div>`;
+    h += '</div>';
   }
-  // uses inside a call chain receiver are ops that mention the var in their expression
-  for (const o of d.ops) if (!ops.has(o.i) && o.expr && [...vars].some((v) => new RegExp(`\\b${v.replace(/[@$]/g, '\\$&')}\\b`).test(o.expr))) ops.add(o.i);
-  S.valueHL = { method: mid, ops, src: start.i };
-  S.selPort = param ? { node: mid, port: `param:${param}` } : null;
-  const m = G.methods.get(mid);
-  if (m && m.tier !== 'flow' && m.tier !== 'source') m.bias = Math.max(m.bias, 1 + (m.tier === 'stub' ? 1 : 0));
-  S.focus = mid;
-  toast(`${param || start.label}: flows into ${ops.size - 1} operation(s)`);
-  return relayout({ anchor: mid });
+  h += `<div class="r-note">Traced back through calls, jobs (later) and callbacks (on save) until code that nothing in the app calls: routes, commands, tasks, incoming activities. Click one to lay its path out on the left. ${up.truncated ? `Stopped after ${up.explored} methods; very long paths may be missing.` : ''}</div>`;
+  rail.innerHTML = h;
 }
 
-async function revealCallers(mid, el) {
-  const d = mData(mid);
-  const callers = (d?.callers || []);
-  if (!callers.length) return toast('No callers found in the index (may be invoked dynamically, by the framework, or by routes).');
-  const direct = callers.filter((c) => !c.from.endsWith('::lifecycle'));
-  const lifecycle = callers.filter((c) => c.from.endsWith('::lifecycle'));
-  if (direct.length <= 6) {
-    for (const c of direct) await revealMethod(c.from, { anchor: mid, dir: -1, silent: true });
-    if (lifecycle.length) toast(`Also invoked by the framework lifecycle: ${lifecycle.map((c) => c.event).join(', ')}`);
-    S.focus = mid;
-    return relayout({ anchor: mid });
+// ---------------------------------------------------------------- what it changes (rail tab)
+// Everything that leaves the method: records and columns, cascades, jobs and email, HTTP, Redis,
+// cache, broadcasts, search, files. Each item keeps the path that causes it; click to lay it out.
+function tabsHTML() {
+  return `<span class="tabs"><span class="tab ${S.railTab !== 'fx' ? 'on' : ''}" data-a="tab" data-t="up">◎ Ways in</span><span class="tab ${S.railTab === 'fx' ? 'on' : ''}" data-a="tab" data-t="fx">⚡ What it changes</span></span>`;
+}
+async function loadFx() {
+  const id = S.focus;
+  const fx = await api('flow/effects', { id });
+  if (S.focus !== id) return;
+  S.fx = fx; renderRail();
+}
+const FXG = [
+  ['db', 'Database', 'Records it writes, and the columns it sets'],
+  ['cascade', 'Deletes that cascade', 'dependent: rules on the records it destroys'],
+  ['job', 'Jobs it starts', ''], ['mail', 'Email', ''],
+  ['http', 'Other servers (HTTP)', ''], ['broadcast', 'Live updates (streaming)', ''],
+  ['redis', 'Redis', ''], ['cache', 'Cache', ''], ['search', 'Search index', ''], ['file', 'Files', ''],
+];
+function fxRow(it, i) {
+  const via = it.via === S.focus ? `line ${it.line}` : `${short(it.via)}:${it.line}`;
+  const tags = `${it.later ? '<span class="b later">later</span>' : ''}${it.escapes ? '<span class="b esc" title="Runs inside a database transaction but cannot be undone: if the transaction rolls back, this already happened">not undone on rollback</span>' : ''}${it.maybe ? '<span class="b likely" title="On a path through a choice made at runtime (strategy or dispatch by type)">possible</span>' : ''}`;
+  let main = '';
+  if (it.type === 'db') {
+    const verb = it.op === 'create' ? 'creates' : it.op === 'destroy' ? 'deletes' : 'updates';
+    main = `${verb} <b>${esc(it.model.split('::').pop())}</b>${it.cols?.length ? ` <span class="cols">${it.cols.slice(0, 6).map((c) => `<span class="col" data-a="col" data-id="col:${esc(it.table)}.${esc(c)}">${esc(c)}</span>`).join('')}${it.cols.length > 6 ? ` +${it.cols.length - 6}` : ''}</span>` : ''}${it.n > 1 ? ` <span class="h">${it.n} places</span>` : ''}`;
+  } else if (it.type === 'cascade') {
+    const walk = (c, d = 0) => c.map((x) => `<div class="casc" style="padding-left:${d * 12}px">${x.how === 'destroy' ? 'destroys' : x.how === 'delete_all' ? 'deletes (no callbacks)' : x.how === 'nullify' ? 'unlinks' : x.how === 'db-cascade' ? 'the database deletes' : x.how === 'db-nullify' ? 'the database unlinks' : x.how === 'restrict_with_error' || x.how === 'restrict_with_exception' ? 'refuses if it has' : x.how.replace('_', ' ')} ${x.db ? '' : 'its '}${esc(x.assoc)}${x.db ? ' <span class=\"h\">(foreign key)</span>' : ''}${x.then?.length ? walk(x.then, d + 1) : ''}</div>`).join('');
+    main = `deleting a <b>${esc(it.model.split('::').pop())}</b> also:${walk(it.chain.slice(0, 12))}${it.chain.length > 12 ? `<div class="casc">+${it.chain.length - 12} more</div>` : ''}`;
+  } else main = `<b>${esc((it.name || '').split('::').pop())}</b>`;
+  return `<div class="fx-row" data-a="fx" data-i="${i}"><div class="t">${main}</div><div class="m">${tags}<span class="via">${esc(via)}</span></div></div>`;
+}
+function fxRail() {
+  let h = `<div class="r-h"><h2>${tabsHTML()}<button class="x" data-a="close" title="Hide">×</button></h2><div class="for">${esc(short(S.focus))}</div>`;
+  const fx = S.fx;
+  if (!fx || fx.id !== S.focus) { if (!fx) loadFx(); return h + '<div class="r-sum">Following everything it runs…</div></div>'; }
+  // one row per model+operation for db writes (columns merged), one per item otherwise
+  const db = new Map(), rest = [];
+  for (const it of fx.items) {
+    if (it.type !== 'db') { rest.push(it); continue; }
+    const k = `${it.model}|${it.op}|${it.later}`;
+    const r = db.get(k);
+    if (r) { r.n++; for (const c of it.columns) if (!r.cols.includes(c)) r.cols.push(c); if (!it.maybe && r.maybe) Object.assign(r, { ...it, cols: r.cols, n: r.n }); }
+    else db.set(k, { ...it, cols: [...it.columns], n: 1 });
   }
-  popover(el, `${direct.length} callers`, direct.map((c) => ({ label: c.from, act: async () => revealMethod(c.from, { anchor: mid, dir: -1 }) })));
-}
-
-async function revealConsumers(mid, field, el) {
-  S.selPort = { node: mid, port: field ? `field:${field}` : 'ret' };
-  const key = `${headRev()}|${mid}|${field}`;
-  if (!cache.consumers.has(key)) cache.consumers.set(key, api('consumers', { id: mid, field: field || '', rev: headRev() }));
-  let cons = await cache.consumers.get(key);
-  if (S.pr && S.view !== 'after') {
-    // a removed field's consumers live in the base revision too
-    const b = await api('consumers', { id: mid, field: field || '', rev: S.pr.base });
-    for (const c of b) if (!cons.some((x) => x.from === c.from)) cons = [...cons, { ...c, baseOnly: true }];
+  const all = [...db.values(), ...rest];
+  S.fxRows = all;
+  const now = all.filter((x) => !x.later), later = all.filter((x) => x.later), esc_ = all.filter((x) => x.escapes).sort((a, b) => ['http', 'mail', 'job', 'broadcast', 'search', 'redis', 'file'].indexOf(a.type) - ['http', 'mail', 'job', 'broadcast', 'search', 'redis', 'file'].indexOf(b.type));
+  h += `<div class="r-sum"><b>${all.length} things</b> change outside this method, across ${fx.methods} methods it can run: <b>${now.length}</b> right away, <b>${later.length}</b> later in background jobs.${all.some((x) => x.maybe) ? ' Gray “possible” ones sit behind a choice made at runtime.' : ''}</div>`;
+  if (esc_.length) h += `<div class="surprise"><b>${esc_.length} can't be undone by a rollback.</b> They run inside a database transaction, so if it fails they have already happened: ${esc_.slice(0, 3).map((x) => `<b>${esc((x.name || x.type).split('::').pop())}</b> (${esc(short(x.via))})`).join(', ')}${esc_.length > 3 ? ` and ${esc_.length - 3} more` : ''}.</div>`;
+  h += '</div>';
+  for (const g of fx.gaps || []) {
+    const m = g.model.split('::').pop(), verb = g.op === 'destroy' ? 'delete' : 'create';
+    h += `<div class="r-g gap"><div class="r-gh">Other places that ${verb} a ${esc(m)}</div><div class="r-gs">${g.siblings.length === 1 ? `The other place that ${verb}s a ${esc(m)} also does these` : `Most of the ${g.siblings.length} other places that ${verb} a ${esc(m)} also do these`}, and this one doesn't. A missed step, or on purpose?</div>`;
+    for (const x of g.missing) h += `<div class="fx-row"><div class="t"><b>${esc(x.label)}</b> <span class="h">${x.by.length} of ${g.siblings.length}</span></div><div class="m">${x.by.slice(0, 3).map((b) => `<span class="chip" data-a="go" data-id="${esc(b)}">${esc(short(b))}</span>`).join(' ')}</div></div>`;
+    h += '</div>';
   }
-  if (!cons.length) { toast(field ? `No consumer reads :${field} of this result` : 'No callers use the returned value'); return relayout({ anchor: mid }); }
-  for (const c of cons.slice(0, 8)) await revealMethod(c.from, { anchor: mid, dir: -1, silent: true });
-  // highlight the exact field reads in each consumer
-  const first = cons[0];
-  if (field) for (const c of cons.slice(0, 8)) { const cm = G.methods.get(c.from); if (cm && c.uses?.length) cm.bias = Math.max(cm.bias, 1); }
-  if (field && first.uses?.length) {
-    const d = mData(first.from);
-    const ops = new Set([first.op]);
-    for (const u of first.uses) for (const o of d?.ops || []) if (o.loc && o.loc[0] === u.loc[0]) ops.add(o.i);
-    S.valueHL = { method: first.from, ops, src: first.op };
+  for (const [t, title, sub] of FXG) {
+    const xs = all.map((x, i) => [x, i]).filter(([x]) => x.type === t);
+    if (!xs.length) continue;
+    xs.sort(([a], [b]) => a.maybe - b.maybe || a.later - b.later || a.path.length - b.path.length);
+    h += `<div class="r-g"><div class="r-gh">${esc(title)} <span class="why">${xs.length}</span></div>${sub ? `<div class="r-gs">${esc(sub)}</div>` : ''}`;
+    h += xs.slice(0, S.fxAll?.has(t) ? 999 : 8).map(([x, i]) => fxRow(x, i)).join('');
+    if (xs.length > 8 && !S.fxAll?.has(t)) h += `<div class="r-row" data-a="fxmore" data-k="${t}" style="color:var(--ink-3)"><span class="t">+ ${xs.length - 8} more</span></div>`;
+    h += '</div>';
   }
-  S.projection = S.projection === 'execution' ? 'data' : S.projection; syncProjectionButtons();
-  toast(field ? `:${field} is read by ${cons.length} consumer(s)${cons.length > 8 ? ' (showing 8)' : ''}; other members stay hidden` : `${cons.length} caller(s) use the result`);
-  return relayout({ anchor: mid });
-}
-
-async function revealWrite(mid, i) {
-  const d = mData(mid);
-  const o = d.ops[i];
-  if (o.table) await revealBox('table', `table:${o.table}`, { anchor: mid });
-  const cbs = d.lifecycle?.[i] || [];
-  for (const cb of cbs.slice(0, 8)) if (cb.target) await revealMethod(cb.target, { anchor: mid, dir: 1, silent: true });
-  if (cbs.length) toast(`${o.label} triggers ${cbs.length} lifecycle callback(s): ${cbs.map((c) => c.method).join(', ')}`);
-  else if (d.skipped?.[i]?.length) toast(`${o.label} bypasses callbacks and validations (${d.skipped[i].map((c) => c.method).join(', ')} will NOT run)`);
-  if (S.projection === 'execution' && o.table) { S.projection = 'all'; syncProjectionButtons(); }
-  return relayout({ anchor: mid });
-}
-
-async function revealReads(mid, el) {
-  const d = mData(mid);
-  const tables = [...new Set(d.ports.reads.map((o) => o.table).filter(Boolean))];
-  popover(el, 'Reads', [
-    ...tables.map((t) => ({ label: `⛁ ${t}`, act: async () => { await revealBox('table', `table:${t}`, { anchor: mid }); S.projection = S.projection === 'execution' ? 'state' : S.projection; syncProjectionButtons(); relayout({ anchor: mid }); } })),
-    ...d.ports.reads.map((o) => ({ label: `${o.label}  (line ${o.loc?.[0]})`, act: () => followValue(mid, null, o.i) })),
-  ]);
-}
-
-async function revealThrow(mid, i) {
-  const d = mData(mid);
-  for (const c of (d.callers || []).slice(0, 6)) if (!c.from.endsWith('::lifecycle')) await revealMethod(c.from, { anchor: mid, dir: -1, silent: true });
-  S.projection = 'failure'; syncProjectionButtons();
-  toast(`Failure projection: where ${d.ops[i].exc} propagates`);
-  return relayout({ anchor: mid });
-}
-
-function showUnknown(mid, el) {
-  const d = mData(mid);
-  const ops = d.ops.filter((o) => o.unknown);
-  popover(el, `${ops.length} unresolved operations (receiver type or target unknown)`, ops.map((o) => ({ label: `${o.label}  · line ${o.loc?.[0]}${o.framework ? '  (framework?)' : ''}`, act: () => followValue(mid, null, o.i) })));
-}
-function showMoreCalls(mid, el) {
-  const d = mData(mid);
-  const ts = [...new Set(d.ports.calls.map((o) => o.target).filter((t) => t && !G.methods.has(t)))];
-  popover(el, 'Resolved calls', ts.map((t) => ({ label: t, act: () => revealMethod(t, { anchor: mid, dir: 1 }) })));
-}
-async function showHiddenMembers(cid, el) {
-  const e = await getEntity(cid, headRev());
-  const b = G.boxes.get(cid);
-  const items = e.memberContracts.filter((c) => c && !b.members.includes(c.id)).sort((x, y) => weight(y) - weight(x));
-  popover(el, `${items.length} members not shown — pick only what you need`, [
-    ...(e.callbacks.length ? [{ label: `⟲ lifecycle callbacks (${e.callbacks.length})`, act: async () => { for (const cb of e.callbacks) if (cb.target) await revealMethod(cb.target, { anchor: cid, dir: 0, silent: true }); relayout({ anchor: cid }); } }] : []),
-    ...items.map((c) => ({ label: `${c.singleton ? '.' : '#'}${c.name}  ${c.visibility !== 'public' ? '(' + c.visibility + ')' : ''}  ${c.ports.writes.length ? '✎' : ''}${c.ports.spawns.length ? '⇢' : ''}`, act: () => revealMethod(c.id, { anchor: cid, dir: 0 }) })),
-  ]);
-}
-
-let pop = null;
-function popover(anchorEl, title, items) {
-  closePopover();
-  pop = document.createElement('div');
-  pop.className = 'popover';
-  pop.innerHTML = `<div class="ph">${esc(title)}</div>` + items.slice(0, 300).map((it, i) => `<div class="pi" data-i="${i}">${esc(it.label)}</div>`).join('');
-  const r = anchorEl.getBoundingClientRect();
-  pop.style.left = `${Math.min(window.innerWidth - 300, r.left)}px`;
-  pop.style.top = `${Math.min(window.innerHeight - 200, r.bottom + 4)}px`;
-  pop.addEventListener('click', (e) => { const i = e.target.closest('.pi')?.dataset.i; if (i != null) { items[+i].act(); closePopover(); } });
-  document.body.appendChild(pop);
-}
-function closePopover() { pop?.remove(); pop = null; }
-document.addEventListener('pointerdown', (e) => { if (pop && !e.target.closest('.popover')) closePopover(); });
-
-let toastT;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3800); }
-
-// ------------------------------------------------------------------ search
-const sInput = $('#search'), sRes = $('#results');
-let sItems = [], sSel = 0, sTimer;
-sInput.addEventListener('input', () => { clearTimeout(sTimer); sTimer = setTimeout(doSearch, 90); });
-sInput.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowDown') { sSel = Math.min(sItems.length - 1, sSel + 1); drawResults(); e.preventDefault(); }
-  if (e.key === 'ArrowUp') { sSel = Math.max(0, sSel - 1); drawResults(); e.preventDefault(); }
-  if (e.key === 'Enter' && sItems[sSel]) openResult(sItems[sSel]);
-  if (e.key === 'Escape') { sRes.hidden = true; sInput.blur(); }
-});
-async function doSearch() {
-  const q = sInput.value;
-  if (!q.trim()) { sRes.hidden = true; return; }
-  sItems = await api('search', { q, rev: headRev() });
-  sSel = 0; drawResults();
-}
-function drawResults() {
-  sRes.hidden = !sItems.length;
-  sRes.innerHTML = sItems.map((r, i) => `<div class="res ${i === sSel ? 'sel' : ''}" data-i="${i}"><span class="ty">${r.type}</span><span class="nm">${esc(r.type === 'method' ? r.id : r.id)}</span><span class="sub">${esc(r.file || '')}${r.n ? ` · ${r.n} members` : ''}${r.lane ? ` · ${r.lane}` : ''}</span></div>`).join('');
-}
-sRes.addEventListener('click', (e) => { const i = e.target.closest('.res')?.dataset.i; if (i != null) openResult(sItems[+i]); });
-async function openResult(r) {
-  sRes.hidden = true; sInput.blur();
-  if (r.type === 'method') await openMethod(r.id);
-  else if (r.type === 'class' || r.type === 'module') await openClass(r.id);
-  else if (r.type === 'table') { await revealBox('table', r.id); S.focus = r.id; await relayout({ fit: true }); }
-  else if (r.type === 'file') {
-    const f = await api('file', { path: r.id, rev: headRev() });
-    for (const e of f.entities.slice(0, 4)) await openClass(e, { keepCamera: true, noNeighbors: f.entities.length > 1 });
-    await relayout({ fit: true });
-  }
-}
-
-// ------------------------------------------------------------------ panel
-// Go to meaning: what a domain concept is, read from its definition (server/meaning.js).
-// ---- product primer + glossary (plain language, once per repo) ----
-let PRIMER = null;
-async function loadPrimer(generate = false) {
-  if (PRIMER?.product || (PRIMER?.pending && generate)) return PRIMER;
-  if (generate) PRIMER = { ...(PRIMER || {}), pending: true };
-  const p = await api('primer', { rev: headRev(), mode: generate ? 'generate' : 'cached' }).catch((e) => ({ error: String(e) }));
-  PRIMER = p;
-  if (p.product) { GLOSS = null; measureCache.clear(); renderAll(); }
-  if (S.primerOpen) renderPanel();
-  return p;
-}
-let GLOSS = null;
-function glossary() {
-  if (GLOSS || !PRIMER?.glossary) return GLOSS || [];
-  GLOSS = PRIMER.glossary.flatMap((g) => [g.term, ...(g.aka || [])].filter((w) => w && w.length > 2).map((w) => ({ w: w.toLowerCase(), g }))).sort((a, b) => b.w.length - a.w.length);
-  return GLOSS;
-}
-// underline glossary words in summary text; hover gives the plain definition. A term
-// you have hovered is "known" and is no longer underlined (remembered per repo).
-const knownKey = () => `spatial.known.${S.repo}`;
-const KNOWN = { set: null };
-const known = () => (KNOWN.set ||= new Set(JSON.parse(localStorage.getItem(knownKey()) || '[]')));
-document.addEventListener('mouseover', (ev) => {
-  const t = ev.target.closest?.('.gterm[data-term]');
-  if (!t || known().has(t.dataset.term)) return;
-  known().add(t.dataset.term);
-  localStorage.setItem(knownKey(), JSON.stringify([...known()]));
-});
-function gloss(text) {
-  let h = esc(text);
-  const G2 = glossary();
-  if (!G2.length) return h;
-  const done = new Set(known());
-  for (const { w, g } of G2) {
-    if (done.has(g.term)) continue;
-    const re = new RegExp(`\\b(${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}s?)\\b(?![^<]*>)`, 'i');
-    if (re.test(h)) { h = h.replace(re, `<span class="gterm" data-term="${esc(g.term)}" title="${esc(g.term)}: ${esc(g.plain)}"${g.model ? ` data-meaning="${esc(g.model)}"` : ''}>$1</span>`); done.add(g.term); }
-  }
+  h += `<div class="r-note">Everything this method's own code can cause, through calls, callbacks on save and jobs it starts. Click one to lay out the path that causes it on the right. ${fx.truncated ? 'Stopped after 500 methods.' : ''}</div>`;
   return h;
 }
-async function openPrimer() {
-  S.meaning = null; S.primerOpen = true; renderPanel();
-  await loadPrimer(true);
-}
-function primerPanel(p) {
-  p.hidden = false;
-  const x = PRIMER || {};
-  const body = x.product
-    ? `<p class="pprod">${esc(x.product)}</p><p>${esc(x.primer)}</p>
-       ${x.activities?.length ? `<div class="sec">What people do</div>${x.activities.map((a) => `<div class="pact"><b>${esc(a.name)}</b> ${esc(a.plain)}</div>`).join('')}` : ''}
-       <div class="sec">Words to know</div>${(x.glossary || []).map((g) => `<div class="pgl"><span class="${g.model ? 'gterm' : ''}"${g.model ? ` data-meaning="${esc(g.model)}"` : ''}>${esc(g.term)}</span>${g.aka?.length ? ` <span class="muted">(${esc(g.aka.join(', '))})</span>` : ''}<div>${esc(g.plain)}</div></div>`).join('')}
-       <div class="mby">Written by ${esc(x.model || 'Claude')} from the README, docs, the product's own UI text and its core data types.</div>`
-    : x.pending ? `<div class="mplain muted">Reading the README, docs and UI text…</div>`
-    : x.error ? `<div class="mplain muted">${x.error === 'no-credentials' ? 'Needs Anthropic credentials (ant auth login), then restart the server.' : esc(x.error)}</div>${x.detail ? `<div class="mdet">${esc(x.detail)}</div>` : ''}`
-    : '';
-  p.innerHTML = `<button class="x" data-x>×</button><h3>About this product</h3>${body}`;
-  $('[data-x]', p).onclick = () => { S.primerOpen = false; p.hidden = true; renderPanel(); };
-}
-async function openMeaning(id) {
-  S.primerOpen = false;
-  S.meaning = { id, data: null };
-  renderPanel();
-  try { S.meaning.data = await api('meaning', { id }); } catch { S.meaning.data = { error: true }; }
-  if (S.meaning?.id !== id) return;
-  renderPanel();
-  if (!S.meaning.data?.id) return;
-  S.meaning.plain = 'loading';
-  try { S.meaning.plain = await api('explain', { id }); } catch { S.meaning.plain = { error: 'request failed' }; }
-  if (S.meaning?.id === id) renderPanel();
-}
-function plainHTML(x) {
-  if (!x) return '';
-  if (x === 'loading') return `<div class="mplain muted">Writing a plain-language summary…</div>`;
-  const det = x.detail ? `<div class="mdet">${esc(x.detail)}</div>` : '';
-  if (x.error === 'no-sdk') return `<div class="mplain muted">Plain-language summary is off: run <code>npm install</code> in spatial-explorer, then restart the server.${det}</div>`;
-  if (x.error === 'no-credentials') return `<div class="mplain muted">Plain-language summary is off: run <code>ant auth login</code> or set <code>ANTHROPIC_API_KEY</code>.${det}</div>`;
-  if (x.error) return `<div class="mplain muted">No summary (${esc(x.error)}).${det}</div>`;
-  return `<div class="mplain"><p>${esc(x.summary)}</p>${x.example ? `<p class="muted">e.g. ${esc(x.example)}</p>` : ''}${x.terms?.length ? `<div class="mterms">${x.terms.map((t) => `<div><b>${esc(t.term)}</b> ${esc(t.means)}</div>`).join('')}</div>` : ''}<div class="mby">Written by ${esc(String(x.model || 'Haiku'))} from the facts below${x.cached ? '' : ` · ${x.usage?.in || 0}+${x.usage?.out || 0} tokens`}</div></div>`;
-}
-function meaningPanel(p) {
-  const { id, data: d } = S.meaning;
-  p.hidden = false;
-  const close = `<button class="x" data-x>×</button>`;
-  if (!d) { p.innerHTML = `${close}<h3>${esc(id)}</h3><div class="muted">reading…</div>`; }
-  else if (d.error || !d.id) { p.innerHTML = `${close}<h3>${esc(id)}</h3><div class="muted">No definition found in this repo.</div>`; }
-  else {
-    const ty = (t) => t && /^[A-Z]/.test(t) ? `<span class="mlink" data-meaning="${esc(t)}">${esc(t)}</span>` : `<span class="muted">${esc(t || '')}</span>`;
-    const ln = (x) => `<span class="mline" title="${esc(x.file)}:${x.line}">${x.line}</span>`;
-    const sec = (title, body) => body ? `<h4>${title}</h4>${body}` : '';
-    p.innerHTML = `${close}<div class="meaning">
-      <h3>${esc(d.id.split('::').pop())}</h3>
-      <div class="muted">${d.kind === 'record' ? `stored record · <code>${esc(d.table)}</code>` : esc(d.kind || '')} · ${esc(d.file)}</div>
-      ${d.about ? `<p class="mabout">${esc(d.about)}</p>` : ''}
-      ${plainHTML(S.meaning.plain)}
-      ${sec('Connects', d.fields.filter((f) => f.link).map((f) => `<div class="mrow"><b>${esc(f.name)}</b> → ${ty(f.type)}</div>`).join('') + d.links.slice(0, 6).map((l) => `<div class="mrow"><span class="muted">${esc(l.kind.replace(/_/g, ' '))}</span> <b>${esc(l.name)}</b>${l.type ? ` → ${ty(l.type)}` : ''}</div>`).join(''))}
-      ${sec('Holds', d.fields.filter((f) => !f.link).map((f) => `<span class="mchip">${esc(f.name)}${f.type ? ` <i>${esc(f.type)}</i>` : ''}</span>`).join(''))}
-      ${sec('Rules', d.rules.map((r) => `<div class="mrule">${ln(r)}<div><div>${esc(r.text)}</div>${r.cond ? `<div class="muted">${esc(r.cond)}</div>` : ''}</div></div>`).join(''))}
-      ${sec('Limits', d.constants.map((c) => `<div class="mrow"><code>${esc(c.text)}</code></div>`).join(''))}
-      ${sec('When saved', d.lifecycle.map((c) => `<div class="mrow"><span class="muted">${esc(c.event)}</span> ${esc(c.what)}</div>`).join(''))}
-      ${sec('Named sets', d.scopes.map((x) => `<span class="mchip">${esc(x.name)}</span>`).join(''))}
-      <div class="muted msrc">Read from the model, its validators and the app's English messages. ${d.usage.writes} places write it, ${d.usage.reads} read it.</div>
-    </div>`;
+// lay a path out on the canvas: open each hop from the focus to the method that causes the effect
+async function openPath(it) {
+  const p = it.path.length && it.path[0] === S.focus ? it.path : [S.focus, ...it.path];
+  const keys = [S.focus];
+  const add = (a, b) => { const set = S.open.get(a) || new Set(); set.add(b); S.open.set(a, set); };
+  for (let i = 0; i + 1 < p.length; i++) {
+    await node(p[i]);
+    const es = edgesOf(keys[keys.length - 1].startsWith('grp:') ? keys[keys.length - 2] : p[i]);
+    const e = es.find((x) => x.to === p[i + 1]);
+    if (!e) break;
+    if (e.kind === 'implied') { const g = `grp:${p[i]}:${e.at}:${e.model}`; add(p[i], g); add(g, p[i + 1]); keys.push(g); }
+    else add(p[i], e.childKey);
+    keys.push(p[i + 1]);
   }
-  $('[data-x]', p).onclick = () => { S.meaning = null; p.hidden = true; renderPanel(); };
+  const last = p[p.length - 1];
+  if ((it.type === 'job' || it.type === 'mail')) {
+    await node(last);
+    const e = edgesOf(last).find((x) => x.kind === 'later' && x.line === it.line);
+    if (e?.childKey) { add(last, e.childKey); keys.push(e.childKey); }
+  }
+  S.hot = { key: last, line: it.line };
+  await render();
+  reveal(keys.slice(-3)); flash([last]);
+  const el = cardsEl.querySelector(`.fc[data-k="${CSS.escape(last)}"] [data-l^="${it.line}-"]`);
+  el?.classList.add('hot');
 }
 
-function renderPanel() {
-  const p = $('#panel');
-  if (S.primerOpen) return primerPanel(p);
-  if (S.meaning) return meaningPanel(p);
-  if (S.pr) return renderPRPanel(p);
-  const id = S.focus;
-  if (!id || !G.methods.has(id)) { p.hidden = true; return; }
-  const d = mData(id);
-  if (!d) { p.hidden = true; return; }
-  p.hidden = false;
-  const unk = d.ops.filter((o) => o.unknown);
-  const lc = Object.entries(d.lifecycle || {}).flatMap(([i, cbs]) => cbs.map((c) => ({ ...c, op: d.ops[i] })));
-  p.innerHTML = `<button class="x" data-x>×</button><h3><code>${esc(id)}</code></h3>
-    <div class="muted">${esc(d.file)}:${d.loc[0]}–${d.loc[2]} · ${d.ops.length} IR ops · ${d.callers.length} callers</div>
-    <h4>Contract</h4>
-    <div>in: ${d.params.map((x) => `<code>${esc(x.name)}</code>`).join(' ') || '<span class="muted">none</span>'}</div>
-    <div>out: <code>${esc(d.returns.kinds.join('|') || 'nil')}</code> ${d.returns.fields.map((f) => `<code>:${esc(f)}</code>`).join(' ')}</div>
-    ${lc.length ? `<h4>Lifecycle (framework-invoked)</h4>${lc.map((c) => `<div class="item" data-reveal="${esc(c.target || '')}"><div class="t"><span class="cat lifecycle">${esc(c.event)}</span>${esc(c.method)}</div><div class="s">via ${esc(c.op.label)} · declared in ${esc(c.declared_in)}${c.if ? ` · if ${esc(c.if)}` : ''}</div></div>`).join('')}` : ''}
-    ${d.skipped && Object.keys(d.skipped).length ? `<h4>Bypassed lifecycle</h4>${Object.entries(d.skipped).map(([i, cbs]) => `<div class="item"><div class="t">${esc(d.ops[i].label)}</div><div class="s">skips: ${esc(cbs.map((c) => `${c.event} ${c.method}`).join(', ') || '(no callbacks declared)')} · no validations</div></div>`).join('')}` : ''}
-    <h4>Uncertainty</h4>
-    <div class="muted">${unk.length} unresolved operation(s)${unk.length ? ': ' : ''}${unk.slice(0, 12).map((o) => `<code>${esc(o.label)}</code>`).join(' ')}</div>
-    <h4>Tests</h4><div id="tests" class="muted">searching…</div>`;
-  $('[data-x]', p).onclick = () => { p.hidden = true; };
-  for (const it of $$('[data-reveal]', p)) it.onclick = () => it.dataset.reveal && revealMethod(it.dataset.reveal, { anchor: id });
-  api('tests', { id, rev: headRev() }).then((ts) => {
-    const el = $('#tests', p);
-    if (el) el.innerHTML = ts.length ? ts.map((t) => `<div class="item"><div class="t">${esc(t.file)}</div><div class="s">lines ${t.lines.join(', ') || '—'}</div></div>`).join('') : 'No tests mention this method.';
-  }).catch(() => {});
+// a column's rail: who reads it, grouped by how; the serializers that send it out
+function columnRail(up) {
+  const d = loaded(up.id);
+  const all = [...up.roots, ...(up.extra || [])];
+  const kinds = ['check', 'query', 'compute', 'read', 'serialize'].filter((k) => all.some((r) => r.label.kind === k));
+  let h = `<div class="r-h"><h2>Who reads it<button class="x" data-a="close" title="Hide">×</button></h2><div class="for">${esc(short(up.id))}</div>`;
+  h += `<div class="r-sum"><b>${all.length} place${all.length === 1 ? '' : 's'}</b> read this column; <b>${d?.column?.writers ?? '?'}</b> write it (cards on the right).${kinds.includes('check') ? ' Readers that <b>check</b> it are the ones a change of meaning (nil vs false, a new value) breaks quietly.' : ''}</div></div>`;
+  for (const k of kinds) {
+    const rs = all.filter((r) => r.label.kind === k);
+    h += `<div class="r-g"><div class="r-gh">${esc(KIND[k])} <span class="why">${rs.length}</span></div>`;
+    for (const r of rs) h += `<div class="r-row" ${up.roots.includes(r) ? `data-a="pin" data-id="${esc(r.id)}"` : ''} title="${esc(r.file || '')}:${r.line || ''}"><span class="t">${esc(short(r.id))}</span><span class="h">:${r.line || ''}</span></div>`;
+    h += '</div>';
+  }
+  h += `<div class="r-note">Found by reading every method's calls, conditions, queries, permitted params and serializers, with receivers typed where possible. SQL in strings and views (templates) are not covered.</div>`;
+  return h;
 }
-
-function renderPRPanel(p) {
-  p.hidden = false;
+function prHTML() {
   const pr = S.pr;
-  const ms = Object.values(pr.methods).filter((d) => d.status !== 'moved').sort((a, b) => b.significance - a.significance);
-  const cc = Object.entries(pr.classChanges);
-  const describe = (c) => {
-    const bits = [c.before && `before: ${fmt(c.before)}`, c.after && `after: ${fmt(c.after)}`, c.label, c.lifecycle, c.validations, c.failure, c.multiplicity,
-      c.added?.length && `+ ${c.added.map((x) => ':' + x).join(' ')}`, c.removed?.length && `− ${c.removed.map((x) => ':' + x).join(' ')}`,
-      c.payload && `payload: ${c.payload.join(', ')}`, c.skippedCallbacks?.length && `skipped callbacks: ${c.skippedCallbacks.map((x) => x.method).join(', ')}`].filter(Boolean);
-    return bits.join(' · ');
-  };
-  p.innerHTML = `<button class="x" data-exit title="Leave review mode">×</button><h3>Change review</h3>
-    <div class="muted"><code>${pr.base.slice(0, 8)}</code> → <code>${pr.head.slice(0, 8)}</code> · ${pr.files.length} files · ${pr.summary.changedMethods} methods with behavioral change · ${pr.summary.affected} unchanged but affected</div>
-    ${cc.map(([cls, ch]) => `<h4>${esc(cls)}</h4>${ch.map((c) => `<div class="item" data-cls="${esc(cls)}" data-target="${esc(c.target || '')}"><div class="t"><span class="cat ${c.cat}">${c.cat}</span>${esc(c.what)}</div><div class="s">${esc(describe(c))}${c.declared_in ? ` · from ${esc(c.declared_in)}` : ''}</div></div>`).join('')}`).join('')}
-    ${ms.map((d) => `<h4>${esc(d.id)} <span class="muted">· ${d.status} · significance ${d.significance}</span></h4>${(d.changes || []).map((c, i) => `<div class="item" data-m="${esc(d.id)}" data-ci="${i}"><div class="t"><span class="cat ${c.cat}">${c.cat}</span>${esc(c.what)}</div><div class="s">${esc(describe(c))}</div></div>`).join('')}`).join('')}
-    ${Object.keys(pr.affected).length ? `<h4>Unchanged but possibly affected</h4>${Object.entries(pr.affected).map(([id, rs]) => `<div class="item" data-m="${esc(id)}"><div class="t"><span class="cat affected">affected</span>${esc(id)}</div><div class="s">${esc(rs.map((r) => `${r.reason} (${r.because})`).join('; '))}</div></div>`).join('')}` : ''}`;
-  $('[data-exit]', p).onclick = exitPR;
-  for (const it of $$('.item[data-m]', p)) it.onclick = async () => {
-    const id = it.dataset.m;
-    const ch = pr.methods[id]?.changes?.[+it.dataset.ci];
-    await revealMethod(id, { focus: true, silent: true });
-    const m = G.methods.get(id); m.bias = Math.max(m.bias, 1);
-    if (ch?.target) await revealMethod(ch.target, { anchor: id, dir: 1, silent: true });
-    if (ch?.movedTo) await revealMethod(ch.movedTo.method, { anchor: id, dir: 1, silent: true });
-    if (ch?.op != null) S.valueHL = { method: id, ops: new Set([ch.op, ...(ch.ops || [])]), src: ch.op };
-    await relayout({ anchor: id });
-    setTimeout(() => fitAll(true, [id, ch?.target, ch?.movedTo?.method].filter((x) => x && G.methods.has(x))), 380);
-  };
-  for (const it of $$('.item[data-cls]', p)) it.onclick = async () => {
-    if (it.dataset.target) await revealMethod(it.dataset.target, { anchor: it.dataset.cls, dir: 0, focus: true });
-  };
-}
-const fmt = (v) => (Array.isArray(v) ? v.join(', ') : String(v));
-
-// ---------------------------------------------------------------- PR mode
-$('#primerbtn').onclick = () => openPrimer();
-$('#prbtn').onclick = async () => {
-  const dlg = $('#prdialog');
-  const cs = await api('commits', { n: 60 });
-  $('#commitlist').innerHTML = cs.map((c) => `<div class="c" data-sha="${c.sha}"><code>${c.short}</code><span>${esc(c.subject)}</span><span class="muted" style="margin-left:auto">${esc(c.date)}</span></div>`).join('');
-  $('#commitlist').onclick = (e) => { const c = e.target.closest('.c'); if (!c) return; $('#baseref').value = `${c.dataset.sha}~1`; $('#headref').value = c.dataset.sha; };
-  dlg.showModal();
-  dlg.onclose = () => { if (dlg.returnValue === 'go' && $('#headref').value) openPR($('#baseref').value || `${$('#headref').value}~1`, $('#headref').value); };
-};
-
-async function openPR(base, head, { keep = false } = {}) {
-  toast('Indexing both revisions and computing the semantic diff…');
-  const diff = await api('diff', { base, head });
-  S.pr = { ...diff, baseRef: base, headRef: head };
-  if (!keep) { G.boxes.clear(); G.methods.clear(); }
-  S.order = 0;
-  $('#prview').hidden = false;
-  // materialize: significant changes, their spawn/moved targets, affected consumers; nothing else
-  const seed = prSeed(diff);
-  S.pr.overflow = seed.overflow;
-  const ranked = seed.methods.map((id) => diff.methods[id]);
-  for (const d of ranked) {
-    await revealMethod(d.id, { silent: true });
-    // follow each change's new/removed execution path one hop, so it lands downstream of its cause
-    for (const c of d.changes || []) {
-      if (c.target && (c.cat === 'async' || c.cat === 'path')) await revealMethod(c.target, { anchor: d.id, dir: 1, silent: true });
-      if (c.movedTo) await revealMethod(c.movedTo.method, { anchor: d.id, dir: 1, silent: true });
+  if (!pr) return '';
+  let h = `<div class="pr-box"><div class="pr-h">Reviewing <code>${esc(pr.sha.slice(0, 9))}</code></div><div class="pr-s">${esc(pr.subject)}</div>`;
+  for (const b of pr.behavior) {
+    const m = b.model.split('::').pop();
+    h += `<div class="pr-sec">What a ${esc(m)} save now does differently</div>`;
+    const evs = [...new Set([...b.added, ...b.removed].map((x) => x.on))];
+    for (const ev of evs) {
+      h += `<div class="pr-ev">When a ${esc(m)} is ${ev === 'create' ? 'created' : ev === 'destroy' ? 'destroyed' : 'updated'}</div>`;
+      for (const x of b.added.filter((x) => x.on === ev)) h += `<div class="pr-row add" ${x.to ? `data-a="go" data-id="${esc(x.to)}"` : ''}>+ ${esc(x.label)} <span class="pr-src">${esc(x.file.split('/').pop())}:${x.line}</span></div>`;
+      for (const x of b.removed.filter((x) => x.on === ev)) h += `<div class="pr-row rem">− ${esc(x.label)} <span class="pr-src">was ${esc(x.file.split('/').pop())}:${x.line}</span></div>`;
+      const ws = b.writers[ev] || [];
+      if (ws.length) h += `<div class="pr-w">${ev === 'create' ? 'Created' : ev === 'destroy' ? 'Destroyed' : 'Updated'} by ${ws.slice(0, 4).map((w) => `<span class="chip" data-a="go" data-id="${esc(w)}">${esc(short(w))}</span>`).join(' ')}${ws.length > 4 ? ` +${ws.length - 4}` : ''}</div>`;
     }
   }
-  for (const [cls, chs] of Object.entries(diff.classChanges)) for (const c of chs) if (c.target) await revealMethod(c.target, { silent: true });
-  for (const id of Object.keys(diff.affected).slice(0, 6)) await revealMethod(id, { anchor: ranked[0]?.id, dir: -1, silent: true });
-  S.focus = ranked[0]?.id || null;
-  await relayout({ fit: true });
-}
-function exitPR() { S.pr = null; $('#prview').hidden = true; $('#panel').hidden = true; relayout(); }
-$('#prview').onclick = (e) => { const v = e.target.dataset.v; if (!v) return; S.view = v; $$('#prview button').forEach((b) => b.classList.toggle('on', b.dataset.v === v)); relayout({ anchor: S.focus }); };
-
-// --------------------------------------------------------------- toolbar etc
-function syncProjectionButtons() { $$('#projection button').forEach((b) => b.classList.toggle('on', b.dataset.p === S.projection)); }
-$('#projection').onclick = async (e) => {
-  const p = e.target.dataset.p; if (!p) return;
-  S.projection = p; syncProjectionButtons();
-  if (p === 'state') { // reveal tables touched by visible methods
-    for (const id of G.methods.keys()) for (const o of mData(id)?.ops || []) if ((o.k === 'WRITE') && o.table) await revealBox('table', `table:${o.table}`, { anchor: id });
+  if (pr.breaks?.length) {
+    h += `<div class="pr-sec">Could break</div>`;
+    for (const b of pr.breaks) {
+      h += `<div class="pr-brk"><div class="pr-bt"><span class="pr-bk">${esc({ nil: 'return value', signature: 'parameters', 'job-args': 'queued jobs', column: 'column', table: 'table' }[b.kind] || b.kind)}</span> <span class="chip" data-a="go" data-id="${esc(b.id)}">${esc(short(b.id))}</span> ${esc(b.text)}</div>`;
+      for (const x of b.sites || []) h += `<div class="pr-row" data-a="go" data-id="${esc(x.from)}" title="${esc(x.text)}">${esc(short(x.from))}${x.tests ? ' <span class="pr-mod">tests for nil</span>' : ''} <span class="pr-src">${esc((x.file || '').split('/').pop())}:${x.line}</span><div class="pr-code">${esc(x.text.slice(0, 90))}</div></div>`;
+      if (!b.sites?.length && b.siteNote) h += `<div class="pr-w">No ${esc(b.siteNote)} found.</div>`;
+      h += '</div>';
+    }
   }
-  relayout({ anchor: S.focus });
-};
-// click a folder name to collapse or expand it, like a file tree
-lanesEl.addEventListener('pointerdown', (ev) => {
-  const t = ev.target.closest('[data-fold]');
-  if (!t || S.lens !== 'folders') return;
-  ev.stopPropagation(); ev.preventDefault();
-  S.folded ||= new Set();
-  const p = t.dataset.fold;
-  if (S.folded.has(p)) S.folded.delete(p); else S.folded.add(p);
-  relayout({ anchor: S.focus });
+  if (pr.effectsDiff?.length) {
+    h += `<div class="pr-sec">What it now causes, and no longer causes</div>`;
+    for (const e of pr.effectsDiff) {
+      h += `<div class="pr-ev"><span class="chip" data-a="go" data-id="${esc(e.id)}">${esc(short(e.id))}</span></div>`;
+      for (const x of e.added) h += `<div class="pr-row add">+ ${esc(x.label)}${x.later ? ' (later)' : ''} <span class="pr-src">${esc(short(x.via))}:${x.line}</span></div>`;
+      for (const x of e.removed) h += `<div class="pr-row rem">− ${esc(x.label)} <span class="pr-src">was ${esc(short(x.via))}:${x.line}</span></div>`;
+    }
+  }
+  if (pr.changed.length || pr.removed.length) {
+    h += `<div class="pr-sec">Methods it touches</div>`;
+    for (const c of pr.changed) h += `<div class="pr-row ${S.focus === c.id ? 'on' : ''}" data-a="go" data-id="${esc(c.id)}">${c.added ? '<span class="pr-new">new</span>' : '<span class="pr-mod">changed</span>'} ${esc(short(c.id))}</div>`;
+    for (const c of pr.removed) h += `<div class="pr-row rem">removed ${esc(short(c.id))}</div>`;
+  }
+  return h + '</div>';
+}
+rail.addEventListener('click', (e) => {
+  const g = e.target.closest('[data-a="go"]');
+  if (g) { focusOn(g.dataset.id); return; }
+  const t = e.target.closest('[data-a]');
+  if (!t) return;
+  if (t.dataset.a === 'close') { S.railOpen = false; renderRail(); return; }
+  if (t.dataset.a === 'tab') { S.railTab = t.dataset.t; renderRail(); return; }
+  if (t.dataset.a === 'fxmore') { (S.fxAll ||= new Set()).add(t.dataset.k); renderRail(); return; }
+  if (t.dataset.a === 'col') { focusOn(t.dataset.id); return; }
+  if (t.dataset.a === 'fx') { remember(); openPath(S.fxRows[+t.dataset.i]); return; }
+  if (t.dataset.a === 'weak') { (S.showWeak ||= new Set()).add(t.dataset.k); renderRail(); return; }
+  remember();
+  if (t.dataset.a === 'pin') {
+    const id = t.dataset.id;
+    if (S.pinned.has(id)) S.pinned.delete(id);
+    else { S.pinned.add(id); const r = rootOf(id); const p = [...r.path].reverse(); for (let i = 1; i < p.length - 1; i++) S.upOpen.add('u:' + p.slice(1, i + 1).join('>')); }
+  }
+  if (t.dataset.a === 'kind') { const k = t.dataset.k; S.kindsOff.has(k) ? S.kindsOff.delete(k) : S.kindsOff.add(k); S._trie = null; }
+  render().then(() => { if (t.dataset.a === 'pin' && S.pinned.has(t.dataset.id)) { const r0 = rootOf(t.dataset.id); const rk = 'u:' + [...r0.path].reverse().slice(1).join('>'); const p = S.placed.get(rk); if (p) { const r = stage.getBoundingClientRect(); S.cam.x = 60 - p.x * S.cam.k; S.cam.y = r.height * 0.4 - p.y * S.cam.k; applyCam(); } flash([rk]); } });
 });
-$('#orient').onclick = () => { S.orient = isVertical() ? 'h' : 'v'; syncOrient(); relayout({ anchor: S.focus }); };
-document.addEventListener('keydown', (e) => { if ((e.key === 'o' || e.key === 'O') && !e.target.closest('input,select,textarea')) $('#orient').click(); });
-$('#lens').innerHTML = Object.entries(LENSES).map(([k, v]) => `<option value="${k}">Group: ${v.label}</option>`).join('');
-const savedTheme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-document.documentElement.dataset.theme = savedTheme;
-$('#theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('theme', t); };
-async function ensureDomains() {
-  if (S.lens !== 'domain' || S.domainsRepo === S.repo) return;
-  S.domains = await fetch(`/api/domains?repo=${encodeURIComponent(S.repo)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  if (!S.domains) { toast('Domain grouping needs a server restart (node server/server.js)'); S.domains = { of: {} }; }
-  S.domainsRepo = S.repo;
-}
-$('#lens').onchange = async () => {
-  S.lens = $('#lens').value; syncOrient();
-  await ensureDomains();
-  if (S.lens === 'transaction') { // bring in after-commit callbacks so that region has its members
-    const R = txnRoles(); let n = 0;
-    for (const [id, r] of R) if (r.k === 'commit' && !G.methods.has(id) && n++ < 4) await revealMethod(id, { anchor: S.focus, dir: 1, silent: true });
-  }
-  relayout({ anchor: S.focus });
-};
-$('#explode').onclick = () => {
-  S.explode = !S.explode;
-  $('#explode').classList.toggle('on', S.explode);
-  const f = S.focus && nodeRect(S.focus);
-  S.explodeCenter = f ? { x: f.x + f.w / 2, y: f.y + f.h / 2 } : { x: 0, y: 0 };
-  if (f && S.explode) { // bring the focus to the middle so its plate is in view
-    const vw = stage.clientWidth - ($('#panel').hidden ? 0 : 380), vh = stage.clientHeight;
-    S.cam.z = Math.min(S.cam.z, 0.9);
-    S.cam.x = vw / 2 - (f.x + f.w / 2) * S.cam.z; S.cam.y = vh * 0.38 - (f.y + f.h / 2) * S.cam.z;
-  }
-  world.classList.add('anim'); applyCamera(); renderExplode();
-  setTimeout(() => world.classList.remove('anim'), 400);
-};
-$('#fit').onclick = () => fitAll();
-// Detail (Auto/Manual + level) and Scope (Uniform/Focus): independent of the camera
-function setDetail(mode, level) {
-  S.detail = mode; S.rescale = true;
-  if (level != null) S.fid = level;
-  syncDetailBar();
-  relayoutAt(lastPointer);
-}
-function setScope(scope) { S.scope = scope; S.rescale = true; syncDetailBar(); relayoutAt(lastPointer); }
-function syncDetailBar() {
-  const bar = $('#detailbar');
-  if (!bar) return;
-  bar.querySelector('[data-mode="auto"]').classList.toggle('on', S.detail === 'auto');
-  bar.querySelector('[data-mode="manual"]').classList.toggle('on', S.detail === 'manual');
-  bar.querySelector('.lvl').textContent = S.detail === 'manual' ? FID[S.fid] : 'by space';
-  bar.querySelector('[data-scope="uniform"]').classList.toggle('on', S.scope === 'uniform');
-  bar.querySelector('[data-scope="focus"]').classList.toggle('on', S.scope === 'focus');
-}
-$('#detailbar')?.addEventListener('click', (e) => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  if (b.dataset.mode) setDetail(b.dataset.mode);
-  else if (b.dataset.step) setDetail('manual', Math.max(0, Math.min(5, (S.detail === 'manual' ? S.fid : 2) + +b.dataset.step)));
-  else if (b.dataset.scope) setScope(b.dataset.scope);
+
+// ---------------------------------------------------------------- search
+const box = $('#fsearch'), res = $('#fresults');
+let sel = 0, rows = [];
+box.addEventListener('input', async () => {
+  const q = box.value.trim();
+  if (!q) { res.hidden = true; return; }
+  const [ms, es, us] = await Promise.all([api('search', { q }), api('flow/entries', { q }), api('flow/ui', { q }).catch(() => [])]);
+  if (box.value.trim() !== q) return; // a newer keystroke owns the list
+  const uiRows = us.filter((u) => u.id).slice(0, 5).map((u) => ({ ...u, type: 'ui' }));
+  rows = [...uiRows, ...es.slice(0, 6).map((e) => ({ ...e, type: 'entry' })), ...ms.filter((r) => r.type === 'method').slice(0, 10)];
+  sel = 0;
+  res.innerHTML = rows.map((r, i) => r.type === 'ui'
+    ? `<div class="res ${i === sel ? 'sel' : ''}" data-i="${i}"><span class="ty">on screen</span><span class="nm" style="font-family:var(--sans)">“${esc(r.label)}” <span style="color:var(--ink-3)">→ ${esc(r.request)}</span></span><span style="color:var(--ink-3);font-size:11px">${esc(r.shownIn.split('/').pop())}</span></div>`
+    : r.type === 'entry'
+    ? `<div class="res ${i === sel ? 'sel' : ''}" data-i="${i}"><span class="ty">${esc(r.kind)}</span><span class="nm" style="font-family:var(--sans)">${esc(r.text)}</span><span style="color:var(--ink-3);font-size:11px">${esc(short(r.id))}</span></div>`
+    : `<div class="res ${i === sel ? 'sel' : ''}" data-i="${i}"><span class="ty">method</span><span class="nm">${esc(short(r.id))}</span><span style="color:var(--ink-3);font-size:11px">${esc(r.file || '')}</span></div>`).join('');
+  res.hidden = !rows.length;
 });
-$('#clear').onclick = () => { G.boxes.clear(); G.methods.clear(); S.focus = null; S.valueHL = null; S.trace = null; relayout(); };
-window.addEventListener('keydown', (e) => {
-  if (e.target.closest('input, dialog')) return;
-  const m = S.focus && G.methods.get(S.focus);
-  if (e.key === '/') { e.preventDefault(); sInput.focus(); sInput.select(); }
-  else if (e.key === 'f') fitAll();
-  else if (e.key === 'Escape') { S.focus = null; S.valueHL = null; S.selPort = null; S.trace = null; closePopover(); relayout(); }
-  else if ((e.key === ']' || e.key === '[') && m && !e.shiftKey) { m.fix = Math.max(0, Math.min(5, (m.fix ?? m.fid ?? 2) + (e.key === ']' ? 1 : -1))); S.rescale = true; relayout({ anchor: m.id }); }
-  else if (e.key === ']' || e.key === '[' || e.key === '}' || e.key === '{') { setDetail('manual', Math.max(0, Math.min(5, S.fid + (e.key === ']' || e.key === '}' ? 1 : -1)))); }
-  else if (e.key === 'a') setDetail(S.detail === 'auto' ? 'manual' : 'auto');
-  else if (e.key === 's') setScope(S.scope === 'focus' ? 'uniform' : 'focus');
-  else if (e.key === 'i' && m) inspect(m.id);
-  else if (e.key === 'Enter' && m && !panesOpen()) openPanes([m.id]);
-  else if (e.key === 'p' && m) { m.pinned = m.fix == null; m.fix = m.pinned ? m.fid : null; S.rescale = true; relayout({ anchor: m.id }); }
-  else if (e.key === 'z' && S.focus) fitAll(true, [S.focus]);
-  else if ((e.key === 'Backspace' || e.key === 'Delete') && S.focus) { removeNode(S.focus); relayout(); }
+box.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length; [...res.children].forEach((c, i) => c.classList.toggle('sel', i === sel)); e.preventDefault(); }
+  if (e.key === 'Enter' && rows[sel]) { res.hidden = true; box.value = ''; box.blur(); pick(rows[sel]); }
 });
-window.addEventListener('resize', () => onCamera());
+res.addEventListener('click', (e) => { const r = e.target.closest('.res'); if (!r) return; res.hidden = true; box.value = ''; pick(rows[+r.dataset.i]); });
+function pick(r) { S.railOpen = true; S.fromUI = r.type === 'ui' ? r : null; focusOn(r.id); }
 
-$('#legend').remove();
-initPanes({ stage, api, repo: () => S.repo, onChange: () => writeHashSoon() });
-
-// --------------------------------------------------------------- URL state
-// #repo=shop&open=CheckoutService&pr=HEAD~2..HEAD~1&view=diff&focus=..&z=..
-function writeHash() {
-  const h = new URLSearchParams();
-  h.set('repo', S.repo);
-  if (S.pr) { h.set('pr', `${S.pr.baseRef}..${S.pr.headRef}`); h.set('view', S.view); }
-  h.set('nodes', [...G.methods.keys()].join(','));
-  const tb = [...G.boxes.values()].filter((b) => b.kind !== 'class').map((b) => b.id);
-  if (tb.length) h.set('boxes', tb.join(','));
-  if (S.focus) h.set('focus', S.focus);
-  h.set('proj', S.projection);
-  if (S.lens !== 'folders') h.set('lens', S.lens);
-  if (S.orient) h.set('orient', S.orient);
-  if (S.detail !== 'auto') h.set('detail', `${S.detail}:${S.fid}`);
-  if (S.scope !== 'uniform') h.set('scope', S.scope);
-  if (panesOpen()) h.set('pane', paneIds().join(','));
-  h.set('cam', `${Math.round(S.cam.x)},${Math.round(S.cam.y)},${S.cam.z.toFixed(3)}`);
-  history.replaceState(null, '', `#${h}`);
+// ---------------------------------------------------------------- file tree
+// Folders → files → methods, like any editor's explorer. Click a method to put it in the
+// middle; files and folders that hold a card on the canvas are marked.
+const T = { files: [], open: new Set(), methods: new Map(), cur: null };
+const tlist = $('#tlist');
+async function loadTree() {
+  T.files = (await api('tree')).files || [];
+  // open the first level, and the app/ folder if there is one, so there is something to click
+  for (const f of T.files) T.open.add(f.split('/')[0]);
+  renderTree();
 }
-let hashT; function writeHashSoon() { clearTimeout(hashT); hashT = setTimeout(writeHash, 300); }
-
-async function boot() {
-  const repos = await (await fetch('/api/repos')).json();
-  const h = new URLSearchParams(location.hash.slice(1));
-  S.repo = h.get('repo') || repos[0]?.name;
-  $('#repo').innerHTML = repos.map((r) => `<option ${r.name === S.repo ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
-  $('#repo').onchange = () => { location.hash = `repo=${$('#repo').value}`; location.reload(); };
-  const info = await api('index', { rev: S.head });
-  S.dirs = info.dirs;
-  $('#suggest').innerHTML = `<div class="muted">${esc(S.repo)} · ${info.stats.files} files · ${info.stats.entities} classes/modules · ${info.stats.methods} methods · ${info.stats.ops} IR ops · ${info.tables} tables (indexed in ${info.stats.ms} ms)</div>`;
-  if (h.get('proj')) { S.projection = h.get('proj'); syncProjectionButtons(); }
-  if (h.get('detail')) { const [mo, lv] = h.get('detail').split(':'); S.detail = mo === 'manual' ? 'manual' : 'auto'; if (lv) S.fid = +lv; }
-  if (h.get('scope')) S.scope = h.get('scope') === 'focus' ? 'focus' : 'uniform';
-  syncDetailBar();
-  if (h.get('orient')) S.orient = h.get('orient');
-  if (h.get('lens')) { S.lens = h.get('lens'); $('#lens').value = S.lens; await ensureDomains(); }
-  syncOrient();
-  if (h.get('pr')) {
-    const [b, hd] = h.get('pr').split('..');
-    S.view = h.get('view') || 'diff';
-    $$('#prview button').forEach((x) => x.classList.toggle('on', x.dataset.v === S.view));
-    await openPR(b, hd);
+function treeNodes() {
+  const root = { dirs: new Map(), files: [] };
+  for (const f of T.files) {
+    const parts = f.split('/'); let n = root;
+    for (let i = 0; i < parts.length - 1; i++) { const p = parts.slice(0, i + 1).join('/'); if (!n.dirs.has(p)) n.dirs.set(p, { name: parts[i], dirs: new Map(), files: [] }); n = n.dirs.get(p); }
+    n.files.push(f);
   }
-  if (h.get('nodes')) {
-    for (const id of h.get('nodes').split(',').filter(Boolean)) await revealMethod(id, { silent: true });
-    for (const id of (h.get('boxes') || '').split(',').filter(Boolean)) await revealBox(id.startsWith('table:') ? 'table' : 'external', id);
-  }
-  if (h.get('open')) {
-    const o = h.get('open');
-    if (/[#.]/.test(o.replace(/::/g, ''))) await openMethod(o); else await openClass(o);
-  }
-  if (h.get('focus')) S.focus = h.get('focus');
-  if (h.get('theme')) document.documentElement.dataset.theme = h.get('theme');
-  if (h.get('explode')) setTimeout(() => $('#explode').click(), 500);
-  if (h.get('cam')) { const [x, y, z] = h.get('cam').split(',').map(Number); S.cam = { x, y, z }; }
-  await relayout({ fit: !h.get('cam') && G.boxes.size > 0 });
-  if (h.get('pane')) openPanes(h.get('pane').split(',').filter(Boolean));
-  if (h.get('follow')) { const [mid, p] = h.get('follow').split('|'); followValue(mid, p); }
-  if (h.get('consumers')) { const [mid, f] = h.get('consumers').split('|'); await revealConsumers(mid, f, document.body); }
-  loadPrimer(false);
-  window.__ready = true;
+  return root;
 }
-boot().catch((e) => { console.error(e); toast(String(e.message || e)); });
-window.app = { traceFrom, S, G, fitAll, relayout, revealMethod, followValue, revealConsumers, zoomAt, onCamera, openClass, openMethod, openModel, revealWrite, revealBox, levelFor: (id) => levelFor(G.methods.get(id)), scheduleFidelity, setDetail, setScope, inspect, nodeRect: (id) => nodeRect(id), act: (el) => el.click() }; // automation / debugging
+const onCanvasFiles = () => new Set([...cardsEl.querySelectorAll('.fc[data-id]')].map((c) => loaded(c.dataset.id)?.file).filter(Boolean));
+const onCanvasIds = () => new Set([...cardsEl.querySelectorAll('.fc[data-id]')].map((c) => c.dataset.id));
+function renderTree() {
+  if (EMBED) return;
+  const files = onCanvasFiles(), ids = onCanvasIds();
+  const curFile = loaded(S.focus)?.file;
+  let h = '';
+  const row = (depth, cls, tw, label, attrs, title = '') => `<div class="tn ${cls}" style="padding-left:${8 + depth * 12}px" ${attrs} title="${esc(title)}"><span class="tw">${tw}</span><span class="tl">${label}</span></div>`;
+  const walk = (n, depth) => {
+    // a folder with exactly one subfolder and no files collapses into one row (app/models/concerns)
+    for (const [p, d0] of n.dirs) {
+      let d = d0, path = p, name = d.name;
+      while (!d.files.length && d.dirs.size === 1) { const [[p2, d2]] = d.dirs; path = p2; name += '/' + d2.name; d = d2; }
+      const op = T.open.has(path);
+      const has = [...files].some((f) => f.startsWith(path + '/'));
+      h += row(depth, `dir ${has ? 'on' : ''}`, op ? '▾' : '▸', esc(name), `data-dir="${esc(path)}"`);
+      if (op) walk(d, depth + 1);
+    }
+    for (const f of n.files) {
+      const op = T.open.has(f);
+      h += row(depth, `file ${files.has(f) ? 'on' : ''} ${f === curFile ? 'cur' : ''}`, op ? '▾' : '▸', esc(f.split('/').pop()), `data-file="${esc(f)}"`, f);
+      if (op) {
+        const ms = T.methods.get(f);
+        if (!ms) h += row(depth + 1, 'meth', '', '…', '');
+        else {
+          // methods under their class; the class row only when the file holds more than one
+          const owners = [...new Set(ms.map(ownerOf))];
+          for (const o of owners) {
+            const d2 = owners.length > 1 ? depth + 2 : depth + 1;
+            if (owners.length > 1) h += row(depth + 1, 'tcls', '', esc(o.split('::').pop()), '', o);
+            for (const m of ms.filter((x) => ownerOf(x) === o)) h += row(d2, `meth ${ids.has(m) ? 'on' : ''} ${m === S.focus ? 'cur' : ''}`, '', esc(m.slice(o.length)), `data-m="${esc(m)}"`, m);
+          }
+        }
+      }
+    }
+  };
+  walk(treeNodes(), 0);
+  tlist.innerHTML = h;
+}
+async function openFile(f) {
+  T.open.add(f);
+  if (!T.methods.has(f)) { T.methods.set(f, null); renderTree(); const d = await api('file', { path: f }); T.methods.set(f, d.methods || []); }
+  renderTree();
+}
+function revealInTree(id) {
+  const f = loaded(id)?.file;
+  if (!f) return;
+  const parts = f.split('/');
+  for (let i = 1; i < parts.length; i++) T.open.add(parts.slice(0, i).join('/'));
+  openFile(f).then(() => tlist.querySelector('.tn.cur')?.scrollIntoView({ block: 'nearest' }));
+}
+tlist.addEventListener('click', (e) => {
+  const t = e.target.closest('.tn'); if (!t) return;
+  if (t.dataset.dir) { const p = t.dataset.dir; T.open.has(p) ? T.open.delete(p) : T.open.add(p); renderTree(); }
+  else if (t.dataset.file) { const f = t.dataset.file; if (T.open.has(f)) { T.open.delete(f); renderTree(); } else openFile(f); }
+  else if (t.dataset.m) { S.railOpen = true; focusOn(t.dataset.m); }
+});
+// repo picker
+(async () => {
+  const sel = $('#frepo'); if (!sel) return;
+  const rs = await fetch('/api/repos').then((r) => r.json());
+  sel.innerHTML = rs.map((r) => `<option ${r.name === S.repo ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
+  sel.addEventListener('change', () => { location.href = `?repo=${encodeURIComponent(sel.value)}`; });
+})();
+loadTree();
+
+window.app = { S, render, focusOn, centerOn, back, applyCam, fit, reveal, openSplit, closeSplit, syncShared };
+(async () => {
+  if (qs.get('pr')) {
+    S.pr = await fetch(`/api/flow/pr?repo=${S.repo}&sha=${encodeURIComponent(qs.get('pr'))}`).then((r) => r.json());
+    S.rev = S.pr.sha;
+    S.prChanged = new Set(S.pr.changed.map((c) => c.id));
+  }
+  const start = qs.get('m') || S.pr?.changed[0]?.id;
+  if (start) focusOn(start, { keep: true }); else $('#fempty').hidden = false;
+})();

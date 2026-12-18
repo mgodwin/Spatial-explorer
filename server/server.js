@@ -6,15 +6,9 @@ import { columnReaders, columnUses, effects, gaps } from './flow.js';
 import { flowNode, upstream, docComment, entries, prSummary } from './flow.js';
 import { buildStory, registeredAs } from './story.js';
 import { purpose } from './purpose.js';
-import { meaning } from './meaning.js';
-import { annotate } from './annotate.js';
-import { primer } from './primer.js';
-import { explain } from './explain.js';
 import { inferArgTypes } from './argtypes.js';
 import { traceValue } from './trace.js';
-import { computeDomains } from './domains.js';
-import { entryPoints } from './entry.js';
-import { buildPane, relabel, why } from './pane.js';
+import { buildPane, why } from './pane.js';
 import { indexerFor } from './indexers.js';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -329,17 +323,9 @@ async function handle(req, res) {
       const idx = await getIndex(repo, rev);
       return json(res, idx.search(q.q || ''));
     }
-    case '/api/entity': {
-      const idx = await getIndex(repo, rev);
-      return json(res, idx.entity(q.id));
-    }
     case '/api/method': {
       const idx = await getIndex(repo, rev);
       return json(res, idx.methodFull(q.id));
-    }
-    case '/api/methods': { // batch contracts
-      const idx = await getIndex(repo, rev);
-      return json(res, (q.ids || '').split(',').filter(Boolean).map((id) => idx.methodFull(id)));
     }
     case '/api/tree': { // every indexed file, for the file tree
       const idx = await getIndex(repo, rev);
@@ -350,39 +336,6 @@ async function handle(req, res) {
       const ents = idx.data.entities.filter((e) => e.files.includes(q.path)).map((e) => e.id);
       const meths = idx.data.methods.filter((m) => m.file === q.path).map((m) => m.id);
       return json(res, { path: q.path, entities: ents, methods: meths });
-    }
-    case '/api/table': {
-      const idx = await getIndex(repo, rev);
-      const t = q.name;
-      const models = idx.data.entities.filter((e) => e.table === t).map((e) => e.id);
-      const writers = [], readers = [];
-      for (const m of idx.data.methods) for (const o of m.ops) {
-        if (o.table !== t) continue;
-        (o.k === 'WRITE' ? writers : readers).push({ from: m.id, op: o.i, label: o.label, attrs: o.attrs });
-      }
-      return json(res, { name: t, columns: idx.data.tables[t] || [], models, writers, readers });
-    }
-    case '/api/entrypoints': {
-      const idx = await getIndex(repo, rev);
-      return json(res, entryPoints(idx, q.id));
-    }
-    case '/api/meaning': {
-      const idx = await getIndex(repo, rev);
-      return json(res, meaning(idx, REPOS[repo], q.id));
-    }
-    case '/api/primer': {
-      const idx = await getIndex(repo, rev);
-      return json(res, await primer(idx, repo, REPOS[repo], { generate: q.mode === 'generate' }));
-    }
-    case '/api/annotate': {
-      const idx = await getIndex(repo, rev);
-      return json(res, await annotate(idx, repo, REPOS[repo], q.id, { generate: q.mode === 'generate' }));
-    }
-    case '/api/pane': {
-      const idx = await getIndex(repo, rev);
-      const pane = buildPane(idx, q.id);
-      if (!pane) return json(res, { error: 'unknown method' });
-      return json(res, { ...pane, labels: await relabel(idx, repo, REPOS[repo], q.id, { generate: q.mode === 'generate' }) });
     }
     case '/api/flow/node': {
       const idx = await getIndex(repo, rev);
@@ -420,32 +373,9 @@ async function handle(req, res) {
       const idx = await getIndex(repo, rev);
       return json(res, await why(idx, repo, REPOS[repo], q.id, q.row, { generate: q.mode !== 'cached', rev: idx.sha }));
     }
-    case '/api/explain': {
-      const idx = await getIndex(repo, rev);
-      return json(res, await explain(idx, repo, REPOS[repo], meaning(idx, REPOS[repo], q.id), { generate: q.mode !== 'cached' }));
-    }
-    case '/api/domains': {
-      const idx = await getIndex(repo, rev);
-      idx._domains ||= computeDomains(idx);
-      return json(res, idx._domains);
-    }
     case '/api/trace': {
       const idx = await getIndex(repo, rev);
       return json(res, traceValue(idx, { method: q.id, param: q.param, field: q.field }));
-    }
-    case '/api/consumers': {
-      // Who consumes field `field` of the value returned by method `id`?
-      const idx = await getIndex(repo, rev);
-      const out = [];
-      for (const c of idx.callers.get(q.id) || []) {
-        const m = idx.methods.get(c.from);
-        if (!m) continue;
-        const op = m.ops[c.op];
-        const vars = new Set(op?.defs || []);
-        const uses = m.field_uses.filter((u) => vars.has(u.var) && (!q.field || u.field === q.field));
-        if (!q.field || uses.length) out.push({ from: c.from, op: c.op, uses });
-      }
-      return json(res, out);
     }
     case '/api/flow/save': {
       // the editor card: write one file in the working tree, then drop the working-tree
