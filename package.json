@@ -11,6 +11,7 @@
     "puppeteer-core": "^23.11.1"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.22.0"
+    "@anthropic-ai/sdk": "^1.22.0",
+    "typescript": "^5.9.3"
   }
 }
