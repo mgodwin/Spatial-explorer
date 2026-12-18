@@ -69,6 +69,7 @@ function readHead(file, n) { try { return fs.readFileSync(file, 'utf8').split('\
 function findTest(repoRoot, owner) {
   const base = owner.split('::').pop().replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
   for (const dir of ['spec', 'test']) {
+    if (!fs.existsSync(path.join(repoRoot, dir))) continue;
     try {
       const out = execFileSync('find', [path.join(repoRoot, dir), '-name', `${base}_spec.rb`, '-o', '-name', `${base}_test.rb`], { encoding: 'utf8', timeout: 3000 }).trim().split('\n').filter(Boolean);
       if (out[0]) return path.relative(repoRoot, out[0]);

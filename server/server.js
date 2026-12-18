@@ -15,6 +15,7 @@ import { traceValue } from './trace.js';
 import { computeDomains } from './domains.js';
 import { entryPoints } from './entry.js';
 import { buildPane, relabel, why } from './pane.js';
+import { indexerFor } from './indexers.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,6 +33,10 @@ const WEB = path.join(ROOT, 'web');
 const CACHE = path.join(ROOT, '.cache');
 fs.mkdirSync(CACHE, { recursive: true });
 
+const LANGS = {}; // repo -> language, when repos.json pins it (otherwise detected)
+const FRONTENDS = new Map();
+const frontend = (repo) => { if (!FRONTENDS.has(repo)) FRONTENDS.set(repo, indexerFor(REPOS[repo], LANGS[repo])); return FRONTENDS.get(repo); };
+
 // repos: name -> absolute path. Configure with REPOS="name=/path,name2=/path2" or repos.json
 function loadRepos() {
   const repos = {};
@@ -42,7 +47,7 @@ function loadRepos() {
     repos[k] = path.resolve(v);
   }
   for (const [k, v] of Object.entries(repos)) {
-    repos[k] = path.resolve(ROOT, v);
+    if (v && typeof v === 'object') { if (v.lang) LANGS[k] = v.lang; repos[k] = path.resolve(ROOT, v.path); } else repos[k] = path.resolve(ROOT, v);
     if (!fs.existsSync(repos[k])) { console.warn(`skipping repo ${k}: ${repos[k]} not found`); delete repos[k]; }
   }
   if (!Object.keys(repos).length) console.warn('no repos found: edit repos.json (see README)');
@@ -86,7 +91,8 @@ async function getIndex(repo, rev) {
 async function buildIndex(repo, sha) {
   const cacheFile = path.join(CACHE, `${repo}-${sha}.json`);
   let raw;
-  const indexer = path.join(ROOT, 'indexer', 'index.rb');
+  const fe = frontend(repo);
+  const indexer = fe.stamp;
   let wtKey = null;
   if (sha === 'WORKTREE') { // cache the working tree by HEAD + status digest
     const head = (await git(repo, 'rev-parse', 'HEAD').catch(() => 'nohead')).trim();
@@ -97,11 +103,9 @@ async function buildIndex(repo, sha) {
   const stale = !fs.existsSync(file) || fs.statSync(file).mtimeMs < fs.statSync(indexer).mtimeMs || (wtKey && /\S/.test(await git(repo, 'status', '--porcelain').catch(() => '')));
   if (!stale) raw = fs.readFileSync(file, 'utf8');
   else {
-    const args = [indexer, REPOS[repo]];
-    if (sha !== 'WORKTREE') args.push(sha);
     const t0 = Date.now();
-    ({ stdout: raw } = await run('ruby', args, { maxBuffer: 1 << 30 }));
-    console.log(`indexed ${repo}@${sha.slice(0, 8)} in ${Date.now() - t0}ms`);
+    ({ stdout: raw } = await fe.run(REPOS[repo], sha !== 'WORKTREE' ? sha : null));
+    console.log(`indexed ${repo}@${sha.slice(0, 8)} (${fe.lang}) in ${Date.now() - t0}ms`);
     fs.writeFileSync(file, raw);
   }
   return new Idx(repo, sha, JSON.parse(raw));
@@ -127,7 +131,7 @@ class Idx {
       for (const a of [e.id, ...this.ancestors(e.id)]) {
         const ae = this.entities.get(a);
         for (const cb of ae.rails.callbacks) {
-          const mid = this.findMethod(e.id, cb.method, false);
+          const mid = cb.target || this.findMethod(e.id, cb.method, false);
           cbs.push({ ...cb, owner: a, target: mid, declared_in: a });
         }
         for (const v of ae.rails.validations) {
@@ -473,7 +477,7 @@ async function handle(req, res) {
       const needles = [e.name, m?.name].filter(Boolean);
       const out = [];
       for (const t of idx.data.tests) {
-        if (!/_(spec|test)\.rb$/.test(t)) continue;
+        if (!/(_(spec|test)\.rb|(^|\/)test_[^/]*\.py|_tests?\.py|\.(test|spec)\.[jt]sx?|_test\.go)$/.test(t)) continue;
         let txt;
         try { txt = fs.readFileSync(path.join(REPOS[repo], t), 'utf8'); } catch { continue; }
         if (!txt.includes(needles[0])) continue;
