@@ -334,8 +334,10 @@ async function handle(req, res) {
     case '/api/file': {
       const idx = await getIndex(repo, rev);
       const ents = idx.data.entities.filter((e) => e.files.includes(q.path)).map((e) => e.id);
-      const meths = idx.data.methods.filter((m) => m.file === q.path).map((m) => m.id);
-      return json(res, { path: q.path, entities: ents, methods: meths });
+      const ms = idx.data.methods.filter((m) => m.file === q.path);
+      // defs: where each method starts and ends, so the file editor can say which method the caret is in
+      const defs = ms.filter((m) => m.loc).map((m) => ({ id: m.id, from: m.loc[0], to: m.loc[2] })).sort((a, b) => a.from - b.from);
+      return json(res, { path: q.path, entities: ents, methods: ms.map((m) => m.id), defs });
     }
     case '/api/flow/node': {
       const idx = await getIndex(repo, rev);
@@ -386,7 +388,7 @@ async function handle(req, res) {
       const { file, text } = JSON.parse(body);
       const root = path.resolve(REPOS[repo]);
       const abs = path.resolve(root, file);
-      if (!abs.startsWith(root + path.sep) || !/\.rb$/.test(abs) || !fs.existsSync(abs)) return json(res, { error: 'can only edit existing .rb files in the repo' });
+      if (!abs.startsWith(root + path.sep) || !/\.(rb|py|go|ts|tsx|js|jsx|mjs)$/.test(abs) || !fs.existsSync(abs)) return json(res, { error: 'can only edit existing source files in the repo' });
       fs.writeFileSync(abs, text);
       wtSeen[repo] = { at: Date.now(), sig: null }; // our own write: don't count it as an outside edit
       for (const k of [...indexes.keys()]) if (k === `${repo}@WORKTREE`) indexes.delete(k);

@@ -57,7 +57,7 @@ async function source(file) {
 const srcNow = (f) => { const s = S.src.get(f); return Array.isArray(s) ? s : null; };
 
 // ---------------------------------------------------------------- history (Esc)
-const snap = () => JSON.stringify({ focus: S.focus, open: [...S.open].map(([k, v]) => [k, [...v]]), level: [...S.level], pinned: [...S.pinned], upOpen: [...S.upOpen], upAll: [...S.upAll] });
+const snap = () => JSON.stringify({ file: S.file, focus: S.focus, open: [...S.open].map(([k, v]) => [k, [...v]]), level: [...S.level], pinned: [...S.pinned], upOpen: [...S.upOpen], upAll: [...S.upAll] });
 function remember() { S.hist.push(snap()); if (S.hist.length > 80) S.hist.shift(); }
 async function back() {
   const s = S.hist.pop();
@@ -67,14 +67,15 @@ async function back() {
   S.open = new Map(o.open.map(([k, v]) => [k, new Set(v)]));
   S.level = new Map(o.level);
   S.pinned = new Set(o.pinned); S.upOpen = new Set(o.upOpen || []); S.upAll = new Set(o.upAll || []);
-  if (refocus) { S.focus = o.focus; S.up = await api('flow/up', { id: S.focus }); history.replaceState(null, '', `?repo=${S.repo}&m=${encodeURIComponent(S.focus)}`); }
+  if (!o.focus && o.file) { S.focus = null; S.up = null; return openFileCard(o.file, { keep: true }); }
+  if (refocus) { S.focus = o.focus; S.file = null; S.up = await api('flow/up', { id: S.focus }); history.replaceState(null, '', `?repo=${S.repo}&m=${encodeURIComponent(S.focus)}`); }
   await render();
 }
 
 // ---------------------------------------------------------------- focus
 async function focusOn(id, { keep = false } = {}) {
-  if (S.focus && !keep) remember();
-  S.focus = id;
+  if ((S.focus || S.file) && !keep) remember();
+  S.focus = id; S.file = null;
   S.open = new Map(); S.level = new Map(); S.pinned = new Set(); S.upOpen = new Set(); S.upAll = new Set();
   history.replaceState(null, '', `?repo=${S.repo}&m=${encodeURIComponent(id)}${S.pr ? `&pr=${S.pr.sha.slice(0, 12)}` : ''}`);
   document.title = `${short(id)} · Spatial`;
@@ -407,6 +408,85 @@ function codeHTML(k, file, a, b, edges = []) {
   }
   return h + '</div>';
 }
+// ---------------------------------------------------------------- file card
+// Clicking a file in the tree opens it like an editor: the whole file, editable, nothing
+// traced. "Trace" on the card (for the method the caret is in) is how analysis starts.
+const F = { defs: new Map() }; // file -> [{id, from, to}]
+async function openFileCard(file, { line = null, keep = false } = {}) {
+  if ((S.focus || S.file) && !keep) remember();
+  S.focus = null; S.up = null; S.file = file; S.fileLine = line; S.fileText = null; S.fileDirty = false;
+  S.open = new Map(); S.level = new Map();
+  history.replaceState(null, '', `?repo=${S.repo}&f=${encodeURIComponent(file)}${line ? `&l=${line}` : ''}`);
+  document.title = `${file.split('/').pop()} · Spatial`;
+  $('#fempty').hidden = true;
+  await Promise.all([source(file), F.defs.has(file) ? null : api('file', { path: file }).then((d) => F.defs.set(file, d.defs || []))]);
+  await render({ center: true });
+  const ta = cardsEl.querySelector('textarea.fed');
+  if (ta) {
+    const at = line || 1, lh = 17;
+    const off = ta.value.split('\n').slice(0, at - 1).join('\n').length + (at > 1 ? 1 : 0);
+    ta.focus({ preventScroll: true }); ta.setSelectionRange(off, off);
+    ta.scrollTop = Math.max(0, at - 6) * lh; ta.previousElementSibling.scrollTop = ta.scrollTop;
+    syncTraceBtn(ta);
+  }
+  renderTree();
+}
+const defAt = (file, line) => { const ds = F.defs.get(file) || []; let best = null; for (const d of ds) if (line >= d.from && line <= d.to && (!best || d.from >= best.from)) best = d; return best; };
+function syncTraceBtn(ta) {
+  const line = ta.value.slice(0, ta.selectionStart).split('\n').length;
+  const d = defAt(S.file, line), b = cardsEl.querySelector('[data-a="ftrace"]');
+  if (!b) return;
+  b.disabled = !d || S.fileDirty;
+  b.dataset.id = d?.id || '';
+  b.innerHTML = d ? `Trace <code>${esc(short(d.id))}</code>` : 'Trace';
+  b.title = S.fileDirty ? 'Save first: tracing reads the saved file' : d ? 'Show its callers back to the entry points, and everything it runs' : 'Put the caret inside a method to trace it';
+}
+function renderFileCard({ center = false } = {}) {
+  const L = srcNow(S.file);
+  if (S.fileText == null && L) S.fileText = L.join('\n');
+  const ro = !!S.rev;
+  const body = S.fileText == null ? '<div class="fc-file" style="padding:10px">loading…</div>'
+    : `<div class="edw fedw"><div class="edbox"><pre class="edhl" aria-hidden="true">${edHL(S.fileText)}</pre><textarea class="fed" spellcheck="false" ${ro ? 'readonly' : ''}>${esc(S.fileText)}</textarea></div>
+      <div class="ed-bar"><span>${esc(S.file)}${ro ? ' · read-only while reviewing' : ' · ⌘S saves'}${S.fileDirty ? ' · <b>unsaved</b>' : ''}</span>${ro ? '' : `<button data-a="fsave" ${S.fileDirty ? '' : 'disabled'}>Save</button>`}</div></div>`;
+  cardsEl.innerHTML = `<div class="fc filecard focus" data-k="file:${esc(S.file)}"><div class="fc-h"><span class="fc-name"><span class="ow">${esc(S.file.split('/').slice(0, -1).join('/'))}</span><span class="mn"><b>${esc(S.file.split('/').pop())}</b></span></span><div class="fc-btns"><button class="ftrace" data-a="ftrace" disabled>Trace</button></div></div><div class="fc-b">${body}</div></div>`;
+  svg.innerHTML = '';
+  S.placed = new Map([[`file:${S.file}`, { x: 0, y: 0 }]]);
+  S.lines = { down: { depth: new Map(), kids: new Map() }, up: { depth: new Map(), kids: new Map() } };
+  renderRail();
+  if (center) { S.cam = { x: 40, y: 24, k: 1 }; applyCam(); }
+  const ta = cardsEl.querySelector('textarea.fed'); if (ta) syncTraceBtn(ta);
+}
+async function saveFile() {
+  if (!S.file || !S.fileDirty) return;
+  toast('Saving and re-indexing…', 20000);
+  const r = await fetch(`/api/flow/save?repo=${S.repo}`, { method: 'POST', body: JSON.stringify({ file: S.file, text: S.fileText }) }).then((x) => x.json());
+  if (r.error) { toast(esc(r.error)); return; }
+  S.fileDirty = false; S.data = new Map(); S.src.delete(S.file);
+  const d = await api('file', { path: S.file }); F.defs.set(S.file, d.defs || []); T.methods.set(S.file, d.methods || []);
+  toast(`Saved · re-indexed in ${(r.ms / 1000).toFixed(1)} s.`, 3000);
+  const ta = cardsEl.querySelector('textarea.fed');
+  const bar = cardsEl.querySelector('.fedw .ed-bar span'); if (bar) bar.innerHTML = `${esc(S.file)} · ⌘S saves`;
+  cardsEl.querySelector('[data-a="fsave"]')?.setAttribute('disabled', '');
+  if (ta) syncTraceBtn(ta);
+  renderTree();
+}
+cardsEl.addEventListener('input', (e) => {
+  if (!e.target.classList.contains('fed')) return;
+  S.fileText = e.target.value;
+  if (!S.fileDirty) { S.fileDirty = true; const bar = cardsEl.querySelector('.fedw .ed-bar span'); if (bar) bar.innerHTML += ' · <b>unsaved</b>'; cardsEl.querySelector('[data-a="fsave"]')?.removeAttribute('disabled'); }
+  const hl = e.target.previousElementSibling; hl.innerHTML = edHL(S.fileText); hl.scrollTop = e.target.scrollTop; hl.scrollLeft = e.target.scrollLeft;
+  syncTraceBtn(e.target);
+});
+for (const ev of ['keyup', 'click']) cardsEl.addEventListener(ev, (e) => { if (e.target.classList?.contains('fed')) syncTraceBtn(e.target); });
+cardsEl.addEventListener('scroll', (e) => { if (e.target.classList?.contains('fed')) { const hl = e.target.previousElementSibling; hl.scrollTop = e.target.scrollTop; hl.scrollLeft = e.target.scrollLeft; } }, true);
+cardsEl.addEventListener('keydown', (e) => {
+  if (!e.target.classList?.contains('fed')) return;
+  e.stopPropagation(); // typing in the editor is not a canvas shortcut
+  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); saveFile(); }
+  if (e.key === 'Escape') e.target.blur();
+  if (e.key === 'Tab') { e.preventDefault(); const t = e.target, a = t.selectionStart; t.setRangeText('  ', a, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input', { bubbles: true })); }
+});
+
 // ---------------------------------------------------------------- editor card
 // The most zoomed-in card is an editor on the real file. Save writes it, the server
 // re-indexes, and the canvas redraws with what the change now sets off.
@@ -565,6 +645,7 @@ function cardHTML(k, side) {
 // ---------------------------------------------------------------- layout + draw
 const GAP_X = 110, GAP_Y = 14;
 async function render({ center = false } = {}) {
+  if (S.file && !S.focus) return renderFileCard({ center });
   const down = downTree(), up = upTree();
   // load what is visible
   const need = [...new Set([...down.depth.keys(), ...up.depth.keys()].map(idOfKey))].filter((k) => !/^(grp|blk|mail|rake|stack|more):/.test(k) && !loaded(k));
@@ -731,7 +812,7 @@ stage.addEventListener('pointerdown', (e) => {
 stage.addEventListener('pointermove', (e) => { if (!drag) return; S.cam.x = drag.cx + e.clientX - drag.x; S.cam.y = drag.cy + e.clientY - drag.y; applyCam(); });
 stage.addEventListener('pointerup', () => { drag = null; stage.classList.remove('drag'); });
 stage.addEventListener('wheel', (e) => {
-  const sc = e.target.closest('.code, textarea.ed');
+  const sc = e.target.closest('.code, textarea.ed, textarea.fed');
   if (sc && !e.ctrlKey && !e.metaKey && sc.scrollHeight > sc.clientHeight) return; // scroll the file, not the canvas
   e.preventDefault();
   if (e.ctrlKey || e.metaKey) {
@@ -754,6 +835,8 @@ cardsEl.addEventListener('click', async (e) => {
   const card = e.target.closest('.fc');
   if (!t || !card) return;
   const k = card.dataset.k, a = t.dataset.a;
+  if (a === 'fsave') return saveFile();
+  if (a === 'ftrace') { if (t.dataset.id) { S.railOpen = true; focusOn(t.dataset.id); } return; }
   if (a === 'split' || (e.altKey && card.dataset.id)) { e.preventDefault(); return openSplit(card.dataset.id || idOfKey(k)); }
   if (a === 'name') return;
   if ((e.metaKey || e.ctrlKey) && t.closest('.code')) {
@@ -850,7 +933,7 @@ window.addEventListener('keydown', (e) => {
   if (e.target.closest?.('input')) { if (e.key === 'Escape') { e.target.blur(); $('#fresults').hidden = true; } return; }
   if (e.key === 'Escape') { e.preventDefault(); back(); }
   if (e.key === '/') { e.preventDefault(); $('#fsearch').focus(); }
-  if (e.key === 'f') centerOn(S.focus);
+  if (e.key === 'f' && S.focus) centerOn(S.focus);
 });
 
 // ---------------------------------------------------------------- ways in (left rail)
@@ -1123,7 +1206,7 @@ const onCanvasIds = () => new Set([...cardsEl.querySelectorAll('.fc[data-id]')].
 function renderTree() {
   if (EMBED) return;
   const files = onCanvasFiles(), ids = onCanvasIds();
-  const curFile = loaded(S.focus)?.file;
+  const curFile = S.file || loaded(S.focus)?.file;
   let h = '';
   const row = (depth, cls, tw, label, attrs, title = '') => `<div class="tn ${cls}" style="padding-left:${8 + depth * 12}px" ${attrs} title="${esc(title)}"><span class="tw">${tw}</span><span class="tl">${label}</span></div>`;
   const walk = (n, depth) => {
@@ -1148,7 +1231,7 @@ function renderTree() {
           for (const o of owners) {
             const d2 = owners.length > 1 ? depth + 2 : depth + 1;
             if (owners.length > 1) h += row(depth + 1, 'tcls', '', esc(o.split('::').pop()), '', o);
-            for (const m of ms.filter((x) => ownerOf(x) === o)) h += row(d2, `meth ${ids.has(m) ? 'on' : ''} ${m === S.focus ? 'cur' : ''}`, '', esc(m.slice(o.length)), `data-m="${esc(m)}"`, m);
+            for (const m of ms.filter((x) => ownerOf(x) === o)) h += row(d2, `meth ${ids.has(m) ? 'on' : ''} ${m === S.focus ? 'cur' : ''}`, '', esc(m.slice(o.length)), `data-m="${esc(m)}" data-f="${esc(f)}"`, m);
           }
         }
       }
@@ -1159,7 +1242,7 @@ function renderTree() {
 }
 async function openFile(f) {
   T.open.add(f);
-  if (!T.methods.has(f)) { T.methods.set(f, null); renderTree(); const d = await api('file', { path: f }); T.methods.set(f, d.methods || []); }
+  if (!T.methods.has(f)) { T.methods.set(f, null); renderTree(); const d = await api('file', { path: f }); T.methods.set(f, d.methods || []); F.defs.set(f, d.defs || []); }
   renderTree();
 }
 function revealInTree(id) {
@@ -1172,8 +1255,12 @@ function revealInTree(id) {
 tlist.addEventListener('click', (e) => {
   const t = e.target.closest('.tn'); if (!t) return;
   if (t.dataset.dir) { const p = t.dataset.dir; T.open.has(p) ? T.open.delete(p) : T.open.add(p); renderTree(); }
-  else if (t.dataset.file) { const f = t.dataset.file; if (T.open.has(f)) { T.open.delete(f); renderTree(); } else openFile(f); }
-  else if (t.dataset.m) { S.railOpen = true; focusOn(t.dataset.m); }
+  else if (t.dataset.file) {
+    const f = t.dataset.file;
+    if (e.target.closest('.tw') && T.open.has(f)) { T.open.delete(f); renderTree(); return; } // the arrow folds the method list
+    openFile(f); openFileCard(f);
+  }
+  else if (t.dataset.m) { const f = t.dataset.f; openFileCard(f, { line: (F.defs.get(f) || []).find((x) => x.id === t.dataset.m)?.from }); }
 });
 // review a change: pick a commit, the canvas opens in PR mode (?pr=sha)
 {
@@ -1206,5 +1293,7 @@ window.app = { S, render, focusOn, centerOn, back, applyCam, fit, reveal, openSp
     S.prChanged = new Set(S.pr.changed.map((c) => c.id));
   }
   const start = qs.get('m') || S.pr?.changed[0]?.id;
-  if (start) focusOn(start, { keep: true }); else $('#fempty').hidden = false;
+  if (start) focusOn(start, { keep: true });
+  else if (qs.get('f')) { const f = qs.get('f'); const parts = f.split('/'); for (let i = 1; i < parts.length; i++) T.open.add(parts.slice(0, i).join('/')); openFile(f); openFileCard(f, { line: +qs.get('l') || null, keep: true }); }
+  else $('#fempty').hidden = false;
 })();
