@@ -389,6 +389,32 @@ export function flowIndex(idx, repoRoot) {
   // ---- resolve every method's outgoing edges ------------------------------------
   const out = new Map(), inn = new Map();
   const addIn = (to, e) => { if (!inn.has(to)) inn.set(to, []); inn.get(to).push(e); };
+  // ---- columns: db/schema.rb tables, and every place a column is written or read --------
+  const tables = new Map(); // table -> Set(columns)
+  { const L = read('db/schema.rb'); let cur = null;
+    for (const ln of L) { const t = /^\s*create_table "([^"]+)"/.exec(ln); if (t) { cur = new Set(['id']); tables.set(t[1], cur); continue; } const c = cur && /^\s*t\.\w+\s+"([^"]+)"/.exec(ln); if (c) cur.add(c[1]); if (/^\s*end\b/.test(ln)) cur = null; } }
+  const plural = (w) => (/(s|x|ch|sh)$/.test(w) ? w + 'es' : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + 'ies' : w + 's');
+  const tableOf = (model) => {
+    const e = idx.entities.get(model);
+    if (e?.table && tables.has(e.table)) return e.table;
+    for (const t of [plural(snake(model.replace(/::/g, ''))), plural(model.split('::').map(snake).join('_')), plural(snake(model.split('::').pop()))]) if (tables.has(t)) return t;
+    for (const a of idx.ancestors(model)) { const t2 = models.has(a) && a !== model ? tableOf(a) : null; if (t2) return t2; } // STI
+    return null;
+  };
+  const colsOf = (model) => { const t = model && tableOf(model); return t ? tables.get(t) : null; };
+  const colEvents = []; // {model, col, mid, file, line, kind: write|read|query|serialize, how}
+  const usageOf = (txt, col) => {
+    const rx = new RegExp(`\\b${col}\\b\\??\\s*(\\.(nil|present|blank|empty|any|zero)\\?)?`);
+    if (new RegExp(`\\b${col}\\?`).test(txt) || /^\s*(if|unless|elsif|when|return\s+\w*\s*(if|unless))\b/.test(txt) || /\b(if|unless)\b/.test(txt.slice(txt.search(rx))) || new RegExp(`\\b${col}\\.(nil|present|blank|empty|any)\\?`).test(txt) || /(&&|\|\||!\s*\w)/.test(txt)) return 'check';
+    if (/\b(each|map|select|reject|find|sum|count|size|length|include\?|\+|-|\*)\b/.test(txt)) return 'compute';
+    return 'read';
+  };
+  const recordCol = (model, col, m, line, kind, how) => {
+    const cs = colsOf(model);
+    if (!cs || !cs.has(col)) return;
+    colEvents.push({ model, table: tableOf(model), col, mid: m.id, file: m.file, line, kind, how });
+  };
+  const WRITE_HASH = /\b(update!?|update_columns|update_column|update_all|create!?|new|build|insert!?|upsert|find_or_create_by!?|find_or_initialize_by|create_with|assign_attributes|first_or_create!?|where)\s*\(/;
   let resolved = 0, unresolved = 0, choices = 0;
   const fxOf = (o) => {
     if (o.external) return /HTTP|Net::HTTP|Faraday|Excon|Typhoeus/.test(o.external) ? 'http' : /Redis/.test(o.external) ? 'redis' : null;
@@ -403,6 +429,11 @@ export function flowIndex(idx, repoRoot) {
     const vars = new Map(); // local variable -> hidden choice it holds
     const line = (o) => o.loc?.[0] ?? m.loc[0];
     for (const o of m.ops) {
+      if (o.k === 'DECIDE' && o.loc) {
+        // bare predicates in a model's own conditions: `unless locked?`
+        const self = models.has(m.owner) ? m.owner : (hosts.get(m.owner) || []).find((h) => models.has(h));
+        if (self) for (const b of String(o.cond || o.label || '').matchAll(/(^|[^.\w])(\w+)\?/g)) recordCol(self, b[2], m, o.loc[0], 'read', 'check');
+      }
       if (o.k === 'INPUT' || o.k === 'DECIDE' || o.k === 'RETURN' || o.k === 'REGION') continue;
       // local variable types for later ops
       const record = (t) => { for (const d of o.defs || []) if (t && !env.has(d)) env.set(d, t); };
@@ -445,6 +476,29 @@ export function flowIndex(idx, repoRoot) {
         record(t);
         const ch = !t && choiceOfRecv(rhs, m, vars);
         if (ch) for (const d of o.defs) vars.set(d, ch);
+      }
+      if ((o.k === 'READ' || o.k === 'WRITE') && o.loc) {
+        const am = /^([A-Z][\w:]*)#(\w+)([?=])?$/.exec(o.label || '');
+        if (am && models.has(am[1])) recordCol(am[1], am[2], m, o.loc[0], am[3] === '=' ? 'write' : 'read', am[3] === '=' ? `${am[2]} =` : usageOf(read(m.file)[o.loc[0] - 1] || '', am[2]));
+      }
+      if ((o.k === 'CALL' || o.k === 'WRITE' || o.k === 'READ') && o.loc) {
+        const srcLn = read(m.file)[o.loc[0] - 1] || '';
+        if (o.k === 'CALL' && o.name) {
+          const col = o.name.replace(/[?=!]$/, '');
+          const rt = !o.recv || o.recv === 'self' ? (models.has(m.owner) ? { type: m.owner } : null) : typeOfExpr(o.recv, env, m);
+          if (rt && models.has(rt.type) && !rt.many) recordCol(rt.type, col, m, o.loc[0], o.name.endsWith('=') ? 'write' : 'read', o.name.endsWith('=') ? `${col} =` : usageOf(srcLn, col));
+        }
+        // hash keys in create/update/where calls on a model or relation
+        const wm = WRITE_HASH.exec(o.expr || o.label || '') || WRITE_HASH.exec(srcLn);
+        if (wm) {
+          const recvExpr = chain(o.recv || (o.expr || '').replace(/^@?\w+\s*\|?\|?=\s*/, '')).slice(0, -1).join('.') || o.recv || '';
+          const rt = (o.k === 'WRITE' && model && { type: model }) || (recvExpr && typeOfExpr(recvExpr, env, m)) || (!o.recv && models.has(m.owner) ? { type: m.owner } : null);
+          if (rt && models.has(rt.type)) {
+            const span = read(m.file).slice(o.loc[0] - 1, (o.loc[2] || o.loc[0])).join(' ');
+            const isQ = /^(where|find_by|find_or_create_by!?|find_or_initialize_by)$/.test(wm[1]);
+            for (const k of span.matchAll(/(?:^|[(,{\s])(\w+):\s/g)) recordCol(rt.type, k[1], m, o.loc[0], isQ && wm[1] === 'where' ? 'query' : 'write', wm[1]);
+          }
+        }
       }
       if (o.k === 'WRITE' && o.state === 'ivar') continue;
       if (target) {
@@ -542,8 +596,39 @@ export function flowIndex(idx, repoRoot) {
     });
   }
 
-  idx._flow = { out, inn, typeOfExpr, rake, impliedFor, stats: { resolved, unresolved, choices, ms: Date.now() - t0 }, read, macroDefs, routes: routesFor(repoRoot) };
-  console.log(`flow index: ${overrides} override edges, ${choices} choice calls, ${resolved} calls typed, ${rake.length} rake call sites, ${Date.now() - t0}ms`);
+  // serializers send columns out as JSON; permitted params let a form or API write them
+  for (const e of idx.entities.values()) {
+    for (const f of e.files || []) {
+      if (/app\/serializers\//.test(f) && /Serializer$/.test(e.id)) {
+        const base = e.id.replace(/Serializer$/, '').split('::').pop();
+        const words = base.split(/(?=[A-Z])/);
+        const model = [e.id.replace(/Serializer$/, '').replace(/^REST::/, ''), ...words.map((_, i) => words.slice(i).join(''))].find((x) => models.has(x)) || (base === 'Profile' || base === 'Credential' || base === 'Actor' ? 'Account' : null);
+        if (!model) continue;
+        read(f).forEach((ln, i) => {
+          const a = /^\s*attributes?\s+(.+)$/.exec(ln);
+          if (a) for (const k of a[1].matchAll(/:(\w+)/g)) if (!/^(if|unless|key)$/.test(k[1])) recordCol(model, k[1], { id: e.id, file: f }, i + 1, 'serialize', 'sent in API JSON');
+        });
+      }
+      if (/app\/controllers\//.test(f)) {
+        const L = read(f);
+        L.forEach((ln, i) => {
+          if (!/\bparams\b.*\.(permit|expect)\(|\bparams\.(permit|expect)\(/.test(ln)) return;
+          const mid = [...(e.members || [])].map((x) => idx.methods.get(x)).find((mm) => mm && mm.file === f && mm.loc[0] <= i + 1 && mm.loc[2] >= i + 1);
+          const named = /require\(:(\w+)\)/.exec(ln)?.[1] || /expect\((\w+):/.exec(ln)?.[1] || (mid && /^(\w+)_params$/.exec(mid.name)?.[1]);
+          const model = named && [camel(named), camel(named.replace(/s$/, ''))].find((x) => models.has(x));
+          if (!model) return;
+          let span = '';
+          for (let j = i, depth = 0; j < Math.min(L.length, i + 40); j++) { span += ' ' + L[j]; depth += (L[j].match(/[([]/g) || []).length - (L[j].match(/[)\]]/g) || []).length; if (depth <= 0 && j > i - 1 && /[)\]]/.test(L[j])) break; }
+          for (const k of span.matchAll(/:(\w+)/g)) recordCol(model, k[1], mid || { id: e.id, file: f }, i + 1, 'write', 'from form / API params');
+        });
+      }
+    }
+  }
+  const byCol = new Map();
+  for (const ev of colEvents) { const k = `${ev.table}.${ev.col}`; if (!byCol.has(k)) byCol.set(k, []); byCol.get(k).push(ev); }
+  const columns = { byCol, tables, tableOf, colsOf, count: colEvents.length };
+  idx._flow = { out, inn, typeOfExpr, rake, impliedFor, stats: { resolved, unresolved, choices, ms: Date.now() - t0 }, read, macroDefs, routes: routesFor(repoRoot), columns };
+  console.log(`flow index: ${overrides} override edges, ${choices} choice calls, ${colEvents.length} column uses, ${resolved} calls typed, ${rake.length} rake call sites, ${Date.now() - t0}ms`);
   return idx._flow;
 }
 
@@ -702,7 +787,45 @@ export function reach(idx, repoRoot, mid, { maxNodes = 400 } = {}) {
 }
 
 // One card: a method, its out-edges (one hop) with each target's own transitive reach.
+// A column is a card too: right = who writes it (where its value comes from),
+// left = who reads it, grouped by how they use it.
+const USE = { check: 'checks it', query: 'queries by it', compute: 'computes with it', read: 'reads it', serialize: 'sends it out' };
+function columnNode(idx, repoRoot, id) {
+  const F = flowIndex(idx, repoRoot);
+  const key = id.slice(4), [table, col] = key.split('.');
+  const C = F.columns;
+  if (!C.tables.get(table)?.has(col)) return null;
+  const evs = columnUses(idx, repoRoot, key).uses;
+  const L = F.read('db/schema.rb');
+  let line = 0, def = '';
+  for (let i = 0, inT = false; i < L.length; i++) { if (new RegExp(`create_table "${table}"`).test(L[i])) inT = true; else if (inT && /^\s*end\b/.test(L[i])) break; else if (inT && new RegExp(`"${col}"`).test(L[i])) { line = i + 1; def = L[i].trim(); break; } }
+  const writers = evs.filter((e) => e.kind === 'write' && idx.methods.has(e.mid));
+  const rows = [], edges = [];
+  let op = 0;
+  rows.push({ k: 'unknown', text: def || `${table}.${col}`, lines: [line, line], op: op++ });
+  for (const w of writers) {
+    const i = op++;
+    rows.push({ k: 'helper', text: `${w.mid.split('::').pop()} · ${w.how}`, lines: [w.line, w.line], op: i });
+    edges.push({ kind: 'call', to: w.mid, line: w.line, op: i, label: w.how, conf: 'exact', reach: null, target: meta(idx, w.mid) });
+  }
+  const models = [...new Set(evs.map((e) => e.model))];
+  return { id, owner: models[0] || table, name: col, file: 'db/schema.rb', loc: [line, 0, line, 0], lane: 'column', sig: col, column: { table, col, def, models, writers: writers.length, readers: evs.filter((e) => e.kind !== 'write').length }, edges, rows, reach: null, callers: evs.length };
+}
+export function columnReaders(idx, repoRoot, id) {
+  const key = id.slice(4);
+  const evs = columnUses(idx, repoRoot, key).uses.filter((e) => e.kind !== 'write');
+  const roots = [], extra = [];
+  for (const e of evs) {
+    const kind = e.kind === 'read' ? (e.how in USE ? e.how : 'read') : e.kind;
+    const r = { id: e.mid, label: { kind, text: `${USE[kind] || 'reads it'} · line ${e.line}` }, path: [e.mid, id], hops: 1 };
+    (idx.methods.has(e.mid) ? roots : extra).push({ ...r, file: e.file, line: e.line });
+  }
+  const byKind = {}; for (const r of roots) (byKind[r.label.kind] ||= []).push(r);
+  return { id, roots, extra, byKind, links: roots.map((r) => ({ from: r.id, to: id })), nodes: roots.map((r) => r.id), tasks: {}, truncated: false, explored: evs.length, column: true };
+}
+
 export function flowNode(idx, repoRoot, id) {
+  if (id.startsWith('col:')) return columnNode(idx, repoRoot, id);
   const F = flowIndex(idx, repoRoot);
   const m = idx.methods.get(id);
   if (!m) return null;
@@ -733,6 +856,16 @@ export function docComment(idx, repoRoot, id) {
 }
 
 // Every entry point in the app, for starting from the UI: routes, commands, tasks, activities.
+export function columnUses(idx, repoRoot, key) {
+  const F = flowIndex(idx, repoRoot);
+  const C = F.columns;
+  if (!key) return { tables: C.tables.size, uses: C.count };
+  const evs = C.byCol.get(key) || [];
+  const seen = new Set();
+  const uses = evs.filter((e) => { const k = `${e.mid}|${e.line}|${e.kind}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  return { key, table: key.split('.')[0], col: key.split('.')[1], models: [...new Set(uses.map((u) => u.model))], uses };
+}
+
 export function entries(idx, repoRoot) {
   const F = flowIndex(idx, repoRoot);
   if (idx._entries) return idx._entries;

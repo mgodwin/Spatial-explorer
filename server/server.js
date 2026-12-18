@@ -2,6 +2,7 @@
 // Holds behavioral-IR indexes in memory (one per repo@rev), answers lazy
 // neighborhood queries, serves source text, and computes semantic diffs.
 import { uiSearch } from './ui.js';
+import { columnReaders, columnUses } from './flow.js';
 import { flowNode, upstream, docComment, entries, prSummary } from './flow.js';
 import { buildStory, registeredAs } from './story.js';
 import { purpose } from './purpose.js';
@@ -379,13 +380,17 @@ async function handle(req, res) {
       const idx = await getIndex(repo, rev);
       const node = flowNode(idx, REPOS[repo], q.id);
       if (!node) return json(res, { error: 'unknown method' });
+      if (node.column) return json(res, { ...node, doc: `Column on ${node.column.table}${node.column.models.length ? ` (${node.column.models.join(', ')})` : ''}: ${node.column.writers} places write it, ${node.column.readers} read it.` });
       const pane = buildPane(idx, q.id);
       return json(res, { ...node, rows: pane?.rows || [], iface: pane?.iface, doc: docComment(idx, REPOS[repo], q.id) });
     }
     case '/api/flow/entries': {
       const idx = await getIndex(repo, rev);
       const q2 = (q.q || '').toLowerCase().split(/\s+/).filter(Boolean);
-      return json(res, entries(idx, REPOS[repo]).filter((e) => q2.every((w) => `${e.text} ${e.id}`.toLowerCase().includes(w))).slice(0, 12));
+      const ents = entries(idx, REPOS[repo]);
+      const cols = [];
+      if (q2.length) { const F = idx._flow; for (const [t, cs] of F?.columns?.tables || []) for (const c of cs) { const k = `${t}.${c}`; if (q2.every((w) => k.includes(w))) cols.push({ id: `col:${k}`, kind: 'column', text: `${k}` }); } }
+      return json(res, [...cols.slice(0, 4), ...ents.filter((e) => q2.every((w) => `${e.text} ${e.id}`.toLowerCase().includes(w))).slice(0, 12)]);
     }
     case '/api/flow/ui': {
       const idx = await getIndex(repo, rev);
@@ -397,7 +402,7 @@ async function handle(req, res) {
     }
     case '/api/flow/up': {
       const idx = await getIndex(repo, rev);
-      return json(res, upstream(idx, REPOS[repo], q.id));
+      return json(res, q.id.startsWith('col:') ? columnReaders(idx, REPOS[repo], q.id) : upstream(idx, REPOS[repo], q.id));
     }
     case '/api/why': {
       const idx = await getIndex(repo, rev);

@@ -39,7 +39,7 @@ const api = (p, params) => fetch(`/api/${p}?` + new URLSearchParams({ repo: S.re
 const ownerOf = (t) => t.replace(/[#.][^#.]+$/, '');
 const shortOwner = (id) => ownerOf(id).split('::').pop();
 const nameOf = (t) => t.slice(ownerOf(t).length + 1);
-const short = (id) => (id.startsWith('rake:') ? id : `${shortOwner(id)}${id.slice(ownerOf(id).length)}`);
+const short = (id) => (id.startsWith('rake:') ? id : id.startsWith('col:') ? id.slice(4) : `${shortOwner(id)}${id.slice(ownerOf(id).length)}`);
 const lvl = (k, d = 0) => (S.level.has(k) ? S.level.get(k) : d);
 const isCheck = (e) => e.kind === 'call' && /\?$/.test(e.to) && (e.reach?.methods ?? 0) <= 3 && !e.reach?.write?.length && !e.reach?.job?.length;
 const PH = (ev) => (/before|validat|validate/.test(ev) ? 'Before it is written' : /after_commit|commit|rollback/.test(ev) ? 'After the transaction commits' : 'After it is written');
@@ -225,7 +225,7 @@ function stackCard(k) {
   const title = more ? `+${keys.length} more caller${keys.length === 1 ? '' : 's'}` : `${roots.length} entry point${roots.length === 1 ? '' : 's'} behind this`;
   return `<div class="fc stack" data-k="${esc(k)}" data-a="expand"><div class="st-h">${esc(title)}</div><div class="st-kinds">${Object.entries(kinds).map(([kk, v]) => `<span class="kchip k-${kk}">${v} ${esc(KIND1S[kk] || kk)}</span>`).join('')}</div>${ex.map((r) => `<div class="st-ex"><span class="root-kind">${esc(r.label.kind)}</span> ${esc(r.label.text)}</div>`).join('')}${more ? `<div class="st-ex" style="color:var(--ink-3)">${keys.slice(0, 3).map((c) => esc(short(nodes.get(c).id))).join(', ')}${keys.length > 3 ? '…' : ''}</div>` : ''}<div class="st-go">${more ? 'show all' : 'expand'} ◂</div></div>`;
 }
-const KIND1S = { http: 'HTTP', federation: 'federation', cli: 'CLI', rake: 'rake', scheduled: 'scheduled', job: 'job', view: 'template', unknown: 'no caller' };
+const KIND1S = { check: 'checks', query: 'queries', compute: 'computes', read: 'reads', serialize: 'sends out', http: 'HTTP', federation: 'federation', cli: 'CLI', rake: 'rake', scheduled: 'scheduled', job: 'job', view: 'template', unknown: 'no caller' };
 
 // ---------------------------------------------------------------- rendering cards
 const rootOf = (id) => S.up?.roots.find((r) => r.id === id);
@@ -246,6 +246,7 @@ function reachHTML(r, { compact = false } = {}) {
 }
 function sigHTML(id, d, l = 1) {
   if (id.startsWith('rake:')) return `<b>${esc(id.slice(5))}</b>`;
+  if (id.startsWith('col:')) { const [t, c] = id.slice(4).split('.'); return `<span class="ow">column on ${esc(t)}${d?.column?.models?.length ? ` · ${esc(d.column.models.join(', '))}` : ''}</span><span class="mn"><b>${esc(c)}</b></span>`; }
   const own = ownerOf(id), sep = id.slice(own.length, own.length + 1);
   const params = l >= 1 ? (d?.sig || '').replace(/^[^(]*/, '') : (d?.sig || '').includes('(') ? '(…)' : '';
   return `<span class="ow">${esc(own)}${sep === '.' ? ' (class method)' : ''}</span><span class="mn"><b>${esc(nameOf(id))}</b><span class="ar">${esc(params).replace(/\[([^\]]+)\]/g, '<span class="opt">[$1]</span>')}</span></span>`;
@@ -807,8 +808,8 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ---------------------------------------------------------------- ways in (left rail)
-const KIND = { http: 'HTTP endpoints', federation: 'Other servers (ActivityPub)', cli: 'Command line', rake: 'Rake tasks', scheduled: 'Schedules', job: 'Jobs started by name', view: 'Templates', mail: 'Mailers', unknown: 'No caller found' };
-const KIND1 = { http: 'HTTP endpoint', federation: 'kind of incoming activity', cli: 'tootctl command', rake: 'rake task', scheduled: 'scheduled job', job: 'job', view: 'template', mail: 'mailer', unknown: 'unreached root' };
+const KIND = { check: 'Checks it (if / unless / ?)', query: 'Queries by it (where)', compute: 'Computes with it', read: 'Reads it', serialize: 'Sends it out', http: 'HTTP endpoints', federation: 'Other servers (ActivityPub)', cli: 'Command line', rake: 'Rake tasks', scheduled: 'Schedules', job: 'Jobs started by name', view: 'Templates', mail: 'Mailers', unknown: 'No caller found' };
+const KIND1 = { check: 'check', query: 'query', compute: 'computation', read: 'read', serialize: 'serializer', http: 'HTTP endpoint', federation: 'kind of incoming activity', cli: 'tootctl command', rake: 'rake task', scheduled: 'scheduled job', job: 'job', view: 'template', mail: 'mailer', unknown: 'unreached root' };
 const PLURAL = { 'kind of incoming activity': 'kinds of incoming activity', 'tootctl command': 'tootctl commands', 'HTTP endpoint': 'HTTP endpoints', 'rake task': 'rake tasks', 'scheduled job': 'scheduled jobs' };
 const plural = (n, s) => `${n} ${n === 1 ? s : PLURAL[s] || s + 's'}`;
 // where the person started, when they came in from words on the screen
@@ -826,6 +827,7 @@ function renderRail() {
   rail.hidden = false; document.body.classList.add('rail-open');
   const up = S.up;
   const roots = up.roots;
+  if (up.column) { rail.innerHTML = uiHTML() + prHTML() + columnRail(up); return; }
   let h = uiHTML() + prHTML() + `<div class="r-h"><h2>Ways in<button class="x" data-a="close" title="Hide">×</button></h2><div class="for">${esc(short(up.id))}</div>`;
   if (!roots.length) {
     h += `<div class="r-sum">${up.self ? `This is itself an entry point: <b>${esc(up.self.text)}</b>${up.self.routed ? ` <span class="cd" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">${esc(up.self.routed)}</span>` : ''}.` : rootOf(up.id) ? 'This is itself an entry point.' : 'Nothing in the app calls this. It may be called dynamically (by name), from a template, or only from tests.'}</div></div>`;
@@ -858,6 +860,22 @@ function renderRail() {
   }
   h += `<div class="r-note">Traced back through calls, jobs (later) and callbacks (on save) until code that nothing in the app calls: routes, commands, tasks, incoming activities. Click one to lay its path out on the left. ${up.truncated ? `Stopped after ${up.explored} methods; very long paths may be missing.` : ''}</div>`;
   rail.innerHTML = h;
+}
+// a column's rail: who reads it, grouped by how; the serializers that send it out
+function columnRail(up) {
+  const d = loaded(up.id);
+  const all = [...up.roots, ...(up.extra || [])];
+  const kinds = ['check', 'query', 'compute', 'read', 'serialize'].filter((k) => all.some((r) => r.label.kind === k));
+  let h = `<div class="r-h"><h2>Who reads it<button class="x" data-a="close" title="Hide">×</button></h2><div class="for">${esc(short(up.id))}</div>`;
+  h += `<div class="r-sum"><b>${all.length} place${all.length === 1 ? '' : 's'}</b> read this column; <b>${d?.column?.writers ?? '?'}</b> write it (cards on the right).${kinds.includes('check') ? ' Readers that <b>check</b> it are the ones a change of meaning (nil vs false, a new value) breaks quietly.' : ''}</div></div>`;
+  for (const k of kinds) {
+    const rs = all.filter((r) => r.label.kind === k);
+    h += `<div class="r-g"><div class="r-gh">${esc(KIND[k])} <span class="why">${rs.length}</span></div>`;
+    for (const r of rs) h += `<div class="r-row" ${up.roots.includes(r) ? `data-a="pin" data-id="${esc(r.id)}"` : ''} title="${esc(r.file || '')}:${r.line || ''}"><span class="t">${esc(short(r.id))}</span><span class="h">:${r.line || ''}</span></div>`;
+    h += '</div>';
+  }
+  h += `<div class="r-note">Found by reading every method's calls, conditions, queries, permitted params and serializers, with receivers typed where possible. SQL in strings and views (templates) are not covered.</div>`;
+  return h;
 }
 function prHTML() {
   const pr = S.pr;
