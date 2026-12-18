@@ -296,6 +296,19 @@ function stepsUp(k, d) {
   walk(d.rows, 0);
   return h + '</div>';
 }
+// "why?" on a step: git history of its lines, plus Claude's reading of it when credentials exist
+function whyHTML(w, depth) {
+  const pad = `style="margin-left:${24 + depth * 14}px"`;
+  if (w.loading) return `<div class="whybox" ${pad}>Reading the history of these lines…</div>`;
+  if (w.error && !w.commits) return `<div class="whybox" ${pad}>${esc(w.error)}</div>`;
+  let h = `<div class="whybox" ${pad}>`;
+  if (w.why) h += `<div class="w-why"><span class="ai" title="Written by Claude from the code and its history">✦</span> ${esc(w.why)} <span class="w-conf ${esc(w.confidence)}">${esc(w.confidence)}</span></div>`;
+  if (w.history) h += `<div class="w-hist">${esc(w.history)}</div>`;
+  if (w.error) h += `<div class="w-hist">${w.error === 'no-credentials' ? 'No Claude credentials on the server, so only the history is shown.' : esc(w.error)}</div>`;
+  if (w.commits?.length) h += `<div class="w-commits">${w.commits.slice(0, 5).map((c) => `<div><code>${esc(c.sha.slice(0, 9))}</code> ${esc(c.date || '')} ${esc(c.subject)}</div>`).join('')}${w.commits.length > 5 ? `<div>+${w.commits.length - 5} more</div>` : ''}</div>`;
+  else h += '<div class="w-hist">No history found for these lines.</div>';
+  return h + '</div>';
+}
 function footHTML(k, d) {
   const unk = d.edges.filter((e) => e.kind === 'unknown');
   if (!unk.length) return '';
@@ -352,7 +365,9 @@ function stepsHTML(k, d) {
     const ln = r.lines ? r.lines[0] : '';
     h += `<div class="st ${keys.length ? 'has' : ''} ${isOpen ? 'open' : ''}" data-l="${r.lines ? r.lines.join('-') : ''}" ${keys.length ? `data-a="row" data-keys="${esc(keys.join('|'))}"` : ''} style="padding-left:${10 + depth * 14}px">
       <span class="ln">${ln}</span><span class="tx">${tx}${choiceNote(es)}${es.some((e) => e.kind === 'implied') ? ` <span class="rb cb">⚡ saves ${esc(es.find((e) => e.kind === 'implied').model.split('::').pop())}</span>` : ''}${fx && (fx.write.length || fx.job.length || fx.http || fx.mail.length) ? reachHTML(fx, { compact: true }).replace('class="reach"', 'class="reach row-reach"') : ''}</span>
-      ${keys.length ? `<span class="dot ${kinds.includes('later') ? 'later' : kinds.includes('implied') && kinds.length === 1 ? 'implied' : ''}"></span>` : ''}</div>`;
+      ${r.id != null && r.lines && k === S.focus ? `<button class="whyb" data-a="why" data-r="${esc(r.id)}" title="Why is this here? Reads the git history of these lines">why?</button>` : ''}${keys.length ? `<span class="dot ${kinds.includes('later') ? 'later' : kinds.includes('implied') && kinds.length === 1 ? 'implied' : ''}"></span>` : ''}</div>`;
+    const w = S.why?.get(`${k}|${r.id}`);
+    if (w) h += whyHTML(w, depth);
     for (const c of r.children || []) row(c, depth + 1);
   };
   for (const r of d.rows) row(r, 0);
@@ -766,6 +781,15 @@ cardsEl.addEventListener('click', async (e) => {
     const fresh = [...S.placed.keys()].filter((x) => !before.has(x)); flash(fresh); reveal([k, ...fresh]);
     return;
   }
+  if (a === 'why') {
+    e.stopPropagation();
+    S.why ||= new Map();
+    const wk = `${k}|${t.dataset.r}`;
+    if (S.why.has(wk)) { S.why.delete(wk); return render(); }
+    S.why.set(wk, { loading: true }); render();
+    const w = await api('why', { id: card.dataset.id || k, row: t.dataset.r });
+    S.why.set(wk, w); return render();
+  }
   if (a === 'scroll') return;
   if (a === 'save') return saveEdit();
   remember();
@@ -1151,6 +1175,20 @@ tlist.addEventListener('click', (e) => {
   else if (t.dataset.file) { const f = t.dataset.file; if (T.open.has(f)) { T.open.delete(f); renderTree(); } else openFile(f); }
   else if (t.dataset.m) { S.railOpen = true; focusOn(t.dataset.m); }
 });
+// review a change: pick a commit, the canvas opens in PR mode (?pr=sha)
+{
+  const btn = $('#freview'), list = $('#fcommits');
+  if (qs.get('pr')) btn.textContent = 'Exit review';
+  btn.addEventListener('click', async () => {
+    if (qs.get('pr')) { location.href = `?repo=${encodeURIComponent(S.repo)}${S.focus ? `&m=${encodeURIComponent(S.focus)}` : ''}`; return; }
+    if (!list.hidden) { list.hidden = true; return; }
+    list.hidden = false; list.innerHTML = '<div class="res">Loading commits…</div>';
+    const cs = await api('commits', { n: 40 });
+    list.innerHTML = cs.map((c) => `<div class="res" data-sha="${esc(c.sha)}"><span class="ty">${esc(c.short)}</span><span class="nm" style="font-family:var(--sans)">${esc(c.subject)}</span><span style="color:var(--ink-3);font-size:11px">${esc(c.author)} · ${esc(c.date)}</span></div>`).join('') || '<div class="res">No commits.</div>';
+  });
+  list.addEventListener('click', (e) => { const r = e.target.closest('[data-sha]'); if (r) location.href = `?repo=${encodeURIComponent(S.repo)}&pr=${r.dataset.sha.slice(0, 12)}`; });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.fb-review')) list.hidden = true; });
+}
 // repo picker
 (async () => {
   const sel = $('#frepo'); if (!sel) return;

@@ -615,7 +615,7 @@ Limitations:
 - Dynamic dispatch (`public_send`, `constantize`, ActivityPub::Activity.factory) has no edge; activity handlers become roots as "another server sends X", which is the right reading for this app but not a general rule.
 - Name-based typing can be wrong on unusual names; such edges are marked, and unresolved calls ending in `!` stay visible on the card ("Not resolved").
 - Upstream stops after 600 methods or 14 hops (it says so). Source is read from the working tree, so a non-HEAD rev may show slightly different lines.
-- Walkthrough: `node test/flow-video.mjs out.webm` (server on :4173).
+- Walkthrough: `node test/walkthrough.mjs out.webm` (server on :4173).
 
 ## Use-case walkthroughs (Dec 17, evening)
 
@@ -728,3 +728,16 @@ Screenshots: `docs/img/lang-python-healthchecks.png` (sendalerts `handle_going_d
 as behavior regions), `docs/img/lang-typescript-outline.png` (`documentCreator`
 with the Sequelize hooks its save fires), `docs/img/lang-go-miniflux.png`
 (`RefreshFeed` in its neighborhood).
+
+## Streamlining: one canvas with a file tree (Dec 18)
+
+Mark: "we've accumulated a bunch of cruft"; the canvas is the product, and "Flow" as a separate page was confusing. Audit (keep / merge / cut) against the agreed model, then:
+
+- **One page at `/`.** The trace page became the home page. Deleted the first canvas and everything only it used: detail Auto/Manual and Scope, orientation toggle, grouping lenses and folder regions, projections, Explode, story/behavior regions, method panes UI, AI summaries / glossary / primer UI, inspect panel; server endpoints entrypoints, meaning, primer, annotate, explain, domains, consumers, entity, methods, table, pane (relabel); their tests. About 5,900 lines removed. server/pane.js (pseudocode rows, Why) and server/primer.js (context for Why) stay.
+- **File tree on the left** (`/api/tree`): folders (single-child chains collapse: `app/models/concerns`), files, then methods grouped by class. Folders, files and methods with a card on the canvas are marked; the focused method is revealed and highlighted.
+- **One detail control.** `−` / `+` walk name → purpose → steps → source → editing the file. The separate `</>`, `✎` and `◎` buttons are gone (double-click re-centers).
+- **Less text per card.** Effect chips only on the focused card or a card given more detail; "⚡42 / ?12" spelled out ("42 callbacks", "12 unresolved"); the "Checks:" footer is gone (predicates are reached from their row). "Not resolved" stays (unknown operations stay visible).
+- **Side panel on the right**, summing up entry points (the list of paths duplicated the left side of the canvas and covered it).
+- **Layout:** each column stacks on its own, so opening a card adds to the next column and never moves its siblings. Names break at underscores, not mid-word.
+- **Moved over:** "why?" on each step of the focused card (git history of the lines + Claude's reading when credentials exist); **Review a change…** commit picker that opens PR mode; repo picker; an empty state instead of silently opening FollowService#call.
+- Not moved yet: model cards (Status: create/update/destroy with callbacks) and value tracing from parameters (server/trace.js is kept for it).

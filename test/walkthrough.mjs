@@ -1,4 +1,4 @@
-// Records a walkthrough of the Flow view on Mastodon: node test/flow-video.mjs out.webm
+// Records a walkthrough of the canvas on Mastodon: node test/walkthrough.mjs out.webm
 // Needs the server running on :4173 with the mastodon corpus.
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright'); // globally installed
