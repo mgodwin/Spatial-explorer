@@ -842,13 +842,16 @@ export function effects(idx, repoRoot, mid, { maxNodes = 500 } = {}) {
   const seen = new Map([[mid, { later: false, tx: false, maybe: false, parent: null, line: null, self: null }]]);
   const items = new Map();
   const isSelf = (st, e) => st.self && (ownerOf(e.to) === st.self || idx.ancestors(st.self).includes(ownerOf(e.to)));
-  const pathTo = (id) => { const p = []; for (let c = id; c; c = seen.get(c)?.parent) p.unshift(c); return p; };
+  // a node is a method, or an inherited method running for a known subclass ("id|Subclass"), so the
+  // same base method reached for two subclasses follows each one's hooks
+  const idOf = (k) => k.split('|')[0];
+  const pathTo = (k) => { const p = []; for (let c = k; c; c = seen.get(c)?.parent) p.unshift(idOf(c)); return p; };
   const add = (key, it) => { if (!items.has(key)) items.set(key, it); };
   let q = [mid];
   while (q.length && seen.size < maxNodes) {
     const next = [];
-    for (const id of q) {
-      const st = seen.get(id);
+    for (const k of q) {
+      const st = seen.get(k), id = idOf(k);
       const tr = txRanges(id);
       for (const e of F.out.get(id) || []) {
         if (e.conf === 'override' && !isSelf(st, e)) continue;
@@ -856,7 +859,7 @@ export function effects(idx, repoRoot, mid, { maxNodes = 500 } = {}) {
         const afterCommit = e.kind === 'implied' && /commit|rollback/.test(e.event || '');
         const tx = !later && !afterCommit && (st.tx || tr.some(([a, b]) => e.line >= a && e.line <= b) || (e.kind === 'implied' && TX_EVENTS.test(e.event || '')));
         const maybe = st.maybe || e.conf === 'choice' || e.conf === 'guess';
-        const base = { via: id, line: e.line, later, tx, maybe, path: pathTo(id) };
+        const base = { via: id, line: e.line, later, tx, maybe, path: pathTo(k) };
         if (e.kind === 'write') {
           const cols = [...(F.columns.writesAt.get(`${id}|${e.line}`) || [])];
           const op = /destroy|delete/.test(e.persist) ? 'destroy' : /new record|create|insert|find_or_create/.test(e.persist) ? 'create' : 'update';
@@ -869,7 +872,8 @@ export function effects(idx, repoRoot, mid, { maxNodes = 500 } = {}) {
         }
         if (e.kind === 'later') add(`job:${e.to || e.cls}`, { type: e.mail ? 'mail' : 'job', name: e.mail ? (e.to || e.cls) : ownerOf(e.to), ...base, later: st.later, escapes: tx && !maybe && !st.later });
         const self = e.kind === 'call' ? (e.self ? st.self : e.conf === 'override' ? st.self : e.recvType || null) : null;
-        if (e.to && !seen.has(e.to)) { seen.set(e.to, { later, maybe, tx: tx || (e.kind === 'implied' && TX_EVENTS.test(e.event || '')), parent: id, line: e.line, self }); next.push(e.to); }
+        const nk = e.to && self && ownerOf(e.to) !== self ? `${e.to}|${self}` : e.to;
+        if (e.to && !seen.has(nk)) { seen.set(nk, { later, maybe, tx: tx || (e.kind === 'implied' && TX_EVENTS.test(e.event || '')), parent: k, line: e.line, self }); next.push(nk); }
       }
     }
     q = next;

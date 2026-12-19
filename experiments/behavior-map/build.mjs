@@ -103,6 +103,7 @@ for (const [core, ents] of byCore) {
     core: { id: core, at: c.file ? `${c.file}:${c.line}` : null, methods: c.methods },
     steps: [...steps.values()].sort((a, b) => (a.lane === 'later') - (b.lane === 'later') || a.hops - b.hops).map(({ via, ...x }) => x),
     things: { create: [...things.create], update: [...things.update], destroy: destroyed },
+    deep: L.deep?.[core] || null,
     world: [...world.keys()], risk, leads: [...leads].map(([id, v]) => ({ id, ...v })), score: Math.round(score * 10) / 10,
   });
 }

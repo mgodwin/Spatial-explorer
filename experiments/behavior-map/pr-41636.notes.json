@@ -1,0 +1,40 @@
+{
+ "_note": "Written by Claude from the PR's diff; the list of behavior changes beside it comes from prdiff.mjs.",
+ "number": 41636,
+ "url": "https://github.com/mastodon/mastodon/pull/41636",
+ "title": "Add broadcast relays",
+ "story": [
+  {"h": "Before", "t": "A relay is a hub server that swaps public posts between many small servers. An admin pasted a relay's inbox URL, and from then on every public post from every person here was sent to it."},
+  {"h": "This PR", "t": "The admin now adds a relay by its handle (@relay@hub.example) and picks two things: “broadcast” (it only receives our posts, we don't trust posts it forwards) and “requires opt-in”. People get a new page, Settings → Privacy → Manage your relays, to opt in to opt-in relays."},
+  {"h": "So", "t": "Public posts go to an opt-in relay only for people who ticked it. Blocking a relay's account now also opts you out of it. Existing relays keep sending everyone's posts unless the admin changes them."}
+ ],
+ "notes": {
+  "Form::RelayPreferencesBatch#save": {"name": "Someone opts in or out of relays", "t": "New page. Opting out of a relay blocks the relay's account for you; opting back in unblocks it.", "miss": "The index sees “Changes RelayPreference” but misses the bulk insert (upsert_all) that creates the rows, so “Creates RelayPreference” is missing."},
+  "Admin::RelaysController#create": {"t": "Adding a relay now looks up its account first. The new steps (account deletion, email block) are what happens if that lookup finds the relay's server says the account is suspended; for a normal relay they don't run.", "noise": true},
+  "BlockService#call": {"t": "Blocking an account that is a relay now also records “don't send my posts to this relay”, in the same transaction as the block."},
+  "Admin::RelaysController#destroy": {"t": "Deleting a relay now also deletes everyone's opt-in choices for it (cascade)."},
+  "DeleteAccountService#call": {"t": "Deleting an account now also deletes its relay choices (cascade). Same 3 extra rows show up on the other happenings that delete accounts."},
+  "ActivityPub::ProcessAccountService#call": {"t": "Same cascade: if a remote account is deleted here, its relay choices go too.", "same": "DeleteAccountService#call"},
+  "Scheduler::UserCleanupScheduler#perform": {"t": "Same cascade, through the nightly clean-up of unconfirmed sign-ups.", "same": "DeleteAccountService#call"}
+ },
+ "unseen": [
+  {"t": "Which relays get a post. All four places that pick relay inboxes now filter by the author's opt-in (Relay.enabled.for_account). The map sees “Other servers” before and after, so it can't show that the list of servers changed.", "at": "app/lib/status_reach_finder.rb:90"},
+  {"t": "Which relays we trust. Posts forwarded by a “broadcast” relay are no longer treated as coming from a relay.", "at": "app/lib/activitypub/activity/announce.rb:82"}
+ ],
+ "scenarios": [
+  {"title": "Ana opts in to a new opt-in relay", "earlier": "The admin adds @relay@hub.example as broadcast, requires opt-in", "ships": "Ana ticks it in Manage your relays", "later": "Ana posts publicly",
+   "without": ["No such setting; every relay gets every public post", "neutral"], "with": ["Ana's post goes to the relay; Ben's (not opted in) doesn't", "good"], "verdict": "Better", "at": "app/models/relay.rb:34"},
+  {"title": "A relay added before the upgrade, typed by URL", "earlier": "Admin added https://relay.example/inbox last year; it's been working", "ships": "Upgrade runs the backfill migration", "later": "The migration looks for an account whose inbox is exactly that URL",
+   "without": ["Relay keeps working", "good"], "with": ["Found: kept, now linked to its account. Not found (e.g. the relay's actor has a different inbox URL, or it never accepted): the relay row is deleted with no warning, and posts stop flowing", "bad"], "verdict": "Worse for some servers", "sure": "Possible, not checked against real relays. The code comments say “This should not happen”.", "at": "db/post_migrate/20261123145826_backfill_relays_account_id.rb:14"},
+  {"title": "Ben blocks a relay that doesn't require opt-in", "earlier": "An old relay is set to send everyone's posts", "ships": "Ben blocks the relay's account", "later": "Ben posts publicly",
+   "without": ["Post still goes to the relay", "neutral"], "with": ["Post still goes to the relay: the block is recorded as an opt-out, but non-opt-in relays ignore opt-outs", "neutral"], "verdict": "Same", "sure": "From the for_account scope: requires_opt_in = false matches whatever the preference says.", "at": "app/models/relay.rb:34"},
+  {"title": "A broadcast relay forwards someone else's post", "earlier": "The admin set the relay to broadcast", "ships": "The relay sends us a post by @cara@far.example", "later": "We decide whether to trust it as relayed",
+   "without": ["Accepted like any relay's", "neutral"], "with": ["Not trusted as relayed (broadcast relays only receive)", "good"], "verdict": "Better", "at": "app/lib/activitypub/activity.rb:185"}
+ ],
+ "migrations": [
+  {"file": "db/migrate/20261123103147_add_uri_to_relays.rb", "what": "Three columns on relays, with defaults", "size": "Relays table: a handful of rows", "risk": "low"},
+  {"file": "db/migrate/20261123115445_create_relay_preferences.rb", "what": "New table, one row per person per relay", "size": "Starts empty", "risk": "low"},
+  {"file": "db/migrate/20261123122202_add_account_id_to_relays.rb", "what": "Link each relay to its account", "size": "A handful of rows", "risk": "low"},
+  {"file": "db/post_migrate/20261123145826_backfill_relays_account_id.rb", "what": "Fill in the link; deletes any relay whose account it can't find, then makes the link required", "size": "A handful of rows, but each is a whole relay connection", "risk": "high"}
+ ]
+}

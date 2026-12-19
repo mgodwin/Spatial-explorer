@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { getIndex, REPOS } from '../../server/server.js';
 import { entries, effects, flowIndex } from '../../server/flow.js';
 const repo = process.argv[2] || 'mastodon';
-const idx = await getIndex(repo);
+const idx = await getIndex(repo, process.env.REV || undefined);
 const root = REPOS[repo];
 const F = flowIndex(idx, root);
 const ownerOf = (t) => t.replace(/[#.][^#.]+$/, '');
@@ -23,6 +23,9 @@ function core(id, depth = 0) {
     const ww = weight(e.to);
     if (ww > bw) { bw = ww; best = e.to; }
   }
+  // the callee must do all of the writing: if the caller also saves records itself, it is the work
+  const writes = (x) => new Set(fxOf(x).items.filter((it) => it.type === 'db' && !it.maybe && !it.later).map((it) => `${it.model}|${it.op}`));
+  if (best) { const mine = writes(id), theirs = writes(best); for (const k of mine) if (!theirs.has(k)) best = null; }
   if (best && bw >= 0.6 * w && ownerOf(best) !== ownerOf(id)) return core(best, depth + 1);
   if (best && bw >= 0.6 * w && depth === 0) return core(best, depth + 1); // own helper (e.g. a private do_x)
   return id;

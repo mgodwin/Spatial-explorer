@@ -1,0 +1,39 @@
+// Behavior diff of one commit: two behavior maps (parent and commit) compared happening by happening.
+// A happening is matched by its ways in (routes, commands); a change counts when a step, link or risk
+// differs and the PR touched the file behind it (or the change comes from the schema, like a cascade).
+// Usage: node experiments/behavior-map/prdiff.mjs base.map.json head.map.json <repoDir> <sha> out.json
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+const [, , baseF, headF, dir, sha, outF] = process.argv;
+const A = JSON.parse(fs.readFileSync(baseF, 'utf8')), B = JSON.parse(fs.readFileSync(headF, 'utf8'));
+const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' });
+const files = git('diff', '--name-only', `${sha}^`, sha).trim().split('\n');
+const touched = (at) => !!at && files.includes(at.split(':')[0]);
+const byStart = (m) => { const r = new Map(); for (const h of m.happenings) for (const s of h.starts) r.set(s.text, h); return r; };
+const SA = byStart(A), SB = byStart(B);
+const stepKey = (s) => `${s.lane}|${s.label}`;
+const changes = [], done = new Set();
+for (const [t, h] of SB) {
+  const o = SA.get(t);
+  const k = `${o?.id}>${h.id}`; if (done.has(k)) continue; done.add(k);
+  if (!o) { changes.push({ kind: 'new', id: h.id, name: h.name, starts: h.starts.map((s) => s.text), steps: h.steps, leads: h.leads.map((l) => l.id) }); continue; }
+  const os = new Map(o.steps.map((s) => [stepKey(s), s])), hs = new Map(h.steps.map((s) => [stepKey(s), s]));
+  const coreTouched = touched(h.core.at) || touched(o.core.at) || h.starts.some((s) => touched(s.at));
+  const added = [...hs].filter(([x, s]) => !os.has(x) && (coreTouched || touched(s.at))).map(([, s]) => s);
+  const removed = [...os].filter(([x, s]) => !hs.has(x) && (coreTouched || touched(s.at))).map(([, s]) => s);
+  // the same effect moved between "right away" and "later"
+  const moved = [];
+  for (const a of added.slice()) { const r = removed.find((x) => x.label === a.label); if (r) { moved.push({ label: a.label, from: r.lane, to: a.lane }); added.splice(added.indexOf(a), 1); removed.splice(removed.indexOf(r), 1); } }
+  const risk = h.risk.map((r) => r.t).filter((x) => !o.risk.some((r) => r.t === x)).map((x) => ({ now: x, was: o.risk.find((r) => r.t.split(',')[0] === x.split(',')[0])?.t || null }));
+  const lo = new Set(o.leads.map((l) => l.id)), lh = new Set(h.leads.map((l) => l.id));
+  const leadsAdded = coreTouched ? [...lh].filter((x) => !lo.has(x)) : [], leadsRemoved = coreTouched ? [...lo].filter((x) => !lh.has(x)) : [];
+  if (added.length || removed.length || moved.length || risk.length || leadsAdded.length || leadsRemoved.length || (coreTouched && o.id !== h.id))
+    changes.push({ kind: 'changed', id: h.id, was: o.id, name: h.name, starts: [t], added, removed, moved, risk, leadsAdded, leadsRemoved, coreTouched });
+}
+for (const [t, h] of SA) if (!SB.has(t)) changes.push({ kind: 'gone', id: h.id, name: h.name, starts: [t] });
+const things = B.things.filter((x) => !A.things.some((y) => y.id === x.id)).map((x) => x.id);
+const migrations = files.filter((f) => /^db\/(post_)?migrate\//.test(f)).map((f) => ({ file: f, text: git('show', `${sha}:${f}`) }));
+const out = { sha, subject: git('log', '-1', '--format=%s', sha).trim(), author: git('log', '-1', '--format=%an', sha).trim(), date: git('log', '-1', '--format=%as', sha).trim(), files: files.length, changes, newThings: things, migrations };
+fs.writeFileSync(outF, JSON.stringify(out));
+for (const c of changes) console.log(c.kind, c.name, c.kind === 'changed' ? JSON.stringify({ add: c.added.map(stepKey), rm: c.removed.map(stepKey), mv: c.moved, risk: c.risk, la: c.leadsAdded, lr: c.leadsRemoved }) : '');
+console.log('new things', things, 'migrations', migrations.map((m) => m.file));

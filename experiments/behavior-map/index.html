@@ -30,7 +30,7 @@ header .sub{color:var(--mute);font-size:13px}
 .app{display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);height:calc(100% - 59px)}
 nav{border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;overflow:hidden}
 .tabs{display:flex;border-bottom:1px solid var(--line)}
-.tabs button{flex:1;border:0;background:none;padding:12px 6px;cursor:pointer;font-weight:600;font-size:14px;color:var(--mute);border-bottom:2px solid transparent;min-height:44px}
+.tabs button{flex:1;border:0;background:none;padding:12px 4px;cursor:pointer;font-weight:600;font-size:13px;white-space:nowrap;color:var(--mute);border-bottom:2px solid transparent;min-height:44px}
 .tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
 .tabs small{font-weight:400;margin-left:4px}
 .sort{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px;color:var(--mute);align-items:center}
@@ -92,6 +92,62 @@ section > h4{font-size:13px;font-weight:600;color:var(--mute);margin:0 0 8px}
 .grid3 .h:last-child{border-bottom:0}
 .grid3 .h:hover{text-decoration:underline}
 .c-create{color:var(--create)}.c-update{color:var(--update)}.c-destroy{color:var(--destroy)}
+.badge{font-size:11px;font-weight:500;background:var(--panel);color:var(--mute);border:1px solid var(--line);border-radius:999px;padding:0 6px;white-space:nowrap}
+.sure{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel);font-size:14px;max-width:80ch;margin:0 0 22px}
+.sure b{flex:none;border-radius:6px;padding:1px 8px;font-size:12px}
+.sure .high{background:var(--createbg);color:var(--create)}.sure .medium{background:var(--worldbg);color:var(--world)}.sure .low{background:var(--destroybg);color:var(--destroy)}
+.branches{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.br{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:12px}
+.br h5{margin:0 0 8px;font-size:14px;line-height:1.35}
+.br ul{list-style:none;margin:0;padding:0;font-size:14px}
+.br li{display:flex;gap:8px;padding:3px 0}
+.br li i{font-style:normal;flex:none;width:16px;text-align:center;font-weight:700}
+.yes{color:var(--create)}.no{color:var(--destroy)}.to{color:var(--update)}
+.br a.code,.cite{font-size:12px;color:var(--mute)}
+.recs{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}
+.rec{border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
+.rec h5{margin:0;padding:8px 12px;font-size:14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px}
+.rec h5 small{font-weight:400;color:var(--mute)}
+.rec table{width:100%;border-collapse:collapse;font-size:13px}
+.rec td{overflow-wrap:anywhere;padding:5px 12px;border-top:1px solid var(--line)}
+.rec td:first-child{font-family:"IBM Plex Mono",monospace;color:var(--mute)}
+.rec td.was{color:var(--mute);text-decoration:line-through}
+.rec td.now{background:var(--updatebg);color:var(--update);font-weight:600}
+.io{border-collapse:collapse;font-size:14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.io th,.io td{padding:7px 12px;border-top:1px solid var(--line);text-align:left}
+.io th{font-weight:600;font-size:13px;color:var(--mute);border-top:0}
+.io td.out{font-weight:600}
+.scroll{overflow-x:auto}
+.prnote{display:inline-block;margin:0 0 16px;font-size:13px;background:var(--updatebg);color:var(--update);border-radius:6px;padding:3px 10px;border:0;cursor:pointer}
+.story{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 0 26px}
+.story div{border-top:3px solid var(--ink);padding-top:8px;font-size:15px}
+.story b{display:block;font-size:13px;color:var(--mute)}
+.chg{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:12px 14px;margin:0 0 10px}
+.chg h5{margin:0 0 6px;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.chg h5 button{border:0;background:none;padding:0;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.chg p{margin:4px 0;font-size:14px;max-width:80ch}
+.kind{font-size:11px;font-weight:600;border-radius:4px;padding:1px 6px}
+.kind.new{background:var(--createbg);color:var(--create)}.kind.changed{background:var(--updatebg);color:var(--update)}.kind.gone{background:var(--destroybg);color:var(--destroy)}.kind.noise{background:var(--jobbg);color:var(--job)}
+.delta{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.delta span{font-size:13px;border-radius:6px;padding:2px 8px}
+.delta .p{background:var(--createbg);color:var(--create)}.delta .m{background:var(--destroybg);color:var(--destroy);text-decoration:line-through}.delta .r{background:var(--worldbg);color:var(--world)}
+.miss{color:var(--world);font-size:13px}
+.scen{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.sc{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.sc h5{margin:0;font-size:15px}
+.tl{list-style:none;margin:0;padding:0 0 0 14px;border-left:2px solid var(--line);font-size:14px}
+.tl li{margin:0 0 6px;position:relative}.tl li::before{content:"";position:absolute;left:-19px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--mute)}
+.tl b{font-size:12px;color:var(--mute);display:block}
+.fork{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.fork div{border-radius:8px;padding:8px 10px;font-size:13px;background:var(--bg)}
+.fork b{display:block;font-size:12px;color:var(--mute)}
+.fork .good{background:var(--createbg)}.fork .bad{background:var(--destroybg)}
+.verdict{align-self:flex-start;font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px}
+.v-better{background:var(--createbg);color:var(--create)}.v-worse{background:var(--destroybg);color:var(--destroy)}.v-same{background:var(--jobbg);color:var(--job)}
+.mig{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:10px 14px;margin:0 0 8px;font-size:14px}
+.mig .risk{justify-self:end;align-self:start}
+.risk.low{background:var(--jobbg);color:var(--job)}.risk.high{background:var(--destroybg);color:var(--destroy)}
+@media(max-width:760px){.story{grid-template-columns:1fr}.fork{grid-template-columns:1fr}}
 .src{font-size:13px;color:var(--mute);border-top:1px solid var(--line);padding-top:12px;margin-top:30px}
 .src a{color:var(--mute)}
 .foot{font-size:12px;color:var(--mute);margin-top:6px}
@@ -110,6 +166,7 @@ section > h4{font-size:13px;font-weight:600;color:var(--mute);margin:0 0 8px}
       <button role="tab" id="tab-h" data-t="h" aria-selected="true">Happenings<small id="nh"></small></button>
       <button role="tab" id="tab-t" data-t="t" aria-selected="false">Things<small id="nt"></small></button>
       <button role="tab" id="tab-w" data-t="w" aria-selected="false">Outside<small id="nw"></small></button>
+      <button role="tab" id="tab-p" data-t="p" aria-selected="false">Changes<small>1</small></button>
     </div>
     <div class="sort" id="sort">Order
       <button id="s-who" aria-pressed="true" data-s="who">By who starts it</button>
@@ -127,7 +184,7 @@ const short = (c) => c.split('::').pop();
 const AUD = { people: 'People using the app', staff: 'Moderators and admins', servers: 'Other servers', schedule: 'On a schedule', operator: 'The operator, from the command line' };
 const WHO = { http: 'web', federation: 'server', scheduled: 'timer', cli: 'tootctl' };
 let D, S = { tab: 'h', sort: 'who', q: '', sel: null, open: {} };
-let H = new Map(), T = new Map(), W = new Map();
+let H = new Map(), T = new Map(), W = new Map(), PR = null, PRS = new Set();
 
 const src = (at) => { if (!at || !D.sha) return null; const [f, l] = at.split(':'); return `https://github.com/mastodon/mastodon/blob/${D.sha}/${f}${l ? '#L' + l : ''}`; };
 const dotsFor = (h) => {
@@ -162,6 +219,8 @@ function renderList() {
     const named = ts.filter((t) => t.what), rest = ts.filter((t) => !t.what);
     html += `<h3>Main records<span>${named.length}</span></h3>` + named.map((t) => row('t' + t.i, t.name, `${t.n} happenings`)).join('');
     if (rest.length) html += `<h3>Everything else that gets written<span>${rest.length}</span></h3>` + rest.slice(0, S.q || S.open.rest ? 999 : 15).map((t) => row('t' + t.i, t.name, `${t.n}`)).join('') + (!S.q && !S.open.rest && rest.length > 15 ? `<button class="more" data-more="rest">${rest.length - 15} more</button>` : '');
+  } else if (S.tab === 'p') {
+    html += `<h3>Pull requests, as behavior changes<span>1</span></h3>` + row('p41636', '#41636 Add broadcast relays', 'Nov 24');
   } else {
     html += `<h3>Where effects leave the app<span>${D.world.length}</span></h3>` + D.world.filter((w) => match(w.name + ' ' + w.what)).map((w) => row('w' + w.id, w.name, `${w.by.length} happenings`)).join('');
   }
@@ -172,13 +231,50 @@ function hLinks(ids, note) {
   return `<div class="links">${ids.map((id) => H.get(id)).filter(Boolean).map((h) => `<button class="link" data-k="h${h.i}">${esc(h.name)}${note ? `<small>${esc(note(h))}</small>` : ''}</button>`).join('')}</div>`;
 }
 
+const cite = (at) => { const u = src(at); return at ? (u ? `<a class="cite" href="${esc(u)}" target="_blank" rel="noopener">${esc(at.split('/').pop())}</a>` : `<span class="cite">${esc(at)}</span>`) : ''; };
+const mark = (m) => m === 1 ? '<i class="yes">✓</i>' : m === 0 ? '<i class="no">✕</i>' : '<i class="to">→</i>';
+function deepBranches(d) {
+  return `<section><h4>When it plays out differently${d.focus ? ` · focus: ${esc(d.focus)}` : ''}</h4><div class="branches">${d.branches.map((b) => `<div class="br"><h5>${esc(b.when)}</h5><ul>${b.then.map(([t, m]) => {
+    if (typeof m === 'string' && m.startsWith('link:')) { const t2 = H.get(m.slice(5)); return `<li>${mark(2)}<span>${t2 ? `<a href="#h${t2.i}">${esc(t)}</a>` : esc(t)}</span></li>`; }
+    return `<li>${mark(m)}<span>${esc(t)}</span></li>`; }).join('')}</ul>${cite(b.at)}</div>`).join('')}</div><div class="foot">Examples written by Claude from the code at each link; the branch points come from the conditions in that code.</div></section>`;
+}
+function deepRest(d) {
+  const recs = `<section><h4>Before and after, as records</h4><div class="recs">${d.records.map((r) => { const t = T.get(r.thing); return `<div class="rec"><h5>${t ? `<a href="#t${t.i}">${esc(r.thing)}</a>` : esc(r.thing)}<small>${esc(r.note)}</small></h5><table>${r.rows.map(([f, a, b]) => `<tr><td>${esc(f)}</td><td class="was">${esc(a)}</td><td class="now">${esc(b)}</td></tr>`).join('')}</table></div>`; }).join('')}</div><div class="foot">Sample values.</div></section>`;
+  const io = d.io ? `<section><h4>Input → output: ${esc(d.io.title)}</h4><div class="scroll"><table class="io"><tr>${d.io.cols.map((c) => `<th>${esc(c)}</th>`).join('')}<th>Result</th></tr>${d.io.rows.map(([ins, out, m]) => `<tr>${ins.map((x) => `<td>${esc(x)}</td>`).join('')}<td class="out ${m ? 'yes' : 'no'}">${m ? '✓' : '✕'} ${esc(out)}</td></tr>`).join('')}</table></div><div class="foot">${cite(d.io.at)}</div></section>` : '';
+  return recs + io;
+}
+function showP() {
+  const p = PR;
+  const hn = (id) => H.get(id);
+  const link = (id, name) => { const h = hn(id); return h ? `<button data-k="h${h.i}">${esc(h.name || name)}</button>` : esc(name); };
+  const chg = p.changes.filter((c) => !p.notes[c.id]?.same).map((c) => {
+    const n = p.notes[c.id] || {};
+    const same = p.changes.filter((x) => p.notes[x.id]?.same === c.id);
+    const kind = n.noise ? 'noise' : c.kind;
+    const delta = c.kind === 'new' ? (hn(c.id)?.steps || []).map((s) => `<span class="p">+ ${esc(s.label)}</span>`).join('') + (hn(c.id)?.leads || []).map((l) => `<span class="p">+ can lead to ${esc(hn(l.id)?.name || l.id)}</span>`).join('')
+      : [...c.added.map((s) => `<span class="p">+ ${esc(s.label)}${s.lane === 'later' ? ' (later)' : ''}</span>`), ...c.removed.map((s) => `<span class="m">${esc(s.label)}</span>`), ...c.moved.map((m) => `<span class="r">${esc(m.label)}: ${m.from === 'now' ? 'right away → later' : 'later → right away'}</span>`), ...c.risk.map((r) => `<span class="r">${esc(r.now.replace(/^Deletes [^,]+, and /, ''))}${r.was ? ` (was ${esc((/up to (\d+)/.exec(r.was) || [, 'none'])[1])})` : ''}</span>`), ...(c.leadsAdded || []).map((id) => `<span class="p">+ can lead to ${esc(hn(id)?.name || id)}</span>`)].join('');
+    return `<div class="chg"><h5><span class="kind ${kind}">${kind === 'noise' ? 'changed, mostly noise' : kind}</span>${link(c.id, n.name || c.name)}</h5>${n.t ? `<p>${esc(n.t)}</p>` : ''}<div class="delta">${delta}</div>${same.length ? `<p class="cite">Same change on: ${same.map((x) => link(x.id, x.name)).join(', ')}</p>` : ''}${n.miss ? `<p class="miss">Can't see: ${esc(n.miss)}</p>` : ''}</div>`;
+  }).join('');
+  const nt = p.newThings.map((id) => { const t = T.get(id); return t ? `<button class="link" data-k="t${t.i}">New record: ${esc(id)}</button>` : ''; }).join('');
+  $('#main').innerHTML = `
+    <div class="kicker">Pull request · <a href="${esc(p.url)}" target="_blank" rel="noopener">#${p.number}</a> · ${esc(p.author)} · ${esc(p.date)} · ${p.files} files</div>
+    <h2>${esc(p.title)}</h2>
+    <div class="story">${p.story.map((s) => `<div><b>${esc(s.h)}</b>${esc(s.t)}</div>`).join('')}</div>
+    <section><h4>What behavior changed · computed by comparing the map before and after</h4>${chg}<div class="links" style="margin-top:8px">${nt}</div></section>
+    <section><h4>What the map can't see in this PR</h4>${p.unseen.map((u) => `<div class="chg"><p>${esc(u.t)} ${cite(u.at)}</p></div>`).join('')}</section>
+    <section><h4>What happens when…</h4><div class="scen">${p.scenarios.map((s) => `<div class="sc"><h5>${esc(s.title)}</h5><ul class="tl"><li><b>Earlier</b>${esc(s.earlier)}</li><li><b>PR ships</b>${esc(s.ships)}</li><li><b>Later</b>${esc(s.later)}</li></ul><div class="fork"><div class="${s.without[1]}"><b>Without the PR</b>${esc(s.without[0])}</div><div class="${s.with[1]}"><b>With the PR</b>${esc(s.with[0])}</div></div><span class="verdict v-${/worse/i.test(s.verdict) ? 'worse' : /better/i.test(s.verdict) ? 'better' : 'same'}">${esc(s.verdict)}</span>${s.sure ? `<span class="cite">${esc(s.sure)}</span>` : ''}${cite(s.at)}</div>`).join('')}</div></section>
+    <section><h4>Database migrations</h4>${p.migrations.map((m) => { const n = p.notes_m?.[m.file] || p.migrationsInfo?.find((x) => x.file === m.file) || {}; return `<div class="mig"><span><b>${esc(n.what || m.file)}</b><br><span class="cite">${esc(n.size || '')} · ${cite(m.file)}</span></span><span class="risk ${n.risk}">${n.risk === 'high' ? 'Can delete data' : 'Low risk'}</span></div>`; }).join('')}</section>
+    <div class="src">Scenarios, the story and the notes are written by Claude from the diff. The list of changes and the new record come from indexing the commit and its parent.</div>`;
+}
+
 function showH(h) {
   const lane = (k, title, sub) => {
     const st = h.steps.filter((s) => s.lane === k);
     return `<div class="lane"><b>${title}<small>${sub}</small></b><div class="steps">${st.length ? st.map((s) => {
       const key = s.kind === 'world' ? 'w' + s.ref : s.ref ? 't' + T.get(s.ref)?.i : '';
       const lab = s.kind === 'world' ? s.label : s.label;
-      return `<button class="step ${s.kind}${s.escapes ? ' esc' : ''}" ${key ? `data-k="${key}"` : 'disabled'} title="${esc((s.at || '') + (s.escapes ? ' · happens inside a transaction: if it rolls back, this already went out' : ''))}">${esc(lab)}${s.n > 1 ? `<span class="x">×${s.n}</span>` : ''}</button>`;
+      const bd = (h.deep?.badges?.[s.lane + '|' + s.label] || h.deep?.badges?.[s.label] || []).map((b) => `<span class="badge">${esc(b)}</span>`).join('');
+      return `<button class="step ${s.kind}${s.escapes ? ' esc' : ''}" ${key ? `data-k="${key}"` : 'disabled'} title="${esc((s.at || '') + (s.escapes ? ' · happens inside a transaction: if it rolls back, this already went out' : ''))}">${esc(lab)}${s.n > 1 ? `<span class="x">×${s.n}</span>` : ''}${bd}</button>`;
     }).join('') : '<span class="empty">Nothing here</span>'}</div></div>`;
   };
   const starts = h.starts.map((s) => { const u = src(s.at); return `<a class="start" ${u ? `href="${esc(u)}" target="_blank" rel="noopener"` : ''}><span class="who">${WHO[s.kind] || s.kind}</span><code>${esc(s.text)}</code></a>`; }).join('');
@@ -188,11 +284,15 @@ function showH(h) {
     <h2>${esc(h.name)}</h2>
     ${h.what ? `<p class="what">${esc(h.what)}</p>` : '<p class="auto">Named from its route; nobody has described it yet.</p>'}
     ${h.risk.length ? `<div class="risks">${h.risk.map((r) => `<span class="risk ${r.k}">${esc(r.t)}</span>`).join('')}</div>` : ''}
+    ${PRS.has(h.id) ? `<button class="prnote" data-k="p41636">Changed by #41636 Add broadcast relays</button>` : ''}
+    ${h.deep ? `<div class="sure"><b class="${h.deep.sure.level}">How sure: ${h.deep.sure.level}</b><span>${esc(h.deep.sure.text)} ${cite(h.deep.sure.at)}</span></div>` : ''}
     <section><h4>Starts from</h4><div class="starts">${starts}</div></section>
+    ${h.deep ? deepBranches(h.deep) : ''}
     <section><h4>What happens</h4><div class="lanes">
       ${lane('now', 'Right away', 'while the request waits')}
       ${lane('later', 'Later', 'in background jobs')}
     </div><div class="foot">Green creates, blue changes, red deletes, amber leaves the app. Tap one to open it.</div></section>
+    ${h.deep ? deepRest(h.deep) : ''}
     ${h.leads.length ? `<section><h4>Can lead to</h4>${hLinks(h.leads.map((l) => l.id), (x) => x.risk.some((r) => r.k === 'deletes') ? 'deletes data' : '')}</section>` : ''}
     ${h.from?.length ? `<section><h4>Also happens as part of</h4>${hLinks(h.from)}</section>` : ''}
     <div class="src">View source: ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener"><code>${esc(h.core.id)}</code></a>` : `<code>${esc(h.core.id)}</code>`} · reaches ${h.core.methods} methods${h.alias?.length ? ` · same as ${h.alias.length} other way${h.alias.length > 1 ? 's' : ''} in` : ''}</div>`;
@@ -230,6 +330,7 @@ function select(k, push = true) {
   if (kind === 'h') showH(D.happenings[+id]);
   else if (kind === 't') showT(D.things[+id]);
   else if (kind === 'w') showW(W.get(id));
+  else if (kind === 'p') showP();
   if (kind !== S.tab) setTab(kind, false);
   else renderList();
   $('#main').scrollTop = 0;
@@ -257,16 +358,18 @@ $('#q').addEventListener('input', (e) => { S.q = e.target.value.trim().toLowerCa
 addEventListener('hashchange', () => { const k = location.hash.slice(1); if (k && k !== S.sel) select(k, false); });
 addEventListener('claude:export', (e) => e.detail.setRows('#list', D.happenings.map((h) => ({ Happening: h.name, 'Who starts it': AUD[h.aud], 'Starts from': h.starts.map((s) => s.text).join('; '), Creates: h.things.create.map(short).join(', '), Changes: h.things.update.map(short).join(', '), Deletes: h.things.destroy.map(short).join(', '), 'Reaches': h.world.join(', '), Risk: h.risk.map((r) => r.t).join('; ') }))));
 
-fetch('data.json').then((r) => r.json()).then((d) => {
+Promise.all([fetch('data.json').then((r) => r.json()), fetch('pr-41636.json').then((r) => r.json())]).then(([d, pr]) => {
+  PR = pr; pr.migrationsInfo = pr.migrationsInfo || [];
   D = d;
   d.happenings.forEach((h, i) => { h.i = i; H.set(h.id, h); for (const a of h.alias || []) H.set(a, h); });
   d.things.forEach((t, i) => { t.i = i; T.set(t.id, t); });
   for (const w of d.world) W.set(w.id, w);
+  for (const c of pr.changes) { const h = H.get(c.id); if (h) PRS.add(h.id); }
   $('#nh').textContent = d.happenings.length; $('#nt').textContent = d.things.length; $('#nw').textContent = d.world.length;
   $('#sub').textContent = `${d.counts.entries} ways in (routes, commands, timers, federation) · ${d.counts.readOnly} only read`;
   let start = location.hash.slice(1);
-  if (!/^[htw]/.test(start)) { try { start = localStorage.getItem('bm-sel') || ''; } catch {} }
-  if (!/^[htw]/.test(start) || (start[0] !== 'w' && !(start[0] === 'h' ? d.happenings : d.things)[+start.slice(1)])) start = 'h' + H.get('FollowService#call').i;
+  if (!/^[htwp]/.test(start)) { try { start = localStorage.getItem('bm-sel') || ''; } catch {} }
+  if (!/^[htwp]/.test(start) || (start[0] !== 'w' && start[0] !== 'p' && !(start[0] === 'h' ? d.happenings : d.things)[+start.slice(1)])) start = 'h' + H.get('FollowService#call').i;
   select(start);
 }).catch((e) => { $('#main').innerHTML = `<p class="empty">Could not load the map: ${esc(e.message)}</p>`; });
 }
