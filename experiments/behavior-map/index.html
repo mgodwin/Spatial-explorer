@@ -91,6 +91,23 @@ section > h4{font-size:13px;font-weight:600;color:var(--mute);margin:0 0 8px}
 .grid3 .h{display:block;width:100%;border:0;background:none;text-align:left;padding:4px 0;cursor:pointer;font-size:14px;border-bottom:1px solid var(--line)}
 .grid3 .h:last-child{border-bottom:0}
 .grid3 .h:hover{text-decoration:underline}
+.tabs{flex-wrap:wrap}.tabs button{flex:1 0 33%}
+.glance{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 26px}
+.glance div{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:10px 14px;min-width:120px;flex:1}
+.glance b{display:block;font-size:26px;line-height:1.1;letter-spacing:-.02em}
+.glance span{font-size:13px;color:var(--mute)}
+.flows{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.flow{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:12px 14px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:6px}
+.flow:hover{border-color:var(--ink)}
+.flow b{font-size:16px}.flow i{font-style:normal;font-size:12px;color:var(--mute)}.flow p{margin:0;font-size:14px}
+.rows{border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
+.rows > div{display:grid;grid-template-columns:minmax(0,220px) minmax(0,1fr);gap:12px;padding:9px 14px;border-top:1px solid var(--line);font-size:14px;align-items:baseline}
+.rows > div:first-child{border-top:0}
+.rows .m{color:var(--mute);font-size:13px}
+.pipe{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.pipe code{background:var(--hover);border-radius:4px;padding:2px 7px}.pipe .arrow{margin:0 2px}
+.tag{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--mute);margin-left:6px}
+.note{font-size:13px;color:var(--mute);max-width:70ch}
+@media(max-width:760px){.rows > div{grid-template-columns:1fr;gap:2px}}
 .c-create{color:var(--create)}.c-update{color:var(--update)}.c-destroy{color:var(--destroy)}
 .src{font-size:13px;color:var(--mute);border-top:1px solid var(--line);padding-top:12px;margin-top:30px}
 .src a{color:var(--mute)}
@@ -107,9 +124,12 @@ section > h4{font-size:13px;font-weight:600;color:var(--mute);margin:0 0 8px}
 <div class="app">
   <nav>
     <div class="tabs" role="tablist">
+      <button role="tab" id="tab-o" data-t="o" aria-selected="false" hidden>Overview</button>
       <button role="tab" id="tab-h" data-t="h" aria-selected="true">Happenings<small id="nh"></small></button>
       <button role="tab" id="tab-t" data-t="t" aria-selected="false">Things<small id="nt"></small></button>
+      <button role="tab" id="tab-s" data-t="s" aria-selected="false" hidden>Stores<small id="ns"></small></button>
       <button role="tab" id="tab-w" data-t="w" aria-selected="false">Outside<small id="nw"></small></button>
+      <button role="tab" id="tab-r" data-t="r" aria-selected="false" hidden>Running</button>
     </div>
     <div class="sort" id="sort">Order
       <button id="s-who" aria-pressed="true" data-s="who">By who starts it</button>
@@ -166,6 +186,13 @@ function renderList() {
     const named = ts.filter((t) => t.what), rest = ts.filter((t) => !t.what);
     html += `<h3>Main records<span>${named.length}</span></h3>` + named.map((t) => row('t' + t.i, t.name, `${t.n} happenings`)).join('');
     if (rest.length) html += `<h3>Everything else that gets written<span>${rest.length}</span></h3>` + rest.slice(0, S.q || S.open.rest ? 999 : 15).map((t) => row('t' + t.i, t.name, `${t.n}`)).join('') + (!S.q && !S.open.rest && rest.length > 15 ? `<button class="more" data-more="rest">${rest.length - 15} more</button>` : '');
+  } else if (S.tab === 'o') {
+    html += `<h3>Start here</h3>` + row('o', 'What this app is');
+    html += `<h3>Core flows to read first<span>${D.overview.start.length}</span></h3>` + D.overview.start.map((x) => row('h' + H.get(x.id).i, H.get(x.id).name)).join('');
+  } else if (S.tab === 's') {
+    html += `<h3>Where data is stored<span>${D.stores.length}</span></h3>` + D.stores.filter((x) => match(x.name + ' ' + x.role + ' ' + x.what)).map((x) => row('s' + x.id, x.name, x.role)).join('');
+  } else if (S.tab === 'r') {
+    html += `<h3>Running it</h3>` + RUN.map(([id, name]) => row('r' + id, name)).join('');
   } else {
     html += `<h3>Where effects leave the app<span>${D.world.length}</span></h3>` + D.world.filter((w) => match(w.name + ' ' + w.what)).map((w) => row('w' + w.id, w.name, `${w.by.length} happenings`)).join('');
   }
@@ -228,12 +255,81 @@ function showW(w) {
     ${Object.keys(AUD).map((a) => { const g = by.filter((h) => h.aud === a).sort((x, y) => !!y.what - !!x.what || y.score - x.score); return g.length ? `<section><h4>${AUD[a]} · ${g.length}</h4>${hLinks(g.map((h) => h.id), (h) => (h.steps.find((s) => s.ref === w.id)?.lane === 'now' ? 'right away' : 'later'))}</section>` : ''; }).join('')}`;
 }
 
+const RUN = [['ship', 'Build and ship'], ['settings', 'Settings'], ['watch', 'Monitoring']];
+const srcLink = (at, label) => { const u = src(at); return u ? `<a href="${esc(u)}" target="_blank" rel="noopener"><code>${esc(label || at)}</code></a>` : `<code>${esc(label || at)}</code>`; };
+const hBrief = (h) => [h.starts.length > 1 ? `${h.starts.length} ways in` : esc(h.starts[0].text), h.things.create.length ? `creates ${h.things.create.length}` : '', h.things.update.length ? `changes ${h.things.update.length}` : '', h.things.destroy.length ? `deletes ${h.things.destroy.length}` : '', h.world.length ? `reaches ${h.world.map((w) => W.get(w)?.name).join(', ')}` : ''].filter(Boolean).join(' · ');
+
+function showO() {
+  const O = D.overview, R = D.running;
+  const changing = D.happenings.reduce((n, h) => n + h.starts.length, 0);
+  const st = (D.stores || []).map((x) => `<button class="link" data-k="s${esc(x.id)}">${esc(x.name)}<small>${esc(x.role)}</small></button>`).join('');
+  const ship = R ? [R.dockerfiles.length ? `Docker image (${R.dockerfiles.map((d) => d.file).join(', ')})` : '', ...R.platforms.map((p) => p.name)].filter(Boolean) : [];
+  $('#main').innerHTML = `
+    <div class="kicker">App overview</div>
+    <h2>${esc((D.meta?.title || '').replace(/, by behavior$/, '') || 'This app')}</h2>
+    <p class="what">${esc(O.what)}</p>
+    <p class="what">${esc(O.how)}</p>
+    <div class="glance">
+      <div><b>${D.counts.entries}</b><span>ways in (routes)</span></div>
+      <div><b>${changing}</b><span>change data, as ${D.happenings.length} happenings</span></div>
+      <div><b>${D.counts.readOnly}</b><span>only read (dashboards, reports)</span></div>
+      <div><b>${D.things.length}</b><span>kinds of record written</span></div>
+      <div><b>${(D.stores || []).length}</b><span>stores, ${D.world.length} outside systems</span></div>
+    </div>
+    <section><h4>Core flows to read first</h4><div class="flows">${O.start.map((x, n) => { const h = H.get(x.id); return `<button class="flow" data-k="h${h.i}"><i>${n + 1} · ${esc(AUD[h.aud])}</i><b>${esc(h.name)}</b><p>${esc(x.why)}</p><i>${hBrief(h)}</i></button>`; }).join('')}</div></section>
+    <section><h4>Where data is stored</h4><div class="links">${st}</div></section>
+    ${R ? `<section><h4>Running it</h4><div class="links">${RUN.map(([id, name]) => `<button class="link" data-k="r${id}">${name}<small>${id === 'ship' ? esc(ship.join(', ')) : id === 'settings' ? `${R.settings.length} settings` : esc([R.monitoring.health.length ? 'health check' : '', R.monitoring.logNames.length ? `${R.monitoring.logNames.length} log channels` : ''].filter(Boolean).join(', '))}</small></button>`).join('')}</div></section>` : ''}
+    <p class="note">The description and the choice of core flows were written by Claude after reading the README, routes, schema and deploy files. Everything else on these pages is read from the code.</p>`;
+}
+
+function showS(x) {
+  const tl = x.tables.map((t) => { const th = t.thing && T.get(t.thing); return th ? `<button class="link" data-k="t${th.i}">${esc(t.name)}</button>` : `<span class="link" style="cursor:default">${esc(t.name)}</span>`; }).join('');
+  const by = x.by.map((id) => H.get(id)).filter(Boolean).sort((a, b) => !!b.what - !!a.what || b.score - a.score);
+  $('#main').innerHTML = `
+    <div class="kicker">Store · ${esc(x.role)}</div>
+    <h2>${esc(x.name)}</h2>
+    <p class="what">${esc(x.what)}</p>
+    ${x.tables.length ? `<section><h4>${x.kind === 'topics' ? 'Topics' : 'Tables'} · ${x.tables.length}</h4><div class="links">${tl}</div></section>` : ''}
+    <section><h4>Written by · ${by.length} happenings${x.everyRequest ? ', and every signed-in request' : ''}</h4>${by.length ? hLinks(by.slice(0, S.open['s' + x.id] ? 999 : 24).map((h) => h.id)) + (by.length > 24 && !S.open['s' + x.id] ? `<button class="more" data-more="s${esc(x.id)}">${by.length - 24} more</button>` : '') : '<span class="empty">Nothing writes it</span>'}</section>
+    ${x.settings.length ? `<section><h4>Turned on and pointed with</h4><div class="rows">${x.settings.map((e) => `<div><code>${esc(e.name)}</code><span class="m">read at ${srcLink(e.at)}${e.documented ? `<span class="tag">in ${esc(e.documented)}</span>` : ''}</span></div>`).join('')}</div></section>` : ''}`;
+}
+
+function showR(id) {
+  const R = D.running;
+  let body = '';
+  if (id === 'ship') {
+    const df = R.dockerfiles.map((d) => `<div><span>${srcLink(d.file + ':1', d.file)}</span><span><div class="pipe">${d.stages.map((x) => `<code>${esc(x.as || x.from)}</code>`).join('<span class="arrow">→</span>')}</div><span class="m">port ${esc(d.expose.join(', ') || '?')} · runs ${esc(d.cmd || '?')}</span></span></div>`).join('');
+    const steps = (a) => `<div class="pipe">${a.map((x) => `<code>${esc(x)}</code>`).join('<span class="arrow">→</span>')}</div>`;
+    const comp = R.compose.map((c) => `<div><span>${srcLink(c.file + ':1', c.file)}</span><span>${c.services.map((v) => `<code>${esc(v.name)}</code>${v.image ? ` <span class="m">${esc(v.image)}</span>` : ''}${v.depends.length ? ` <span class="m">needs ${esc(v.depends.join(', '))}</span>` : ''}${v.health ? ` <span class="tag">health: ${esc(v.health)}</span>` : ''}`).join('<br>')}</span></div>`).join('');
+    const wf = R.workflows.map((w) => `<div><span>${srcLink(w.file + ':1', w.name)}</span><span><span class="m">on ${esc([...w.triggers, ...w.tags.map((t) => 'tag ' + t), ...w.branches.map((b) => 'branch ' + b)].join(', '))}</span>${w.runs.length ? steps(w.runs.map((r) => r.replace(/^pnpm (run )?/, ''))) : ''}${w.pushesImage ? `<span class="m">builds and pushes a Docker image${w.platforms ? ` for ${esc(w.platforms)}` : ''}${w.images.length ? ` to ${esc(w.images.join(', '))}` : ''}</span>` : ''}</span></div>`).join('');
+    body = `<h2>Build and ship</h2>
+      <section><h4>Build</h4><div class="rows">${R.build.build.length ? `<div><span>Build</span>${steps(R.build.build)}</div>` : ''}${R.build.docker.length ? `<div><span>Build inside Docker</span>${steps(R.build.docker)}</div>` : ''}${R.build.start ? `<div><span>Start</span><code>${esc(R.build.start)}</code></div>` : ''}</div></section>
+      ${df ? `<section><h4>Docker image</h4><div class="rows">${df}</div></section>` : ''}
+      ${comp ? `<section><h4>Ways to run it together with its database</h4><div class="rows">${comp}</div></section>` : ''}
+      ${wf ? `<section><h4>Pipelines (GitHub Actions)</h4><div class="rows">${wf}</div></section>` : ''}
+      ${R.platforms.length ? `<section><h4>Hosting set up for</h4><div class="links">${R.platforms.map((p) => `<a class="link" ${src(p.file) ? `href="${esc(src(p.file))}" target="_blank" rel="noopener"` : ''}>${esc(p.name)}<small>${esc(p.file)}</small></a>`).join('')}</div></section>` : ''}`;
+  } else if (id === 'settings') {
+    body = `<h2>Settings</h2><p class="what">${R.settings.length} environment variables the code reads, grouped by their names. Tagged ones are also written down in a compose file, app.json or an env sample.</p>` + R.groups.map((g) => { const xs = R.settings.filter((x) => x.group === g.id && match(x.name)); return xs.length ? `<section><h4>${esc(g.name)} · ${xs.length}</h4><div class="rows">${xs.map((e) => `<div><code>${esc(e.name)}</code><span class="m">read ${e.n}× · ${srcLink(e.at[0])}${e.documented ? `<span class="tag">in ${esc(e.documented)}</span>` : ''}</span></div>`).join('')}</div></section>` : ''; }).join('');
+  } else {
+    const M = R.monitoring, mon = R.settings.filter((x) => x.group === 'monitoring');
+    body = `<h2>Monitoring</h2>
+      <section><h4>Health check</h4>${M.health.length ? `<div class="rows">${M.health.map((f) => `<div><span>${srcLink(f + ':1', f)}</span><span class="m">used by ${esc(R.compose.flatMap((c) => c.services.filter((v) => v.health && /heartbeat|health/.test(v.health)).map((v) => c.file)).join(', ') || 'nothing found')}</span></div>`).join('')}</div>` : '<span class="empty">None found</span>'}</section>
+      <section><h4>Log channels</h4>${M.logNames.length ? `<div class="cols">${M.logNames.map((n) => `<code>${esc(n)}</code>`).join('')}</div><p class="note">Turned on with DEBUG, for example <code>DEBUG=${esc(M.logNames[0].split(':')[0])}:*</code>.</p>` : '<span class="empty">None found</span>'}</section>
+      <section><h4>Monitoring libraries</h4>${M.libs.length ? `<div class="cols">${M.libs.map((n) => `<code>${esc(n)}</code>`).join('')}</div>` : ''}<p class="note">${['Sentry', 'Datadog', 'New Relic', 'OpenTelemetry', 'Prometheus metrics'].some((n) => M.libs.includes(n)) ? '' : 'No error tracker, metrics or tracing library is installed.'}</p></section>
+      ${mon.length ? `<section><h4>Settings for it</h4><div class="rows">${mon.map((e) => `<div><code>${esc(e.name)}</code><span class="m">${srcLink(e.at[0])}</span></div>`).join('')}</div></section>` : ''}`;
+  }
+  $('#main').innerHTML = `<div class="kicker">Running it</div>${body}`;
+}
+
 function select(k, push = true) {
   S.sel = k;
   const kind = k[0], id = k.slice(1);
   if (kind === 'h') showH(D.happenings[+id]);
   else if (kind === 't') showT(D.things[+id]);
   else if (kind === 'w') showW(W.get(id));
+  else if (kind === 'o') showO();
+  else if (kind === 's') showS(D.stores.find((x) => x.id === id));
+  else if (kind === 'r') showR(id);
   if (kind !== S.tab) setTab(kind, false);
   else renderList();
   $('#main').scrollTop = 0;
@@ -249,7 +345,7 @@ function setTab(t, pick = true) {
 
 document.addEventListener('click', (e) => {
   const m = e.target.closest('[data-more]');
-  if (m) { S.open[m.dataset.more] = true; if (m.dataset.more[0] === 't' && m.dataset.more.length > 2 && S.sel?.[0] === 't') showT(D.things[+S.sel.slice(1)]); renderList(); return; }
+  if (m) { S.open[m.dataset.more] = true; if (m.dataset.more[0] === 's' && S.sel?.[0] === 's') showS(D.stores.find((x) => x.id === S.sel.slice(1))); if (m.dataset.more[0] === 't' && m.dataset.more.length > 2 && S.sel?.[0] === 't') showT(D.things[+S.sel.slice(1)]); renderList(); return; }
   const k = e.target.closest('[data-k]');
   if (k && k.dataset.k) select(k.dataset.k);
   const tab = e.target.closest('.tabs button');
@@ -271,11 +367,16 @@ fetch('data.json').then((r) => r.json()).then((d) => {
   d.happenings.forEach((h, i) => { h.i = i; H.set(h.id, h); for (const a of h.alias || []) H.set(a, h); });
   d.things.forEach((t, i) => { t.i = i; T.set(t.id, t); });
   for (const w of d.world) W.set(w.id, w);
+  if (d.overview) $('#tab-o').hidden = false;
+  if (d.stores?.length) { $('#tab-s').hidden = false; $('#ns').textContent = d.stores.length; }
+  if (d.running) $('#tab-r').hidden = false;
   $('#nh').textContent = d.happenings.length; $('#nt').textContent = d.things.length; $('#nw').textContent = d.world.length;
   $('#sub').textContent = `${d.counts.entries} ways in (${M.ways || 'routes, commands, timers, federation'}) · ${d.counts.readOnly} only read`;
   let start = location.hash.slice(1);
-  if (!/^[htw]/.test(start)) { try { start = localStorage.getItem('bm-sel') || ''; } catch {} }
-  if (!/^[htw]/.test(start) || (start[0] !== 'w' && !(start[0] === 'h' ? d.happenings : d.things)[+start.slice(1)])) start = 'h' + (H.get(M.start || 'FollowService#call') || d.happenings[0]).i;
+  if (!/^[htwosr]/.test(start)) { try { start = localStorage.getItem('bm-sel') || ''; } catch {} }
+  if (/^[osr]/.test(start) && !(start === 'o' ? d.overview : start[0] === 's' ? d.stores?.find((x) => x.id === start.slice(1)) : d.running && RUN.some(([id]) => id === start.slice(1)))) start = '';
+  if (!start && d.overview) start = 'o';
+  if (!/^[htwosr]/.test(start) || (/^[ht]/.test(start) && !(start[0] === 'h' ? d.happenings : d.things)[+start.slice(1)])) start = 'h' + (H.get(M.start || 'FollowService#call') || d.happenings[0]).i;
   select(start);
 }).catch((e) => { $('#main').innerHTML = `<p class="empty">Could not load the map: ${esc(e.message)}</p>`; });
 }

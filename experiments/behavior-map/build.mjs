@@ -166,6 +166,22 @@ const live = new Set(happenings.flatMap((h) => [h.id, ...(h.alias || [])]));
 for (const t of things) for (const op of ['create', 'update', 'destroy']) t.by[op] = t.by[op].filter((id) => live.has(id));
 for (const w of world) w.by = w.by.filter((id) => live.has(id));
 const meta = P.meta || null;
-const out = { repo: d.repo, meta, background: [...background.values()], sha: process.env.SHA || null, counts: { entries: d.entries.length, readOnly: d.entries.length - happenings.reduce((n, h) => n + h.starts.length, 0), models: d.models.length }, happenings, things, world };
+// ---- app overview: how it runs (ops.mjs facts) and where data is stored
+const ops = process.env.OPS && fs.existsSync(process.env.OPS) ? JSON.parse(fs.readFileSync(process.env.OPS, 'utf8')) : null;
+const happeningOf = (id) => happenings.find((h) => h.id === id || (h.alias || []).includes(id));
+const stores = (P.STORES || []).map((st) => {
+  const by = new Set(), tables = [];
+  if (st.models) { for (const t of things) { tables.push({ name: t.table || t.name, thing: t.id }); for (const op of ['create', 'update', 'destroy']) t.by[op].forEach((x) => by.add(x)); } }
+  if (st.sql) for (const x of (ops?.stores || []).filter((x) => x.kind === 'sql' && x.dir === st.sql)) tables.push(...x.tables.filter((t) => !/_mv$/.test(t)).map((t) => ({ name: t, at: x.file })));
+  if (st.topics) tables.push(...(ops?.topics || []).map((t) => ({ name: t.name, at: t.at })));
+  if (st.world) (world.find((w) => w.id === st.world)?.by || []).forEach((x) => by.add(x));
+  if (st.fx) for (const [core, c] of Object.entries(d.cores)) if (c.fx.some((f) => f.type === st.fx && !background.has(bgKey(f)))) { const h = happeningOf(core); if (h) by.add(h.id); }
+  const bg = [...background.values()].some((b) => b.type === st.fx);
+  return { id: st.id, name: st.name, role: st.role, what: st.what, kind: st.topics ? 'topics' : 'tables', tables, by: [...by], everyRequest: bg,
+    settings: (ops?.settings || []).filter((x) => st.env?.test(x.name)).map((x) => ({ name: x.name, at: x.at[0], documented: x.documented })) };
+});
+const overview = P.OVERVIEW ? { ...P.OVERVIEW, start: P.OVERVIEW.start.map((x) => ({ ...x, id: happeningOf(x.id)?.id })).filter((x) => x.id) } : null;
+const running = ops ? { groups: ops.groups, settings: ops.settings, dockerfiles: ops.dockerfiles, compose: ops.compose, workflows: ops.workflows, platforms: ops.platforms, build: ops.build, monitoring: ops.monitoring } : null;
+const out = { repo: d.repo, meta, background: [...background.values()], sha: process.env.SHA || null, counts: { entries: d.entries.length, readOnly: d.entries.length - happenings.reduce((n, h) => n + h.starts.length, 0), models: d.models.length }, happenings, things, world, stores, overview, running };
 fs.writeFileSync(outF, JSON.stringify(out));
 console.log(`happenings ${happenings.length}, things ${things.length}, world ${world.length}, ${(JSON.stringify(out).length / 1024) | 0} KB`);
