@@ -26,6 +26,11 @@ const [ROOT_ARG = '.', REV] = process.argv.slice(2);
 const ROOT = path.resolve(ROOT_ARG);
 const sha1 = (s) => crypto.createHash('sha1').update(s).digest('hex');
 
+// ---------------------------------------------------------------- finalize entities
+const symOf = (n) => { let s = n && checker.getSymbolAtLocation(n); if (s && s.flags & ts.SymbolFlags.Alias) { try { s = checker.getAliasedSymbol(s); } catch { /* unresolved */ } } return s; };
+const entityOfSymbol = (s) => { for (const d of s?.declarations || []) { if (classId.has(d)) return classId.get(d); } return null; };
+const entityOfExpr = (n) => entityOfSymbol(symOf(n));
+
 // ---------------------------------------------------------------- source access
 function listFiles() {
   try {
@@ -243,6 +248,7 @@ for (const file of files) {
       const nm = m.name && (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name) || ts.isPrivateIdentifier(m.name)) ? m.name.text : m.name ? m.name.getText() : null;
       const isStatic = (ts.getModifiers(m) || []).some((x) => x.kind === ts.SyntaxKind.StaticKeyword);
       const ds = decorators(m).map((d) => [decoName(d), d]);
+      if (ts.isSetAccessor(m) && m.body && nm) { addMethod(m, eid, `${nm}=`, isStatic, file, { property: true }); continue; }
       if ((ts.isMethodDeclaration(m) || ts.isGetAccessor(m)) && m.body && nm) {
         const meth = addMethod(m, eid, nm, isStatic, file, ts.isGetAccessor(m) ? { property: true } : {});
         for (const [dn] of ds) if (HOOKS[dn] && meth) e.rails.callbacks.push({ event: HOOKS[dn], method: nm, target: meth.id, line: loc(m)[0], file, on: null, if: null, unless: null });
@@ -319,10 +325,272 @@ for (const r of pendingRoutes) {
 
 for (const [sig, impl] of overloads) if (declId.has(impl)) declId.set(sig, declId.get(impl));
 
-// ---------------------------------------------------------------- finalize entities
-const symOf = (n) => { let s = n && checker.getSymbolAtLocation(n); if (s && s.flags & ts.SymbolFlags.Alias) { try { s = checker.getAliasedSymbol(s); } catch { /* unresolved */ } } return s; };
-const entityOfSymbol = (s) => { for (const d of s?.declarations || []) { if (classId.has(d)) return classId.get(d); } return null; };
-const entityOfExpr = (n) => entityOfSymbol(symOf(n));
+// ---------------------------------------------------------------- React front ends
+// A browser app's ways in are the things a person does on a screen, not routes on a server:
+//   - JSX event props (onClick, onChange, onSubmit, onDrop, and component callbacks like onAddCard) become entry
+//     points of kind 'ui', named from what the element shows ("Click "Delete" in CardActionsMenu");
+//   - useEffect callbacks become 'ui' entry points too (the component appears or its inputs change);
+//   - functions handed to listener registrations (wsClient.addOnChange(fn, 'block'), addEventListener('keydown', fn))
+//     become entry points of kind 'event';
+//   - <Route path=...> elements become screens, and the JSX render tree says which screens show each component.
+// Client state: Redux Toolkit createSlice() is a store entity (lane model, table "store.<name>") whose actions write it;
+// createAsyncThunk payload functions are methods, and the slices that handle thunk.fulfilled are written when it finishes.
+// Inner functions of components and hooks (const onSave = useCallback(() => ...)) become methods, so a handler that
+// calls them resolves.
+const UI = { screens: [] };
+const sliceAction = new Map(); // declaration node of an action creator -> { slice, reducer }
+const thunkDecl = new Map(); // VariableDeclaration of a createAsyncThunk -> method id
+const handledBy = new Map(); // declaration node (action creator or thunk) -> [{ slice, phase }]
+const calleeName = (c) => (ts.isIdentifier(c) ? c.text : ts.isPropertyAccessExpression(c) ? c.name.text : null);
+const declOf = (n) => { const s = symOf(n); return s?.valueDeclaration || s?.declarations?.[0] || null; };
+const hasJsx = (n) => { let f = false; const v = (x) => { if (f) return; if (ts.isJsxElement(x) || ts.isJsxSelfClosingElement(x) || ts.isJsxFragment(x)) f = true; else ts.forEachChild(x, v); }; v(n); return f; };
+const moduleOwner = (file) => {
+  const fm = modId(file);
+  for (const id of [fm, `${fm}::module`]) if (entities.get(id)?.kind === 'module') return id;
+  const id = entities.has(fm) ? `${fm}::module` : fm;
+  addEntity(id, 'module', file, null);
+  return id;
+};
+const strOf = (n) => {
+  if (!n) return null;
+  if (ts.isStringLiteralLike(n)) return n.text.trim() || null;
+  let found = null;
+  const v = (x) => {
+    if (found) return;
+    if ((ts.isPropertyAssignment(x) || ts.isJsxAttribute(x)) && /^(defaultMessage|text)$/.test(x.name.getText()) && x.initializer && ts.isStringLiteralLike(x.initializer)) { found = x.initializer.text; return; }
+    if (ts.isJsxText(x) && x.text.trim()) { found = x.text.trim().replace(/\s+/g, ' '); return; }
+    ts.forEachChild(x, v);
+  };
+  if (ts.isJsxExpression(n) && n.expression && ts.isStringLiteralLike(n.expression)) return n.expression.text;
+  v(n);
+  return found;
+};
+const tagText = (el) => (ts.isJsxElement(el) ? el.openingElement.tagName : el.tagName).getText();
+function jsxLabel(open) {
+  const attrs = open.attributes.properties.filter(ts.isJsxAttribute);
+  for (const k of ['name', 'title', 'aria-label', 'text', 'label', 'placeholder', 'tooltip', 'buttonText', 'confirmButtonText', 'heading']) {
+    const a = attrs.find((p) => p.name.getText() === k);
+    const s = a && strOf(a.initializer);
+    if (s && s.length < 60) return s;
+  }
+  if (ts.isJsxElement(open.parent)) { const s = strOf(open.parent); if (s && s.length < 60) return s; }
+  const ic = attrs.find((p) => /icon/i.test(p.name.getText()));
+  if (ic) { let t = null; const v = (x) => { if (t) return; if (ts.isJsxSelfClosingElement(x) || ts.isJsxOpeningElement(x)) t = x.tagName.getText(); else ts.forEachChild(x, v); }; v(ic); if (t) return `${t.replace(/Icon$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} icon`; }
+  const id = attrs.find((p) => /^(id|className)$/.test(p.name.getText()));
+  const s = id && strOf(id.initializer);
+  return s && s.length < 40 ? s : null;
+}
+const EVENT_VERB = { onClick: 'Click', onMouseDown: 'Press', onChange: 'Change', onSubmit: 'Submit', onDrop: 'Drop on', onBlur: 'Leave', onFocus: 'Focus', onKeyDown: 'Press a key in', onKeyUp: 'Press a key in', onKeyPress: 'Press a key in', onPaste: 'Paste into', onDoubleClick: 'Double-click', onDragStart: 'Drag', onDragEnd: 'Drag', onSelect: 'Select' };
+const words = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase();
+function uiText(attr, open, comp) {
+  const ev = attr.name.getText();
+  const verb = EVENT_VERB[ev] || words(ev.replace(/^on/, '')).replace(/^./, (c) => c.toUpperCase());
+  const label = jsxLabel(open);
+  const tag = open.tagName.getText();
+  const what = label ? `"${label}"` : /^[a-z]/.test(tag) ? tag : tag.split('.').pop();
+  return `${verb} ${what} in ${comp}`;
+}
+// <X/> -> the component's method id (function, const arrow, memo/connect wrapper, class render)
+function componentOf(tagName, depth = 0) {
+  if (depth > 4) return null;
+  const d = declOf(tagName);
+  if (!d) return null;
+  if (declId.has(d)) return declId.get(d);
+  if (ts.isClassDeclaration(d) && classId.has(d)) return methods.has(`${classId.get(d)}#render`) ? `${classId.get(d)}#render` : null;
+  if (ts.isVariableDeclaration(d) && d.initializer) {
+    let x = d.initializer;
+    while (x && ts.isCallExpression(x)) { const a = x.arguments.find((y) => ts.isIdentifier(y) || isFn(y) || ts.isCallExpression(y)); if (!a) { x = ts.isCallExpression(x.expression) ? x.expression : null; continue; } x = a; }
+    if (x && isFn(x) && declId.has(x)) return declId.get(x);
+    if (x && ts.isIdentifier(x)) return componentOf(x, depth + 1);
+  }
+  if (ts.isExportAssignment(d)) { const x = d.expression; if (ts.isIdentifier(x)) return componentOf(x, depth + 1); if (ts.isCallExpression(x)) { const a = x.arguments.find(ts.isIdentifier); if (a) return componentOf(a, depth + 1); } }
+  return null;
+}
+const pendingRefs = []; // { node (handler expression), route, ui }
+// callback props: <Kanban addCard={addCard}/> binds Kanban's Props.addCard to that function, so props.addCard() inside Kanban resolves
+const propBind = new Map(); // PropertySignature -> Set of method ids
+const propAlias = new Map(); // PropertySignature -> Set of PropertySignature (onClick={props.onClick} pass-through)
+const pendingProps = [];
+const rendersOf = new Map(); // component method id -> Set of tag name nodes
+for (const file of files) {
+  const sf = program.getSourceFile(abs(file));
+  if (!sf) continue;
+  // the nearest enclosing method and the top-level component it belongs to
+  const visit = (n, enc, comp) => {
+    if (declId.has(n) && n !== enc?.node) {
+      const id = declId.get(n);
+      const m = methods.get(id);
+      enc = { node: n, id, m };
+      if (!comp || !methods.get(comp)) comp = entities.get(m.owner)?.kind === 'class' && methods.has(`${m.owner}#render`) ? `${m.owner}#render` : id;
+    }
+    // createSlice / createAsyncThunk / actions export
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && ts.isCallExpression(n.initializer)) {
+      const fn = calleeName(n.initializer.expression);
+      const arg = n.initializer.arguments[0];
+      if (fn === 'createSlice' && arg && ts.isObjectLiteralExpression(arg)) {
+        const prop = (k) => arg.properties.find((p) => p.name?.getText() === k);
+        const nameP = prop('name');
+        const sname = nameP && ts.isPropertyAssignment(nameP) && ts.isStringLiteralLike(nameP.initializer) ? nameP.initializer.text : n.name.text.replace(/Slice$/, '');
+        const id = `${modId(file)}::${n.name.text}`;
+        const e = addEntity(id, 'store', file, n);
+        e.name = sname; e._store = true; e.table = `store.${sname}`; e.store = { kind: 'redux', slice: sname, reducers: [] };
+        const init = prop('initialState');
+        let cols = [];
+        try { const t = init && checker.getTypeAtLocation(ts.isPropertyAssignment(init) ? init.initializer : init.name); cols = t ? t.getProperties().map((p) => p.getName()) : []; } catch { /* untyped */ }
+        tables[e.table] = cols;
+        const red = prop('reducers');
+        if (red && ts.isPropertyAssignment(red) && ts.isObjectLiteralExpression(red.initializer)) e.store.reducers = red.initializer.properties.map((p) => p.name?.getText()).filter(Boolean);
+        const extra = prop('extraReducers');
+        if (extra) {
+          const v = (x) => {
+            let key = null;
+            if (ts.isCallExpression(x) && calleeName(x.expression) === 'addCase' && x.arguments[0]) key = x.arguments[0];
+            if (ts.isComputedPropertyName(x)) key = x.expression;
+            if (key) {
+              let phase = 'action', k = key;
+              if (ts.isPropertyAccessExpression(k) && /^(fulfilled|pending|rejected)$/.test(k.name.text)) { phase = k.name.text; k = k.expression; }
+              if (ts.isPropertyAccessExpression(k) && k.name.text === 'type') k = k.expression;
+              const d = declOf(ts.isPropertyAccessExpression(k) ? k.name : k);
+              if (d) { if (!handledBy.has(d)) handledBy.set(d, []); handledBy.get(d).push({ slice: id, phase }); }
+            }
+            ts.forEachChild(x, v);
+          };
+          v(extra);
+        }
+        UI.stores ||= []; UI.stores.push(id);
+      }
+      if (fn === 'createAsyncThunk' && n.initializer.arguments.some(isFn)) {
+        const f = n.initializer.arguments.find(isFn);
+        const m = addMethod(f, moduleOwner(file), n.name.text, true, file, { thunk: ts.isStringLiteralLike(arg) ? arg.text : n.name.text });
+        if (m) thunkDecl.set(n, m.id);
+      }
+    }
+    if (ts.isVariableDeclaration(n) && ts.isObjectBindingPattern(n.name) && n.initializer && ts.isPropertyAccessExpression(n.initializer) && n.initializer.name.text === 'actions') {
+      const sd = declOf(n.initializer.expression);
+      const sid = sd && ts.isVariableDeclaration(sd) && ts.isIdentifier(sd.name) ? `${modId(rel(sd.getSourceFile().fileName))}::${sd.name.text}` : null;
+      if (sid) for (const el of n.name.elements) sliceAction.set(el, { slice: sid, reducer: (el.propertyName || el.name).getText() });
+    }
+    if (enc && comp) {
+      const compM = methods.get(comp);
+      const compName = compM ? (compM.name === 'render' ? compM.owner.split('::').pop() : compM.name) : '?';
+      const inUi = /\.(tsx|jsx)$/.test(file) || /^use[A-Z]/.test(compM?.name || '');
+      // inner named functions of components and hooks
+      if (inUi && ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+        let f = n.initializer;
+        if (ts.isCallExpression(f) && /^(useCallback|useMemo|debounce|throttle)$/.test(calleeName(f.expression) || '') && isFn(f.arguments[0]) && calleeName(f.expression) !== 'useMemo') f = f.arguments[0];
+        if (isFn(f) && !declId.has(f)) addMethod(f, enc.m.owner, `${compName}/${n.name.text}`, true, file, { inner: comp });
+      }
+      if (inUi && ts.isFunctionDeclaration(n) && n.name && n.body && !declId.has(n)) addMethod(n, enc.m.owner, `${compName}/${n.name.text}`, true, file, { inner: comp });
+      // JSX event props
+      if (ts.isJsxAttribute(n) && /^on[A-Z]/.test(n.name.getText()) && n.initializer && ts.isJsxExpression(n.initializer) && n.initializer.expression) {
+        const open = n.parent.parent;
+        const x = n.initializer.expression;
+        const route = { kind: 'ui', text: uiText(n, open, compName) };
+        const ui = { component: comp, event: n.name.getText(), element: open.tagName.getText(), label: jsxLabel(open) };
+        if (isFn(x)) addMethod(x, enc.m.owner, `${compName}/${n.name.getText()}@${loc(x)[0]}`, true, file, { route, ui, visibility: 'public' });
+        else pendingRefs.push({ node: x, route, ui });
+      }
+      if (ts.isJsxAttribute(n) && n.initializer && ts.isJsxExpression(n.initializer) && n.initializer.expression && /^[A-Z]/.test(n.parent.parent.tagName.getText())) {
+        const x = n.initializer.expression;
+        if (isFn(x) && !declId.has(x)) addMethod(x, enc.m.owner, `${compName}/${n.name.getText()}@${loc(x)[0]}`, true, file, { inner: comp });
+        if (isFn(x) || ts.isIdentifier(x) || ts.isPropertyAccessExpression(x)) pendingProps.push({ attr: n, x });
+      }
+      // useEffect: the component appears (or what it depends on changes)
+      if (ts.isCallExpression(n) && /^(useEffect|useLayoutEffect)$/.test(calleeName(n.expression) || '') && isFn(n.arguments[0])) {
+        const deps = n.arguments[1];
+        const once = deps && ts.isArrayLiteralExpression(deps) && deps.elements.length === 0;
+        addMethod(n.arguments[0], enc.m.owner, `${compName}/effect@${loc(n)[0]}`, true, file,
+          { route: { kind: 'ui', text: `${compName} appears${once ? '' : deps && ts.isArrayLiteralExpression(deps) ? ` or ${deps.elements.map((d) => text(d, 30)).join(', ')} changes` : ' or re-renders'}` }, ui: { component: comp, event: 'appear' }, visibility: 'public' });
+      }
+      // what this component renders
+      if ((ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) && /^[A-Z]/.test(n.tagName.getText())) {
+        if (!rendersOf.has(comp)) rendersOf.set(comp, []);
+        rendersOf.get(comp).push(ts.isPropertyAccessExpression(n.tagName) ? n.tagName.name : n.tagName);
+      }
+      // <Route path="/board/:id"><BoardPage/></Route>
+      if (ts.isJsxElement(n) && /Route$/.test(n.openingElement.tagName.getText())) {
+        const pa = n.openingElement.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText() === 'path');
+        if (pa) {
+          const paths = []; const v = (x) => { if (ts.isStringLiteralLike(x)) paths.push(x.text); ts.forEachChild(x, v); }; v(pa.initializer);
+          const kid = n.children.find((c) => ts.isJsxElement(c) || ts.isJsxSelfClosingElement(c));
+          const open = kid && (ts.isJsxElement(kid) ? kid.openingElement : kid);
+          const props = open ? open.attributes.properties.filter(ts.isJsxAttribute).map((p) => p.name.getText() + (p.initializer ? '=' + text(p.initializer, 20) : '')) : [];
+          if (paths.length) UI.screens.push({ paths, file, line: loc(n)[0], tag: open?.tagName.getText(), props, _tag: open?.tagName });
+        }
+      }
+    }
+    // listeners: wsClient.addOnChange(fn, 'block'), document.addEventListener('keydown', fn)
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && /^(addOn\w+|addEventListener|addListener|subscribe)$/.test(n.expression.name.text)) {
+      const recv = text(n.expression.expression, 30);
+      const strs = n.arguments.filter(ts.isStringLiteralLike).map((s) => s.text);
+      const route = { kind: 'event', text: `${recv}.${n.expression.name.text}${strs.length ? ` '${strs.join("', '")}'` : ''}`, source: recv };
+      for (const a of n.arguments) {
+        if (isFn(a) && enc) addMethod(a, enc.m.owner, `${enc.m.name}/${n.expression.name.text}@${loc(a)[0]}`, true, file, { route, visibility: 'public' });
+        else if (ts.isIdentifier(a) || ts.isPropertyAccessExpression(a)) pendingRefs.push({ node: a, route, late: true });
+      }
+    }
+    ts.forEachChild(n, (c) => visit(c, enc, comp));
+  };
+  visit(sf, null, null);
+}
+// handlers passed by reference: onClick={handleDelete}, onClick={this.deleteClicked}, addOnChange(incrementalBlockUpdate)
+for (const r of pendingRefs) {
+  let d = declOf(ts.isPropertyAccessExpression(r.node) ? r.node.name : r.node);
+  if (!d) continue;
+  let f = d.initializer || d;
+  if (f && ts.isCallExpression(f) && isFn(f.arguments[0])) f = f.arguments[0];
+  const id = declId.get(f) || declId.get(d);
+  const m = id && methods.get(id);
+  if (!m) continue;
+  if (!m.route) { m.route = r.route; if (r.ui) m.ui = r.ui; m.visibility = 'public'; }
+  else (m.alsoFrom ||= []).push(r.route.text);
+}
+const fnMethod = (x) => {
+  if (isFn(x)) return declId.get(x) || null;
+  const d = declOf(ts.isPropertyAccessExpression(x) ? x.name : x);
+  if (!d) return null;
+  let f = d.initializer || d;
+  if (f && ts.isCallExpression(f) && isFn(f.arguments[0])) f = f.arguments[0];
+  return declId.get(f) || declId.get(d) || null;
+};
+for (const { attr, x } of pendingProps) {
+  let ps = null;
+  try { ps = checker.getSymbolAtLocation(attr.name)?.declarations?.find((d) => ts.isPropertySignature(d) || ts.isPropertyDeclaration(d)); } catch { /* untyped */ }
+  if (!ps) { // no React typings installed: read the prop off the component's own props type
+    try {
+      const tag = attr.parent.parent.tagName;
+      const cm = methods.get(componentOf(ts.isPropertyAccessExpression(tag) ? tag.name : tag));
+      let t = null;
+      if (cm?.name === 'render') { const cls = [...classId].find(([, id]) => id === cm.owner)?.[0]; const h = cls?.heritageClauses?.[0]?.types?.[0]; if (h?.typeArguments?.[0]) t = checker.getTypeFromTypeNode(h.typeArguments[0]); }
+      else if (cm?._node?.parameters?.[0]) t = checker.getTypeAtLocation(cm._node.parameters[0]);
+      ps = t?.getProperty(attr.name.getText())?.declarations?.find((d) => ts.isPropertySignature(d)) || null;
+    } catch { /* untyped */ }
+  }
+  if (!ps) continue;
+  const mid = fnMethod(x);
+  if (mid) { if (!propBind.has(ps)) propBind.set(ps, new Set()); propBind.get(ps).add(mid); continue; }
+  const src = !isFn(x) && declOf(ts.isPropertyAccessExpression(x) ? x.name : x);
+  const sp = src && (ts.isPropertySignature(src) ? src : ts.isBindingElement(src) ? (() => { try { const t = checker.getTypeAtLocation(src.parent); const pn = (src.propertyName || src.name).getText(); return t.getProperty(pn)?.declarations?.find(ts.isPropertySignature); } catch { return null; } })() : null);
+  if (sp) { if (!propAlias.has(ps)) propAlias.set(ps, new Set()); propAlias.get(ps).add(sp); }
+}
+const propTargets = (ps, seen = new Set()) => {
+  if (seen.has(ps)) return [];
+  seen.add(ps);
+  return [...new Set([...(propBind.get(ps) || []), ...[...(propAlias.get(ps) || [])].flatMap((a) => propTargets(a, seen))])];
+};
+// the render tree, and which screens show each component
+const renders = new Map();
+for (const [comp, tags] of rendersOf) renders.set(comp, [...new Set(tags.map((t) => componentOf(t)).filter((x) => x && x !== comp))]);
+for (const s of UI.screens) {
+  s.component = s._tag ? componentOf(ts.isPropertyAccessExpression(s._tag) ? s._tag.name : s._tag) : null;
+  delete s._tag;
+  const seen = new Set(s.component ? [s.component] : []);
+  const q = [...seen];
+  while (q.length) for (const c of renders.get(q.shift()) || []) if (!seen.has(c)) { seen.add(c); q.push(c); }
+  for (const c of seen) { const m = methods.get(c); if (m) (m.screens ||= []).push(s.paths[0]); }
+}
+for (const [comp, kids] of renders) if (methods.has(comp)) methods.get(comp).renders = kids;
+for (const m of methods.values()) if (m.ui && methods.get(m.ui.component)?.screens) m.ui.screens = [...new Set(methods.get(m.ui.component).screens)];
 for (const e of entities.values()) {
   if (e.kind !== 'class') continue;
   const ext = (e._node.heritageClauses || []).find((h) => h.token === ts.SyntaxKind.ExtendsKeyword);
@@ -365,6 +633,7 @@ function classifyLane(e) {
   const chain = [e, ...ancestors(e.id).map((a) => entities.get(a))].map((x) => `${x.name} ${x.superclass || ''}`).join(' ');
   if (/(^|\/)(routes?|controllers?|api|handlers?|endpoints|pages\/api|app\/api)\//.test(f) || /Controller\b/.test(chain)) return 'http';
   if (/(^|\/)(queues?|tasks?|jobs?|workers?|processors?|cron|consumers?)\//.test(f) || /\b(BaseTask|CronTask|BaseProcessor|Job|Worker)\b/.test(chain)) return 'job';
+  if (e._store) return 'model';
   if (e.ar || /(^|\/)(models?|entities|schema)\//.test(f)) return 'model';
   if (/(^|\/)(emails?|mailers?|notifications?\/email)\//.test(f)) return 'mail';
   if (/(^|\/)(commands?|services?|usecases?|interactors?|domain)\//.test(f)) return 'service';
@@ -466,6 +735,7 @@ class MethodCompiler {
     h.i = this.ops.length;
     if (this.guards.length) h.guard = this.guards.map((g) => [...g]);
     if (this.regions.length) h.ctx = this.regions.map((r) => `${r[0]}:${r[1]}`);
+    if (this.sometimes) h.sometimes = 'only on undo / error';
     if (!('loc' in h)) h.loc = null;
     for (const k of Object.keys(h)) if (h[k] === undefined || h[k] === null && k !== 'loc') delete h[k];
     this.ops.push(h);
@@ -661,6 +931,7 @@ class MethodCompiler {
       if (ts.isPropertyAccessExpression(L)) {
         const recvT = L.expression.kind === K.ThisKeyword ? null : this.typeOf(L.expression);
         if (/^(ctx|context)\.body$/.test(text(L, 30)) || /^res\.(body|locals)$/.test(text(L, 30))) return this.addReturn(n.right, n, null, true);
+        { const sd = declOf(L.name); if (sd && ts.isSetAccessor(sd) && declId.has(sd)) return this.add({ k: 'CALL', label: `${text(L, 40)} =`, target: declId.get(sd), conf: 'exact', loc: loc(n), uses: this.usesOf(n.right), expr: text(n), recv: text(L.expression, 50), name: `${L.name.text}=` }); }
         if (L.expression.kind === K.ThisKeyword) return this.add({ k: 'WRITE', label: `this.${L.name.text} =`, state: 'ivar', field: `this.${L.name.text}`, loc: loc(n), uses: this.usesOf(n.right), expr: text(n) });
         if (recvT && !recvT.cls && entities.get(recvT.c)?.ar) {
           const e = entities.get(recvT.c);
@@ -802,9 +1073,15 @@ class MethodCompiler {
         this.pushGuard(d, 'loop'); this.walkFnBody(fn); this.guards.pop();
         if (op == null) op = d;
       } else {
-        if (op != null) this.pushGuard(op, 'block');
+        // a closure handed over as the callee's undo / error / cancel path runs only sometimes
+        let pname = null;
+        try { const sd = checker.getResolvedSignature(n)?.declaration; const pi = n.arguments.indexOf(fn); pname = sd?.parameters?.[pi]?.name?.getText?.() || null; } catch { /* unresolved */ }
+        const sometimes = pname && /^(undo|rollback|revert|on(Error|Fail|Failure|Cancel|Reject|Undo)|fallback|catch)/i.test(pname) ? pname : null;
+        if (sometimes) this.sometimes = (this.sometimes || 0) + 1;
+        if (op != null) this.pushGuard(op, sometimes ? `block (${sometimes})` : 'block');
         this.walkFnBody(fn);
         if (op != null) this.guards.pop();
+        if (sometimes) this.sometimes--;
       }
     }
     return op;
@@ -839,7 +1116,13 @@ class MethodCompiler {
     const label = recv ? `${text(recv, 30)}.${name}` : name || text(callee, 40);
 
     if (callee.kind === ts.SyntaxKind.SuperKeyword) return this.add({ ...base, k: 'CALL', label: 'super', super: true, target: findMethod(entities.get(this.owner)?.superclass_id, 'constructor', false) || undefined });
-    if (!recv && name === 'fetch') return this.add({ ...base, k: 'CALL', label: 'fetch', external: 'HTTP', unknown: false });
+    if (!recv && name === 'fetch') {
+      const u = this.urlOf(n.arguments[0]);
+      const mp = n.arguments[1] && ts.isObjectLiteralExpression(n.arguments[1]) ? n.arguments[1].properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText() === 'method') : null;
+      const verb = mp && ts.isStringLiteralLike(mp.initializer) ? mp.initializer.text.toUpperCase() : 'GET';
+      const path = u ? ('/' + u.split('?')[0].replace(/^\/+/, '')).replace(/\/+$/, '') || '/' : null;
+      return this.add({ ...base, k: 'CALL', label: path ? `fetch ${verb} ${path}` : 'fetch', external: 'HTTP', unknown: false, http_verb: verb, http_path: path || undefined });
+    }
     if (recv && /^(ctx|context|res|reply)$/.test(text(recv, 20)) && /^(redirect|render|json|send|sendStatus|attachment|status)$/.test(name)) {
       return this.add({ ...base, k: 'RETURN', label: `${text(recv, 20)}.${name} ${args[0] ? text(args[0], 40) : ''}`.trim(), http: true, rkind: 'http', fields: kwKeys });
     }
@@ -863,6 +1146,58 @@ class MethodCompiler {
         (args[0] && ts.isStringLiteralLike(args[0]) ? args[0].text : null) ||
         (args[1] && ts.isObjectLiteralExpression(args[1]) ? args[1].properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText() === 'name' && ts.isStringLiteralLike(p.initializer))?.initializer.text : null);
       if (ev || /^(emit|publish)$/.test(name)) return this.add({ ...base, k: 'EMIT', label: `${name} ${ev || ''}`.trim(), event: ev || label, subscribers: ev && subscribers.get(ev) || undefined });
+    }
+    // Redux Toolkit: an action creator writes its slice (and every slice that listens for it); a thunk runs its payload function
+    if (name && (sliceAction.size || thunkDecl.size)) {
+      const d = declOf(ts.isPropertyAccessExpression(callee) ? callee.name : callee);
+      const sa = d && sliceAction.get(d) || (recv && ts.isPropertyAccessExpression(recv) && recv.name.text === 'actions' ? (() => { const sd = declOf(recv.expression); return sd && ts.isVariableDeclaration(sd) && ts.isIdentifier(sd.name) ? { slice: `${modId(rel(sd.getSourceFile().fileName))}::${sd.name.text}`, reducer: name } : null; })() : null);
+      if (sa && entities.has(sa.slice)) {
+        const first = this.storeWrite(base, sa.slice, sa.reducer);
+        for (const h of (d && handledBy.get(d)) || []) if (h.slice !== sa.slice) this.storeWrite(base, h.slice, sa.reducer);
+        return first;
+      }
+      const th = d && thunkDecl.get(d);
+      if (th) return this.add({ ...base, k: 'CALL', label: `${name} (thunk)`, target: th, conf: 'exact' });
+      // a function picked into a variable: const loadAction = useMemo(() => readonly ? initialReadOnlyLoad : initialLoad) -> calls one of them
+      if (d && ts.isVariableDeclaration(d) && d.initializer && !isFn(d.initializer) && ts.isIdentifier(callee)) {
+        const picks = [];
+        const v = (x) => { if (ts.isIdentifier(x) && x !== d.name) { const xd = declOf(x); const t = xd && (thunkDecl.get(xd) || declId.get(xd) || (xd.initializer && declId.get(xd.initializer))); if (t && !picks.includes(t)) picks.push(t); } ts.forEachChild(x, v); };
+        v(d.initializer);
+        if (picks.length && picks.length <= 6) {
+          const first = this.add({ ...base, k: 'CALL', label: `${name} (${picks.length > 1 ? `one of ${picks.length}` : 'held in a variable'})`, target: picks[0], conf: picks.length > 1 ? 'prop' : 'exact', picks: picks.length > 1 ? picks : undefined });
+          for (const t of picks.slice(1)) this.add({ ...base, k: 'CALL', label: `${name} (one of ${picks.length})`, target: t, conf: 'prop' });
+          return first;
+        }
+      }
+    }
+    // useSelector(getCards) / useAppSelector((state) => state.cards.current): this component reads that slice
+    if (/^use(App)?Selector$/.test(name || '') && n.arguments[0] && UI.stores?.length) {
+      const a = n.arguments[0];
+      let slice = null;
+      if (isFn(a)) { const m = /^\s*\(?\s*(\w+)[^=]*=>\s*\1\.(\w+)/.exec(a.getText()); if (m) slice = UI.stores.find((id) => entities.get(id).store.slice === m[2]); }
+      else { const d = declOf(ts.isCallExpression(a) ? a.expression : a); const f = d && rel(d.getSourceFile().fileName); slice = f && UI.stores.find((id) => entities.get(id).files[0] === f); }
+      if (slice) { const e = entities.get(slice); return this.add({ ...base, k: 'READ', label: `select ${e.name}${isFn(a) ? '' : '.' + text(a, 40)}`, model: slice, table: e.table, query: 'select', conf: isFn(a) ? 'exact' : 'convention', store: e.store.kind }); }
+    }
+    // browser: navigation, storage, sockets
+    if (recv && /^(push|replace|goBack|goForward|go)$/.test(name) && /(^|\.)history$/i.test(text(recv, 40))) return this.add({ ...base, k: 'CALL', label: `navigate ${args[0] ? this.urlOf(args[0]) ?? text(args[0], 60) : name}`, external: 'Navigation', unknown: false });
+    if (recv && /^(window\.)?(localStorage|sessionStorage)$/.test(text(recv, 40))) {
+      if (!/^(setItem|removeItem|clear)$/.test(name)) return null;
+      return this.add({ ...base, k: 'CALL', label: `${text(recv, 40).replace(/^window\./, '')}.${name} ${args[0] ? text(args[0], 40) : ''}`.trim(), external: 'Browser storage', unknown: false });
+    }
+    if (recv && name === 'send' && (/\b(ws|socket|webSocket)\b/i.test(text(recv, 40)) || /WebSocket/.test((() => { try { return checker.typeToString(checker.getTypeAtLocation(recv)); } catch { return ''; } })()))) {
+      return this.add({ ...base, k: 'CALL', label: `${text(recv, 30)}.send`, external: 'WebSocket', unknown: false });
+    }
+    // props.addCard(...) inside a component: the functions its parents pass for that prop
+    {
+      let pd = null;
+      try { pd = checker.getResolvedSignature(n)?.declaration; } catch { /* unresolved */ }
+      const ps = pd && (ts.isPropertySignature(pd) ? pd : pd.parent && ts.isPropertySignature(pd.parent) ? pd.parent : null);
+      const ts2 = ps && propTargets(ps).filter((t) => t !== this.m.id);
+      if (ts2?.length) {
+        const first = this.add({ ...base, k: 'CALL', label: `${label} (prop)`, target: ts2[0], conf: ts2.length > 1 ? 'prop' : 'exact', prop: ts2.length });
+        for (const t of ts2.slice(1, 8)) this.add({ ...base, k: 'CALL', label: `${label} (prop)`, target: t, conf: 'prop', prop: ts2.length });
+        return first;
+      }
     }
     // resolved by the type checker
     let decl = null;
@@ -923,6 +1258,33 @@ class MethodCompiler {
     }
     return this.add({ ...base, k: 'CALL', label, unknown: true, name: name || label, framework: false });
   }
+  storeWrite(base, slice, reducer) {
+    const e = entities.get(slice);
+    const w = /^(remove|delete|clear|reset|unset)/i.test(reducer) ? 'delete' : /^(add|create|insert|push|append)/i.test(reducer) ? 'create' : 'update';
+    return this.add({ ...base, k: 'WRITE', label: `${e.name}.${reducer}`, model: slice, table: e.table, persist: w, reducer, conf: 'exact', store: e.store?.kind });
+  }
+  // a URL as written: `${base}/api/v2/boards/${boardId}` -> /api/v2/boards/:boardId (base URLs drop out, helpers that return a path are followed)
+  urlOf(n, depth = 0) {
+    n = this.unwrap(n);
+    if (!n || depth > 5) return null;
+    const isBase = (x) => /base_?ur[il]|baseURL|origin|host/i.test(text(x, 60));
+    if (ts.isStringLiteralLike(n)) return n.text;
+    if (ts.isTemplateExpression(n)) return n.head.text + n.templateSpans.map((sp) => (this.urlOf(sp.expression, depth + 1) ?? `:${text(sp.expression, 20)}`) + sp.literal.text).join('');
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) return (this.urlOf(n.left, depth + 1) ?? '') + (this.urlOf(n.right, depth + 1) ?? '');
+    if (isBase(n)) return '';
+    if (ts.isIdentifier(n)) { const d = declOf(n); if (d && ts.isVariableDeclaration(d) && d.initializer && !isFn(d.initializer)) { const u = this.urlOf(d.initializer, depth + 1); if (u != null) return u; } return `:${n.text}`; }
+    if (ts.isCallExpression(n)) {
+      const nm = calleeName(n.expression);
+      if (/^(encodeURIComponent|encodeURI|String)$/.test(nm || '') && n.arguments[0]) return this.urlOf(n.arguments[0], depth + 1);
+      const d = declOf(ts.isPropertyAccessExpression(n.expression) ? n.expression.name : n.expression);
+      const body = d && d.body;
+      if (body) { const ret = ts.isBlock(body) ? body.statements.find(ts.isReturnStatement)?.expression : body; const u = ret && this.urlOf(ret, depth + 1); if (u != null) return u; }
+      return `:${nm || 'x'}`;
+    }
+    if (ts.isPropertyAccessExpression(n)) return `:${n.name.text}`;
+    if (ts.isConditionalExpression(n)) return this.urlOf(n.whenTrue, depth + 1);
+    return null;
+  }
   sqlOp(base, sql, label) {
     const q = parseSQL(sql);
     if (!q) return this.add({ ...base, k: 'CALL', label, external: 'Database', unknown: false, sql: sql.slice(0, 200) });
@@ -941,9 +1303,21 @@ for (const m of methods.values()) {
   try { new MethodCompiler(m).compile(); } catch (err) { m.ops.push({ k: 'UNKNOWN', label: `indexer error: ${err.message}`.slice(0, 120), i: m.ops.length, loc: m.loc }); delete m._node; m.effects ||= {}; m.sig ||= 'error'; }
 }
 
+// a thunk's result lands in every slice that handles thunk.fulfilled (extraReducers)
+for (const [d, mid] of thunkDecl) {
+  const m = methods.get(mid);
+  for (const h of handledBy.get(d) || []) {
+    if (h.phase !== 'fulfilled') continue;
+    const e = entities.get(h.slice);
+    if (!e) continue;
+    const i = m.ops.length;
+    m.ops.push({ k: 'WRITE', i, label: `${e.name} ← ${m.name} result`, model: h.slice, table: e.table, persist: 'update', reducer: `${m.name}.fulfilled`, conf: 'exact', store: e.store?.kind, loc: m.loc });
+    (m.effects.writes ||= []).push(i);
+  }
+}
 // ---------------------------------------------------------------- output
 for (const e of entities.values()) for (const k of Object.keys(e)) if (k.startsWith('_')) delete e[k];
 for (const m of methods.values()) { delete m._node; for (const p of m.params) delete p._node; }
-const out = { ir_version: IR_VERSION, lang: 'typescript', root: ROOT, rev: REV || null, entities: [...entities.values()], methods: [...methods.values()], tables, files: filesOut, tests };
+const out = { ir_version: IR_VERSION, lang: 'typescript', root: ROOT, rev: REV || null, entities: [...entities.values()], methods: [...methods.values()], tables, files: filesOut, tests, ui: UI.screens.length || UI.stores ? UI : undefined };
 out.stats = { files: Object.keys(filesOut).length, entities: entities.size, methods: methods.size, ops: [...methods.values()].reduce((s, m) => s + m.ops.length, 0), ms: Date.now() - t0 };
 process.stdout.write(JSON.stringify(out));

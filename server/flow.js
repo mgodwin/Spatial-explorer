@@ -427,6 +427,8 @@ export function flowIndex(idx, repoRoot) {
     if (/\bredis\b.*\.publish\b|\bpublish\(|ActionCable\.server\.broadcast|\bbroadcast_to\b/.test(lab)) return 'broadcast';
     if (/\bupdate_index\b|Index\.(import!?|update|delete|bulk)\b/.test(lab)) return 'search';
     if (/\b(File|FileUtils|IO)\.(write|open|delete|rm|mv|cp|binwrite)|Paperclip|\.attach\(/.test(lab)) return 'file';
+    if (o.external === 'Browser storage') return 'storage';
+    if (o.external === 'Navigation') return 'navigate';
     if (o.external) return /HTTP|Net::HTTP|Faraday|Excon|Typhoeus/.test(o.external) ? 'http' : /Redis/.test(o.external) ? 'redis' : SERVICES.test(o.external) ? 'service' : null;
     if (/^(redis|with_redis)\b/.test(o.recv || '') || o.name === 'with_redis') return 'redis';
     if (o.mail || /Mailer\b/.test(o.recv || '') && /deliver/.test(o.label)) return 'mail';
@@ -545,6 +547,7 @@ export function flowIndex(idx, repoRoot) {
         for (const c of impliedFor(model, o, created)) edges.push({ kind: 'implied', ...c, at: line(o), model, op: o.i, persist: o.persist, line: line(o), declLine: c.line, declFile: c.file });
       }
     }
+    for (const e of edges) if (e.op != null && m.ops[e.op]?.sometimes) e.sometimes = m.ops[e.op].sometimes; // runs only on undo, on error, ...
     out.set(m.id, edges);
   }
   // calls on self also reach subclasses' versions (template methods: Base#save calls process_action!)
@@ -859,8 +862,9 @@ export function effects(idx, repoRoot, mid, { maxNodes = 500 } = {}) {
         const later = st.later || e.kind === 'later';
         const afterCommit = e.kind === 'implied' && /commit|rollback/.test(e.event || '');
         const tx = !later && !afterCommit && (st.tx || tr.some(([a, b]) => e.line >= a && e.line <= b) || (e.kind === 'implied' && TX_EVENTS.test(e.event || '')));
-        const maybe = st.maybe || e.conf === 'choice' || e.conf === 'guess';
-        const base = { via: id, line: e.line, later, tx, maybe, path: pathTo(id) };
+        const maybe = st.maybe || e.conf === 'choice' || e.conf === 'guess' || !!e.sometimes;
+        const sometimes = st.sometimes || !!e.sometimes;
+        const base = { via: id, line: e.line, later, tx, maybe, path: pathTo(id), ...(sometimes ? { sometimes: true } : {}) };
         if (e.kind === 'write') {
           const cols = [...(F.columns.writesAt.get(`${id}|${e.line}`) || [])];
           const op = /destroy|delete/.test(e.persist) ? 'destroy' : /new record|create|insert|find_or_create/.test(e.persist) ? 'create' : 'update';
@@ -873,7 +877,7 @@ export function effects(idx, repoRoot, mid, { maxNodes = 500 } = {}) {
         }
         if (e.kind === 'later') add(`job:${e.to || e.cls}`, { type: e.mail ? 'mail' : 'job', name: e.mail ? (e.to || e.cls) : ownerOf(e.to), ...base, later: st.later, escapes: tx && !maybe && !st.later });
         const self = e.kind === 'call' ? (e.self ? st.self : e.conf === 'override' ? st.self : e.recvType || null) : null;
-        if (e.to && !seen.has(e.to)) { seen.set(e.to, { later, maybe, tx: tx || (e.kind === 'implied' && TX_EVENTS.test(e.event || '')), parent: id, line: e.line, self }); next.push(e.to); }
+        if (e.to && !seen.has(e.to)) { seen.set(e.to, { sometimes: st.sometimes || !!e.sometimes, later, maybe, tx: tx || (e.kind === 'implied' && TX_EVENTS.test(e.event || '')), parent: id, line: e.line, self }); next.push(e.to); }
       }
     }
     q = next;
