@@ -427,7 +427,7 @@ export function flowIndex(idx, repoRoot) {
     if (/\bredis\b.*\.publish\b|\bpublish\(|ActionCable\.server\.broadcast|\bbroadcast_to\b/.test(lab)) return 'broadcast';
     if (/\bupdate_index\b|Index\.(import!?|update|delete|bulk)\b/.test(lab)) return 'search';
     if (/\b(File|FileUtils|IO)\.(write|open|delete|rm|mv|cp|binwrite)|Paperclip|\.attach\(/.test(lab)) return 'file';
-    if (o.external) return /HTTP|Net::HTTP|Faraday|Excon|Typhoeus/.test(o.external) ? 'http' : /Redis/.test(o.external) ? 'redis' : null;
+    if (o.external) return /HTTP|Net::HTTP|Faraday|Excon|Typhoeus/.test(o.external) ? 'http' : /Redis/.test(o.external) ? 'redis' : SERVICES.test(o.external) ? 'service' : null;
     if (/^(redis|with_redis)\b/.test(o.recv || '') || o.name === 'with_redis') return 'redis';
     if (o.mail || /Mailer\b/.test(o.recv || '') && /deliver/.test(o.label)) return 'mail';
     return null;
@@ -448,7 +448,7 @@ export function flowIndex(idx, repoRoot) {
       // local variable types for later ops
       const record = (t) => { for (const d of o.defs || []) if (t && !env.has(d)) env.set(d, t); };
       const fx = o.k === 'SPAWN' ? null : fxOf(o);
-      if (fx) edges.push({ kind: 'effect', fx, line: line(o), op: o.i, label: o.label });
+      if (fx) edges.push({ kind: 'effect', fx, line: line(o), op: o.i, label: fx === 'service' ? `${o.external}: ${o.label}` : o.label });
       if (o.k === 'SPAWN') {
         const dyn = o.target && /#(public_send|send)$/.test(o.target);
         const mail = /Mailer/.test(o.target || o.recv || '');
@@ -649,6 +649,8 @@ const snake = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase();
 const VERB = { index: 'GET', show: 'GET', new: 'GET', edit: 'GET', create: 'POST', update: 'PATCH', destroy: 'DELETE' };
 export function rootLabel(idx, id, hasCallers) {
   if (id.startsWith('rake:')) return { kind: 'rake', text: `rake ${id.slice(5)}` };
+  const rm = idx.methods.get(id)?.route; // routed by the frontend itself (file-based or router.get(...) registrations)
+  if (rm?.text) return { kind: rm.kind || 'http', text: rm.text, api: /^\w+ \/api\//.test(rm.text) };
   const e = idx.entities.get(ownerOf(id));
   const [cls, act] = id.split('#');
   if (/^Mastodon::CLI::/.test(cls) || /::CLI\b/.test(cls)) return { kind: 'cli', text: `tootctl ${snake(cls.split('::').pop())} ${act || ''}`.replace(/_/g, '-').trim() };
@@ -826,11 +828,13 @@ export function reach(idx, repoRoot, mid, { maxNodes = 400 } = {}) {
 // db writes carry their columns; destroys carry the cascade; anything that can't be undone
 // (job, email, HTTP, Redis, broadcast) but happens inside a transaction is flagged: if the
 // transaction rolls back, that already happened.
-const IRREVERSIBLE = new Set(['job', 'mail', 'http', 'redis', 'broadcast', 'search', 'file']);
+const IRREVERSIBLE = new Set(['job', 'mail', 'http', 'redis', 'broadcast', 'search', 'file', 'service']);
+// outside systems reached through a client library (the frontend names the system)
+const SERVICES = /^(Kafka|ClickHouse|Email API|Stripe|Slack|LLM|AWS|GitHub|Google|Queue|WebSocket)$/;
 // Reads (get, exists?, pfcount) and client setup (Redis.new, HTTP.use) can't leak out of a rollback.
 const MUTATES = { redis: /\.(set|setex|incr|incrby|decr|del|unlink|expire|publish|pfadd|sadd|srem|zadd|zrem|zincrby|lpush|rpush|lpop|rpop|ltrim|hset|hdel|hincrby|mset|getdel|multi|pipelined)\b/, http: /\.(get|post|put|patch|delete|perform|request)\b|Request\.new/ };
 // "what it changes" leaves out pure reads and client setup
-const readOnly = (fx, name = '') => (fx === 'redis' && !MUTATES.redis.test(name)) || (fx === 'cache' && /\.(read|read_multi|exist\?)\b/.test(name));
+const readOnly = (fx, name = '') => (fx === 'service' && (/(^|\.)(createClient|connect|disconnect|producer|consumer)$/.test(name.split(': ').pop()) || !/\b(insert|send|produce|publish|put|post|create|write|delete|remove|update|upload|charge|emit)\w*\b/i.test(name.split(': ').pop()))) || (fx === 'redis' && !MUTATES.redis.test(name)) || (fx === 'cache' && /\.(read|read_multi|exist\?)\b/.test(name));
 const mutates = (fx, name) => !MUTATES[fx] || MUTATES[fx].test(name || '');
 const TX_EVENTS = /^(before|after|around)_(save|create|update|destroy|validation)$|^validat/;
 export function effects(idx, repoRoot, mid, { maxNodes = 500 } = {}) {

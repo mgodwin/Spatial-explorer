@@ -124,12 +124,14 @@ section > h4{font-size:13px;font-weight:600;color:var(--mute);margin:0 0 8px}
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = (c) => c.split('::').pop();
-const AUD = { people: 'People using the app', staff: 'Moderators and admins', servers: 'Other servers', schedule: 'On a schedule', operator: 'The operator, from the command line' };
-const WHO = { http: 'web', federation: 'server', scheduled: 'timer', cli: 'tootctl' };
+// Mastodon wording unless the data brings its own (data.meta, from profiles/<repo>.mjs)
+let AUD = { people: 'People using the app', staff: 'Moderators and admins', servers: 'Other servers', schedule: 'On a schedule', operator: 'The operator, from the command line' };
+let WHO = { http: 'web', federation: 'server', scheduled: 'timer', cli: 'tootctl' };
+let REPO_URL = 'https://github.com/mastodon/mastodon';
 let D, S = { tab: 'h', sort: 'who', q: '', sel: null, open: {} };
 let H = new Map(), T = new Map(), W = new Map();
 
-const src = (at) => { if (!at || !D.sha) return null; const [f, l] = at.split(':'); return `https://github.com/mastodon/mastodon/blob/${D.sha}/${f}${l ? '#L' + l : ''}`; };
+const src = (at) => { if (!at || !D.sha) return null; const [f, l] = at.split(':'); return `${REPO_URL}/blob/${D.sha}/${f}${l ? '#L' + l : ''}`; };
 const dotsFor = (h) => {
   const c = [];
   if (h.things.destroy.length) c.push('var(--destroy)');
@@ -137,6 +139,8 @@ const dotsFor = (h) => {
   if (h.things.create.length) c.push('var(--create)');
   return `<span class="dots" aria-hidden="true">${c.map((x) => `<span class="dot" style="background:${x}"></span>`).join('')}</span>`;
 };
+// work nearly every request does (auth bookkeeping): said once, not drawn on every happening
+const bg = () => (D.background || []).length ? `<br>Left out because nearly every request does it: ${D.background.map((b) => esc(b.type === 'db' ? `${{ create: 'creates', update: 'changes', destroy: 'deletes' }[b.op]} ${short(b.model)}` : b.type === 'redis' ? 'writes to Redis' : b.name)).join(', ')}.` : '';
 const match = (s) => !S.q || s.toLowerCase().includes(S.q);
 
 function renderList() {
@@ -191,8 +195,8 @@ function showH(h) {
     <section><h4>Starts from</h4><div class="starts">${starts}</div></section>
     <section><h4>What happens</h4><div class="lanes">
       ${lane('now', 'Right away', 'while the request waits')}
-      ${lane('later', 'Later', 'in background jobs')}
-    </div><div class="foot">Green creates, blue changes, red deletes, amber leaves the app. Tap one to open it.</div></section>
+      ${D.happenings.some((x) => x.steps.some((s) => s.lane === 'later')) ? lane('later', 'Later', 'in background jobs') : ''}
+    </div><div class="foot">Green creates, blue changes, red deletes, amber leaves the app. Tap one to open it.${bg()}</div></section>
     ${h.leads.length ? `<section><h4>Can lead to</h4>${hLinks(h.leads.map((l) => l.id), (x) => x.risk.some((r) => r.k === 'deletes') ? 'deletes data' : '')}</section>` : ''}
     ${h.from?.length ? `<section><h4>Also happens as part of</h4>${hLinks(h.from)}</section>` : ''}
     <div class="src">View source: ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener"><code>${esc(h.core.id)}</code></a>` : `<code>${esc(h.core.id)}</code>`} · reaches ${h.core.methods} methods${h.alias?.length ? ` · same as ${h.alias.length} other way${h.alias.length > 1 ? 's' : ''} in` : ''}</div>`;
@@ -211,7 +215,7 @@ function showT(t) {
     <section><h4>What one holds</h4><div class="cols">${t.cols.map((c) => `<code>${esc(c)}</code>`).join('') || '<span class="empty">No columns read</span>'}</div></section>
     <section><h4>What changes it</h4><div class="grid3">${col('create', 'Creates one')}${col('update', 'Changes one')}${col('destroy', 'Deletes one')}</div></section>
     ${t.world.length ? `<section><h4>When it changes, word reaches</h4><div class="links">${t.world.map((w) => `<button class="link" data-k="w${w}">${esc(W.get(w).name)}</button>`).join('')}</div></section>` : ''}
-    ${t.assocs.length ? `<section><h4>Linked to</h4><div class="links">${t.assocs.slice(0, 24).map((a) => { const m = D.things.find((x) => x.table === a || x.name.toLowerCase() === a.replace(/_/g, '').replace(/s$/, '')); return m ? `<button class="link" data-k="t${m.i}">${esc(a)}</button>` : `<span class="link" style="cursor:default;color:var(--mute)">${esc(a)}</span>`; }).join('')}${t.assocs.length > 24 ? `<span class="link" style="cursor:default;color:var(--mute)">${t.assocs.length - 24} more</span>` : ''}</div></section>` : ''}
+    ${t.assocs.length ? `<section><h4>Linked to</h4><div class="links">${t.assocs.slice(0, 24).map((a) => { const m = D.things.find((x) => x.table === a || x.name.toLowerCase() === a.replace(/_/g, '').replace(/s$/, '').toLowerCase()); return m ? `<button class="link" data-k="t${m.i}">${esc(a)}</button>` : `<span class="link" style="cursor:default;color:var(--mute)">${esc(a)}</span>`; }).join('')}${t.assocs.length > 24 ? `<span class="link" style="cursor:default;color:var(--mute)">${t.assocs.length - 24} more</span>` : ''}</div></section>` : ''}
     <div class="src">View source: ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener"><code>${esc(t.at)}</code></a>` : esc(t.id)}</div>`;
 }
 
@@ -259,14 +263,19 @@ addEventListener('claude:export', (e) => e.detail.setRows('#list', D.happenings.
 
 fetch('data.json').then((r) => r.json()).then((d) => {
   D = d;
+  const M = d.meta || {};
+  if (M.audiences) AUD = M.audiences;
+  if (M.who) WHO = { ...WHO, ...M.who };
+  if (M.repoUrl) REPO_URL = M.repoUrl;
+  if (M.title) $('h1').textContent = M.title;
   d.happenings.forEach((h, i) => { h.i = i; H.set(h.id, h); for (const a of h.alias || []) H.set(a, h); });
   d.things.forEach((t, i) => { t.i = i; T.set(t.id, t); });
   for (const w of d.world) W.set(w.id, w);
   $('#nh').textContent = d.happenings.length; $('#nt').textContent = d.things.length; $('#nw').textContent = d.world.length;
-  $('#sub').textContent = `${d.counts.entries} ways in (routes, commands, timers, federation) · ${d.counts.readOnly} only read`;
+  $('#sub').textContent = `${d.counts.entries} ways in (${M.ways || 'routes, commands, timers, federation'}) · ${d.counts.readOnly} only read`;
   let start = location.hash.slice(1);
   if (!/^[htw]/.test(start)) { try { start = localStorage.getItem('bm-sel') || ''; } catch {} }
-  if (!/^[htw]/.test(start) || (start[0] !== 'w' && !(start[0] === 'h' ? d.happenings : d.things)[+start.slice(1)])) start = 'h' + H.get('FollowService#call').i;
+  if (!/^[htw]/.test(start) || (start[0] !== 'w' && !(start[0] === 'h' ? d.happenings : d.things)[+start.slice(1)])) start = 'h' + (H.get(M.start || 'FollowService#call') || d.happenings[0]).i;
   select(start);
 }).catch((e) => { $('#main').innerHTML = `<p class="empty">Could not load the map: ${esc(e.message)}</p>`; });
 }
