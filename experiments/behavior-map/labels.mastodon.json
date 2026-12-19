@@ -389,6 +389,12 @@
   },
   "RelationshipSeveranceEvent": {
    "what": "The moderation event that cut a batch of follows."
+  },
+  "Relay": {
+   "what": "A hub server this server swaps public posts with, set up by an admin."
+  },
+  "RelayPreference": {
+   "what": "One person's choice to send (or not send) their public posts to an opt-in relay."
   }
  },
  "_deep_note": "Deep sections (branches, before/after, size badges, how sure, input/output) are written by Claude from the source lines cited in each 'at'; the steps they annotate come from the index.",

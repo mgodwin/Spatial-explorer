@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mastodon behavior map</title>
-<meta name="claude:search" content="A browsable table of contents for what the Mastodon code base does, instead of its folders. Three indexes: happenings (things that happen, like someone follows an account), things (records like Account and Status) and the outside world (email, other servers, push). Each entry links to the others, with a two-lane strip of what happens right away and later, and source links as the last layer.">
+<meta name="claude:search" content="A browsable table of contents for what the Mastodon code base does, instead of its folders. Three indexes: behaviors (things the app does, like someone follows an account), records (like Account and Status) and the outside world (email, other servers, push). Each entry links to the others, with a two-lane strip of what happens right away and later, and source links as the last layer. A pull request can be overlaid on the whole map, marking and pulling up what it changes.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -15,6 +15,7 @@
 --destroy:light-dark(#c02a2a,#ff7a7a);--destroybg:light-dark(#fbe9e7,#3a1c1c);
 --world:light-dark(#8a4b00,#f0b25a);--worldbg:light-dark(#fbf0df,#33280f);
 --job:light-dark(#55575a,#b5b7ba);--jobbg:light-dark(#efefec,#26272a)}
+:root{--pr:light-dark(#c2185b,#ff6fa8);--prbg:light-dark(#fde7f0,#3a1526)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
@@ -148,6 +149,28 @@ section > h4{font-size:13px;font-weight:600;color:var(--mute);margin:0 0 8px}
 .mig .risk{justify-self:end;align-self:start}
 .risk.low{background:var(--jobbg);color:var(--job)}.risk.high{background:var(--destroybg);color:var(--destroy)}
 @media(max-width:760px){.story{grid-template-columns:1fr}.fork{grid-template-columns:1fr}}
+.prpick{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:center;margin-left:auto}
+.prpick select{font:15px "IBM Plex Sans",sans-serif;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:40px}
+body.pr .prpick select{border-color:var(--pr);color:var(--pr);font-weight:600}
+#q{margin-left:0}
+#strip{background:var(--prbg);border-bottom:2px solid var(--pr);padding:10px max(16px,2vw);display:flex;gap:18px;align-items:center;flex-wrap:wrap;font-size:14px}
+#strip b.t{color:var(--pr)}
+#strip ol{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 24px;flex:1;min-width:min(100%,520px)}
+@media(max-width:760px){#strip ol{grid-template-columns:1fr}}
+#strip ol li{max-width:44ch;border-left:2px solid var(--pr);padding-left:10px}
+#strip button{border:0;background:var(--pr);color:#fff;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer;min-height:40px}
+.prc{background:var(--pr);color:#fff;border-radius:999px;font-size:11px;padding:0 6px;margin-left:4px;font-weight:700}
+#list h3.prh{color:var(--pr)}
+.item.pri{box-shadow:inset 3px 0 0 var(--pr)}
+.item .pm{font-size:11px;font-weight:700;color:var(--pr)}
+.item[aria-current=true] .pm{color:inherit}
+.prbox{border:2px solid var(--pr);background:var(--prbg);border-radius:12px;padding:12px 14px;margin:0 0 22px}
+.prbox > h4{margin:0 0 6px;color:var(--pr);font-size:14px}
+.prbox > p{margin:4px 0;max-width:80ch}
+.prbox .delta span{background:var(--panel)}
+.prbox section{margin:12px 0 0}
+.step.pradd{box-shadow:0 0 0 2px var(--pr)}
+.step.prgone{text-decoration:line-through;opacity:.6;box-shadow:0 0 0 2px var(--pr)}
 .src{font-size:13px;color:var(--mute);border-top:1px solid var(--line);padding-top:12px;margin-top:30px}
 .src a{color:var(--mute)}
 .foot{font-size:12px;color:var(--mute);margin-top:6px}
@@ -158,15 +181,16 @@ section > h4{font-size:13px;font-weight:600;color:var(--mute);margin:0 0 8px}
 <header>
   <h1>Mastodon, by behavior</h1>
   <span class="sub" id="sub">Reading the index…</span>
-  <input id="q" type="search" placeholder="Search happenings, things, systems" aria-label="Search">
+  <label class="prpick">Overlay a PR <select id="pr"><option value="">None</option><option value="41636">#41636 Add broadcast relays</option></select></label>
+  <input id="q" type="search" placeholder="Search behaviors, records, systems" aria-label="Search">
 </header>
+<div id="strip" hidden></div>
 <div class="app">
   <nav>
     <div class="tabs" role="tablist">
-      <button role="tab" id="tab-h" data-t="h" aria-selected="true">Happenings<small id="nh"></small></button>
-      <button role="tab" id="tab-t" data-t="t" aria-selected="false">Things<small id="nt"></small></button>
+      <button role="tab" id="tab-h" data-t="h" aria-selected="true">Behaviors<small id="nh"></small></button>
+      <button role="tab" id="tab-t" data-t="t" aria-selected="false">Records<small id="nt"></small></button>
       <button role="tab" id="tab-w" data-t="w" aria-selected="false">Outside<small id="nw"></small></button>
-      <button role="tab" id="tab-p" data-t="p" aria-selected="false">Changes<small>1</small></button>
     </div>
     <div class="sort" id="sort">Order
       <button id="s-who" aria-pressed="true" data-s="who">By who starts it</button>
@@ -184,7 +208,7 @@ const short = (c) => c.split('::').pop();
 const AUD = { people: 'People using the app', staff: 'Moderators and admins', servers: 'Other servers', schedule: 'On a schedule', operator: 'The operator, from the command line' };
 const WHO = { http: 'web', federation: 'server', scheduled: 'timer', cli: 'tootctl' };
 let D, S = { tab: 'h', sort: 'who', q: '', sel: null, open: {} };
-let H = new Map(), T = new Map(), W = new Map(), PR = null, PRS = new Set();
+let H = new Map(), T = new Map(), W = new Map(), PR = null;
 
 const src = (at) => { if (!at || !D.sha) return null; const [f, l] = at.split(':'); return `https://github.com/mastodon/mastodon/blob/${D.sha}/${f}${l ? '#L' + l : ''}`; };
 const dotsFor = (h) => {
@@ -200,35 +224,89 @@ function renderList() {
   const L = $('#list');
   $('#sort').style.display = S.tab === 'h' ? '' : 'none';
   let html = '';
-  const row = (key, label, n, extra = '') => `<button class="item" role="listitem" data-k="${key}" aria-current="${S.sel === key}">${extra}<span class="t">${esc(label)}</span>${n != null ? `<span class="n">${esc(n)}</span>` : ''}</button>`;
+  const row = (key, label, n, extra = '') => { const pm = prMark(key); return `<button class="item${pm ? ' pri' : ''}" role="listitem" data-k="${key}" aria-current="${S.sel === key}">${extra}<span class="t">${esc(label)}</span>${pm ? `<span class="pm">${pm}</span>` : n != null ? `<span class="n">${esc(n)}</span>` : ''}</button>`; };
+  const prGroup = (keys) => keys.length ? `<h3 class="prh">Changed by #${PR.number}<span>${keys.length}</span></h3>` + keys.map(([k, label]) => row(k, label)).join('') : '';
   if (S.tab === 'h') {
-    const hs = D.happenings.filter((h) => match(h.name + ' ' + h.starts.map((s) => s.text).join(' ') + ' ' + h.id));
+    let hs = D.happenings.filter((h) => match(h.name + ' ' + h.starts.map((s) => s.text).join(' ') + ' ' + h.id));
+    if (S.pr) { html += prGroup(hs.filter((h) => P.h.has(h.id)).sort((x, y) => (P.h.get(x.id).kind !== 'new') - (P.h.get(y.id).kind !== 'new')).map((h) => ['h' + h.i, h.name])); hs = hs.filter((h) => !P.h.has(h.id)); }
     if (S.sort === 'risk') {
       html += `<h3>Most consequential first<span>${hs.length}</span></h3>`;
       html += hs.slice().sort((a, b) => b.score - a.score).slice(0, S.open.risk ? 999 : 60).map((h) => row('h' + h.i, h.name)).join('');
       if (!S.open.risk && hs.length > 60) html += `<button class="more" data-more="risk">Show all ${hs.length}</button>`;
     } else for (const a of Object.keys(AUD)) {
-      const g = hs.filter((h) => h.aud === a).sort((x, y) => !!y.what - !!x.what || !!y.labeled - !!x.labeled || y.score - x.score);
+      const g = hs.filter((h) => h.aud === a).sort((x, y) => !!y.what - !!x.what || y.score - x.score);
       if (!g.length) continue;
       const lim = S.q || S.open[a] ? 999 : 12;
       html += `<h3>${AUD[a]}<span>${g.length}</span></h3>` + g.slice(0, lim).map((h) => row('h' + h.i, h.name)).join('');
       if (g.length > lim) html += `<button class="more" data-more="${a}">${g.length - lim} more</button>`;
     }
   } else if (S.tab === 't') {
-    const ts = D.things.filter((t) => match(t.id + ' ' + (t.what || '')));
+    let ts = D.things.filter((t) => match(t.id + ' ' + (t.what || '')));
+    if (S.pr) { html += prGroup(ts.filter((t) => P.t.has(t.id)).map((t) => ['t' + t.i, t.name])); ts = ts.filter((t) => !P.t.has(t.id)); }
     const named = ts.filter((t) => t.what), rest = ts.filter((t) => !t.what);
-    html += `<h3>Main records<span>${named.length}</span></h3>` + named.map((t) => row('t' + t.i, t.name, `${t.n} happenings`)).join('');
+    html += `<h3>Main records<span>${named.length}</span></h3>` + named.map((t) => row('t' + t.i, t.name, `${t.n} behaviors`)).join('');
     if (rest.length) html += `<h3>Everything else that gets written<span>${rest.length}</span></h3>` + rest.slice(0, S.q || S.open.rest ? 999 : 15).map((t) => row('t' + t.i, t.name, `${t.n}`)).join('') + (!S.q && !S.open.rest && rest.length > 15 ? `<button class="more" data-more="rest">${rest.length - 15} more</button>` : '');
-  } else if (S.tab === 'p') {
-    html += `<h3>Pull requests, as behavior changes<span>1</span></h3>` + row('p41636', '#41636 Add broadcast relays', 'Nov 24');
   } else {
-    html += `<h3>Where effects leave the app<span>${D.world.length}</span></h3>` + D.world.filter((w) => match(w.name + ' ' + w.what)).map((w) => row('w' + w.id, w.name, `${w.by.length} happenings`)).join('');
+    let ws = D.world.filter((w) => match(w.name + ' ' + w.what));
+    if (S.pr) { html += prGroup(ws.filter((w) => P.w.has(w.id)).map((w) => ['w' + w.id, w.name])); ws = ws.filter((w) => !P.w.has(w.id)); }
+    html += `<h3>Where effects leave the app<span>${ws.length}</span></h3>` + ws.map((w) => row('w' + w.id, w.name, `${w.by.length} behaviors`)).join('');
   }
   L.innerHTML = html || '<p class="empty">Nothing matches.</p>';
 }
 
+// ---- PR overlay: what one PR changes, marked on the whole map
+let P = { h: new Map(), t: new Map(), w: new Map() };
+function buildOverlay() {
+  P = { h: new Map(), t: new Map(), w: new Map() };
+  if (!PR) return;
+  for (const c of PR.changes) { const h = H.get(c.id); if (!h) continue; P.h.set(h.id, c); if (PR.notes[c.id]?.noise) continue;
+    for (const st of [...(c.added || []), ...(c.kind === 'new' ? h.steps : [])]) { if (st.kind === 'world') { if (!P.w.has(st.ref)) P.w.set(st.ref, { kind: 'changed' }); } else if (st.ref && T.has(st.ref) && !P.t.has(st.ref)) P.t.set(st.ref, { kind: 'changed' }); } }
+  for (const id of PR.newThings) P.t.set(id, { kind: 'new' });
+  for (const id of PR.changedThings || []) P.t.set(id, { kind: 'changed' });
+  for (const id of Object.keys(PR.world || {})) P.w.set(id, { kind: 'changed' });
+}
+function prMark(key) {
+  if (!S.pr || !key) return '';
+  const k = key[0], id = key.slice(1);
+  const v = k === 'h' ? P.h.get(D.happenings[+id]?.id) : k === 't' ? P.t.get(D.things[+id]?.id) : k === 'w' ? P.w.get(id) : null;
+  return v ? (v.kind === 'new' ? 'new' : 'changed') : '';
+}
+function renderPR() {
+  document.body.classList.toggle('pr', S.pr);
+  const st = $('#strip');
+  st.hidden = !S.pr;
+  for (const [t, m] of [['h', P.h], ['t', P.t], ['w', P.w]]) { const el = $('#tab-' + t); el.querySelector('.prc')?.remove(); if (S.pr && m.size) el.insertAdjacentHTML('beforeend', `<span class="prc">${m.size}</span>`); }
+  if (!S.pr) return;
+  st.innerHTML = `<b class="t">#${PR.number} ${esc(PR.title)}</b><ol>${PR.strip.map((x) => `<li>${esc(x)}</li>`).join('')}</ol><button id="starthere">Start with the riskiest part</button>`;
+}
+const keyOf = (on) => { const [k, id] = [on[0], on.slice(2)]; if (k === 'h') { const h = H.get(id); return h ? 'h' + h.i : null; } if (k === 't') { const t = T.get(id); return t ? 't' + t.i : null; } return 'w' + id; };
+const onHere = (list, kind, id) => (list || []).filter((x) => x.on === `${kind}:${id}`);
+function scenarioCards(list) {
+  return list.length ? `<section><h4>What happens when…</h4><div class="scen">${list.map((s) => `<div class="sc"><h5>${esc(s.title)}</h5><ul class="tl"><li><b>Earlier</b>${esc(s.earlier)}</li><li><b>PR ships</b>${esc(s.ships)}</li><li><b>Later</b>${esc(s.later)}</li></ul><div class="fork"><div class="${s.without[1]}"><b>Without the PR</b>${esc(s.without[0])}</div><div class="${s.with[1]}"><b>With the PR</b>${esc(s.with[0])}</div></div><span class="verdict v-${/worse/i.test(s.verdict) ? 'worse' : /better/i.test(s.verdict) ? 'better' : 'same'}">${esc(s.verdict)}</span>${s.sure ? `<span class="cite">${esc(s.sure)}</span>` : ''}${cite(s.at)}</div>`).join('')}</div></section>` : '';
+}
+function migCards(list) {
+  return list.length ? `<section><h4>Database migrations</h4>${list.map((n) => `<div class="mig"><span><b>${esc(n.what)}</b><br><span class="cite">${esc(n.size || '')} · ${cite(n.file)}</span></span><span class="risk ${n.risk}">${n.risk === 'high' ? 'Can delete data' : 'Low risk'}</span></div>`).join('')}</section>` : '';
+}
+function prBox(kind, id, obj) {
+  if (!S.pr) return '';
+  const key = kind === 'h' ? obj.id : id;
+  const mark = kind === 'h' ? P.h.get(key) : kind === 't' ? P.t.get(key) : P.w.get(key);
+  if (!mark) return '';
+  let body = '';
+  if (kind === 'h') {
+    const c = mark, n = PR.notes[c.id] || {};
+    const same = PR.changes.filter((x) => PR.notes[x.id]?.same === c.id).map((x) => H.get(x.id)).filter(Boolean);
+    const ch = [...(c.risk || []).map((r) => `<span class="r">${esc(r.now.replace(/^Deletes [^,]+, and /, ''))}${r.was ? ` (was ${esc((/up to (\d+)/.exec(r.was) || [, 'none'])[1])})` : ''}</span>`), ...(c.leadsAdded || []).map((x) => `<span class="p">+ can lead to ${esc(H.get(x)?.name || x)}</span>`)].join('');
+    body = `<p>${esc(n.t || (c.kind === 'new' ? 'New in this PR.' : 'Changed in this PR.'))}</p>${ch ? `<div class="delta">${ch}</div>` : ''}${c.kind === 'new' ? '' : '<p class="cite">Steps added by the PR are outlined below; removed ones are struck through.</p>'}${same.length ? `<p class="cite">Same change on: ${same.map((h) => `<a href="#h${h.i}">${esc(h.name)}</a>`).join(', ')}</p>` : ''}${n.miss ? `<p class="miss">Can't see: ${esc(n.miss)}</p>` : ''}`;
+  } else if (kind === 't') {
+    const users = PR.changes.map((c) => H.get(c.id)).filter((h) => h && [...h.things.create, ...h.things.update, ...h.things.destroy].includes(id));
+    body = `<p>${esc(PR.things?.[id] || (mark.kind === 'new' ? 'New record in this PR.' : 'Touched by a changed behavior.'))}</p>${users.length ? `<p class="cite">Changed behaviors that write it: ${users.map((h) => `<a href="#h${h.i}">${esc(h.name)}</a>`).join(', ')}</p>` : ''}`;
+  } else body = `<p>${esc(PR.world?.[id] || 'A changed behavior reaches it.')}</p>${(PR.unseen || []).filter((u) => u.on === 'w:' + id).map((u) => `<p class="miss">Can't see on the map: ${esc(u.t)} ${cite(u.at)}</p>`).join('')}`;
+  return `<div class="prbox"><h4>${mark.kind === 'new' ? 'New in' : 'Changed by'} #${PR.number} ${esc(PR.title)}</h4>${body}${scenarioCards(onHere(PR.scenarios, kind, kind === 'h' ? obj.id : id))}${migCards(onHere(PR.migrationsInfo, kind, id))}</div>`;
+}
+
 function hLinks(ids, note) {
-  return `<div class="links">${ids.map((id) => H.get(id)).filter(Boolean).map((h) => `<button class="link" data-k="h${h.i}">${esc(h.name)}${note ? `<small>${esc(note(h))}</small>` : ''}</button>`).join('')}</div>`;
+  return `<div class="links">${ids.map((id) => H.get(id)).filter(Boolean).map((h) => `<button class="link" data-k="h${h.i}"${S.pr && P.h.has(h.id) ? ' style="border-color:var(--pr);color:var(--pr);font-weight:600"' : ''}>${esc(h.name)}${note ? `<small>${esc(note(h))}</small>` : ''}</button>`).join('')}</div>`;
 }
 
 const cite = (at) => { const u = src(at); return at ? (u ? `<a class="cite" href="${esc(u)}" target="_blank" rel="noopener">${esc(at.split('/').pop())}</a>` : `<span class="cite">${esc(at)}</span>`) : ''; };
@@ -243,48 +321,27 @@ function deepRest(d) {
   const io = d.io ? `<section><h4>Input → output: ${esc(d.io.title)}</h4><div class="scroll"><table class="io"><tr>${d.io.cols.map((c) => `<th>${esc(c)}</th>`).join('')}<th>Result</th></tr>${d.io.rows.map(([ins, out, m]) => `<tr>${ins.map((x) => `<td>${esc(x)}</td>`).join('')}<td class="out ${m ? 'yes' : 'no'}">${m ? '✓' : '✕'} ${esc(out)}</td></tr>`).join('')}</table></div><div class="foot">${cite(d.io.at)}</div></section>` : '';
   return recs + io;
 }
-function showP() {
-  const p = PR;
-  const hn = (id) => H.get(id);
-  const link = (id, name) => { const h = hn(id); return h ? `<button data-k="h${h.i}">${esc(h.name || name)}</button>` : esc(name); };
-  const chg = p.changes.filter((c) => !p.notes[c.id]?.same).map((c) => {
-    const n = p.notes[c.id] || {};
-    const same = p.changes.filter((x) => p.notes[x.id]?.same === c.id);
-    const kind = n.noise ? 'noise' : c.kind;
-    const delta = c.kind === 'new' ? (hn(c.id)?.steps || []).map((s) => `<span class="p">+ ${esc(s.label)}</span>`).join('') + (hn(c.id)?.leads || []).map((l) => `<span class="p">+ can lead to ${esc(hn(l.id)?.name || l.id)}</span>`).join('')
-      : [...c.added.map((s) => `<span class="p">+ ${esc(s.label)}${s.lane === 'later' ? ' (later)' : ''}</span>`), ...c.removed.map((s) => `<span class="m">${esc(s.label)}</span>`), ...c.moved.map((m) => `<span class="r">${esc(m.label)}: ${m.from === 'now' ? 'right away → later' : 'later → right away'}</span>`), ...c.risk.map((r) => `<span class="r">${esc(r.now.replace(/^Deletes [^,]+, and /, ''))}${r.was ? ` (was ${esc((/up to (\d+)/.exec(r.was) || [, 'none'])[1])})` : ''}</span>`), ...(c.leadsAdded || []).map((id) => `<span class="p">+ can lead to ${esc(hn(id)?.name || id)}</span>`)].join('');
-    return `<div class="chg"><h5><span class="kind ${kind}">${kind === 'noise' ? 'changed, mostly noise' : kind}</span>${link(c.id, n.name || c.name)}</h5>${n.t ? `<p>${esc(n.t)}</p>` : ''}<div class="delta">${delta}</div>${same.length ? `<p class="cite">Same change on: ${same.map((x) => link(x.id, x.name)).join(', ')}</p>` : ''}${n.miss ? `<p class="miss">Can't see: ${esc(n.miss)}</p>` : ''}</div>`;
-  }).join('');
-  const nt = p.newThings.map((id) => { const t = T.get(id); return t ? `<button class="link" data-k="t${t.i}">New record: ${esc(id)}</button>` : ''; }).join('');
-  $('#main').innerHTML = `
-    <div class="kicker">Pull request · <a href="${esc(p.url)}" target="_blank" rel="noopener">#${p.number}</a> · ${esc(p.author)} · ${esc(p.date)} · ${p.files} files</div>
-    <h2>${esc(p.title)}</h2>
-    <div class="story">${p.story.map((s) => `<div><b>${esc(s.h)}</b>${esc(s.t)}</div>`).join('')}</div>
-    <section><h4>What behavior changed · computed by comparing the map before and after</h4>${chg}<div class="links" style="margin-top:8px">${nt}</div></section>
-    <section><h4>What the map can't see in this PR</h4>${p.unseen.map((u) => `<div class="chg"><p>${esc(u.t)} ${cite(u.at)}</p></div>`).join('')}</section>
-    <section><h4>What happens when…</h4><div class="scen">${p.scenarios.map((s) => `<div class="sc"><h5>${esc(s.title)}</h5><ul class="tl"><li><b>Earlier</b>${esc(s.earlier)}</li><li><b>PR ships</b>${esc(s.ships)}</li><li><b>Later</b>${esc(s.later)}</li></ul><div class="fork"><div class="${s.without[1]}"><b>Without the PR</b>${esc(s.without[0])}</div><div class="${s.with[1]}"><b>With the PR</b>${esc(s.with[0])}</div></div><span class="verdict v-${/worse/i.test(s.verdict) ? 'worse' : /better/i.test(s.verdict) ? 'better' : 'same'}">${esc(s.verdict)}</span>${s.sure ? `<span class="cite">${esc(s.sure)}</span>` : ''}${cite(s.at)}</div>`).join('')}</div></section>
-    <section><h4>Database migrations</h4>${p.migrations.map((m) => { const n = p.notes_m?.[m.file] || p.migrationsInfo?.find((x) => x.file === m.file) || {}; return `<div class="mig"><span><b>${esc(n.what || m.file)}</b><br><span class="cite">${esc(n.size || '')} · ${cite(m.file)}</span></span><span class="risk ${n.risk}">${n.risk === 'high' ? 'Can delete data' : 'Low risk'}</span></div>`; }).join('')}</section>
-    <div class="src">Scenarios, the story and the notes are written by Claude from the diff. The list of changes and the new record come from indexing the commit and its parent.</div>`;
-}
-
 function showH(h) {
   const lane = (k, title, sub) => {
+    const pc = S.pr && P.h.get(h.id);
+    const added = new Set(pc && pc.kind !== 'new' ? pc.added.map((x) => x.lane + '|' + x.label) : []);
     const st = h.steps.filter((s) => s.lane === k);
+    const gone = pc && pc.kind !== 'new' ? pc.removed.filter((x) => x.lane === k) : [];
     return `<div class="lane"><b>${title}<small>${sub}</small></b><div class="steps">${st.length ? st.map((s) => {
       const key = s.kind === 'world' ? 'w' + s.ref : s.ref ? 't' + T.get(s.ref)?.i : '';
       const lab = s.kind === 'world' ? s.label : s.label;
       const bd = (h.deep?.badges?.[s.lane + '|' + s.label] || h.deep?.badges?.[s.label] || []).map((b) => `<span class="badge">${esc(b)}</span>`).join('');
-      return `<button class="step ${s.kind}${s.escapes ? ' esc' : ''}" ${key ? `data-k="${key}"` : 'disabled'} title="${esc((s.at || '') + (s.escapes ? ' · happens inside a transaction: if it rolls back, this already went out' : ''))}">${esc(lab)}${s.n > 1 ? `<span class="x">×${s.n}</span>` : ''}${bd}</button>`;
-    }).join('') : '<span class="empty">Nothing here</span>'}</div></div>`;
+      return `<button class="step ${s.kind}${s.escapes ? ' esc' : ''}${added.has(s.lane + '|' + s.label) ? ' pradd' : ''}" ${key ? `data-k="${key}"` : 'disabled'} title="${esc((s.at || '') + (s.escapes ? ' · happens inside a transaction: if it rolls back, this already went out' : ''))}">${esc(lab)}${s.n > 1 ? `<span class="x">×${s.n}</span>` : ''}${bd}</button>`;
+    }).join('') + gone.map((s) => `<span class="step ${s.kind} prgone" title="removed by #${PR.number}">${esc(s.label)}</span>`).join('') : '<span class="empty">Nothing here</span>'}</div></div>`;
   };
   const starts = h.starts.map((s) => { const u = src(s.at); return `<a class="start" ${u ? `href="${esc(u)}" target="_blank" rel="noopener"` : ''}><span class="who">${WHO[s.kind] || s.kind}</span><code>${esc(s.text)}</code></a>`; }).join('');
   const u = src(h.core.at);
   $('#main').innerHTML = `
-    <div class="kicker">Happening · ${esc(AUD[h.aud])}</div>
+    <div class="kicker">Behavior · ${esc(AUD[h.aud])}</div>
     <h2>${esc(h.name)}</h2>
     ${h.what ? `<p class="what">${esc(h.what)}</p>` : '<p class="auto">Named from its route; nobody has described it yet.</p>'}
     ${h.risk.length ? `<div class="risks">${h.risk.map((r) => `<span class="risk ${r.k}">${esc(r.t)}</span>`).join('')}</div>` : ''}
-    ${PRS.has(h.id) ? `<button class="prnote" data-k="p41636">Changed by #41636 Add broadcast relays</button>` : ''}
+    ${prBox('h', null, h)}
     ${h.deep ? `<div class="sure"><b class="${h.deep.sure.level}">How sure: ${h.deep.sure.level}</b><span>${esc(h.deep.sure.text)} ${cite(h.deep.sure.at)}</span></div>` : ''}
     <section><h4>Starts from</h4><div class="starts">${starts}</div></section>
     ${h.deep ? deepBranches(h.deep) : ''}
@@ -294,19 +351,20 @@ function showH(h) {
     </div><div class="foot">Green creates, blue changes, red deletes, amber leaves the app. Tap one to open it.</div></section>
     ${h.deep ? deepRest(h.deep) : ''}
     ${h.leads.length ? `<section><h4>Can lead to</h4>${hLinks(h.leads.map((l) => l.id), (x) => x.risk.some((r) => r.k === 'deletes') ? 'deletes data' : '')}</section>` : ''}
-    ${h.from?.length ? `<section><h4>Also happens as part of</h4>${hLinks(h.from)}</section>` : ''}
+    ${h.from?.length ? `<section><h4>Also runs as part of</h4>${hLinks(h.from)}</section>` : ''}
     <div class="src">View source: ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener"><code>${esc(h.core.id)}</code></a>` : `<code>${esc(h.core.id)}</code>`} · reaches ${h.core.methods} methods${h.alias?.length ? ` · same as ${h.alias.length} other way${h.alias.length > 1 ? 's' : ''} in` : ''}</div>`;
 }
 
 function showT(t) {
   const col = (op, title) => {
     const ids = t.by[op];
-    return `<div><h5 class="c-${op}">${title}<span>${ids.length}</span></h5>${ids.length ? ids.map((id) => H.get(id)).filter(Boolean).sort((a, b) => !!b.what - !!a.what || b.score - a.score).slice(0, S.open['t' + op] ? 999 : 10).map((h) => `<button class="h" data-k="h${h.i}">${esc(h.name)}</button>`).join('') + (ids.length > 10 && !S.open['t' + op] ? `<button class="more" data-more="t${op}">${ids.length - 10} more</button>` : '') : '<span class="empty">None</span>'}</div>`;
+    return `<div><h5 class="c-${op}">${title}<span>${ids.length}</span></h5>${ids.length ? ids.map((id) => H.get(id)).filter(Boolean).sort((a, b) => !!b.what - !!a.what || b.score - a.score).slice(0, S.open['t' + op] ? 999 : 10).map((h) => `<button class="h" data-k="h${h.i}"${S.pr && P.h.has(h.id) ? ' style="color:var(--pr);font-weight:600"' : ''}>${esc(h.name)}</button>`).join('') + (ids.length > 10 && !S.open['t' + op] ? `<button class="more" data-more="t${op}">${ids.length - 10} more</button>` : '') : '<span class="empty">None</span>'}</div>`;
   };
   const u = src(t.at);
   $('#main').innerHTML = `
-    <div class="kicker">Thing · stored in <code>${esc(t.table || '?')}</code></div>
+    <div class="kicker">Record · stored in <code>${esc(t.table || '?')}</code></div>
     <h2>${esc(t.name)}</h2>
+    ${prBox('t', t.id, t)}
     ${t.what ? `<p class="what">${esc(t.what)}</p>` : '<p class="auto">Nobody has described this one yet.</p>'}
     <section><h4>What one holds</h4><div class="cols">${t.cols.map((c) => `<code>${esc(c)}</code>`).join('') || '<span class="empty">No columns read</span>'}</div></section>
     <section><h4>What changes it</h4><div class="grid3">${col('create', 'Creates one')}${col('update', 'Changes one')}${col('destroy', 'Deletes one')}</div></section>
@@ -321,6 +379,7 @@ function showW(w) {
     <div class="kicker">Outside world</div>
     <h2>${esc(w.name)}</h2>
     <p class="what">${esc(w.what)}</p>
+    ${prBox('w', w.id, w)}
     ${Object.keys(AUD).map((a) => { const g = by.filter((h) => h.aud === a).sort((x, y) => !!y.what - !!x.what || y.score - x.score); return g.length ? `<section><h4>${AUD[a]} · ${g.length}</h4>${hLinks(g.map((h) => h.id), (h) => (h.steps.find((s) => s.ref === w.id)?.lane === 'now' ? 'right away' : 'later'))}</section>` : ''; }).join('')}`;
 }
 
@@ -330,7 +389,7 @@ function select(k, push = true) {
   if (kind === 'h') showH(D.happenings[+id]);
   else if (kind === 't') showT(D.things[+id]);
   else if (kind === 'w') showW(W.get(id));
-  else if (kind === 'p') showP();
+  else if (kind === 'p') { const k2 = keyOf(PR.startHere.replace(':', ':')); return select(k2 || 'h0', push); }
   if (kind !== S.tab) setTab(kind, false);
   else renderList();
   $('#main').scrollTop = 0;
@@ -354,9 +413,11 @@ document.addEventListener('click', (e) => {
   const s = e.target.closest('[data-s]');
   if (s) { S.sort = s.dataset.s; for (const b of document.querySelectorAll('[data-s]')) b.setAttribute('aria-pressed', b.dataset.s === S.sort); renderList(); }
 });
+$('#pr').addEventListener('change', (e) => { S.pr = !!e.target.value; try { localStorage.setItem('bm-pr', S.pr ? '1' : '0'); } catch {} renderPR(); if (S.sel) select(S.sel); });
+document.addEventListener('click', (e) => { if (e.target.closest('#starthere')) select(keyOf(PR.startHere)); });
 $('#q').addEventListener('input', (e) => { S.q = e.target.value.trim().toLowerCase(); renderList(); });
 addEventListener('hashchange', () => { const k = location.hash.slice(1); if (k && k !== S.sel) select(k, false); });
-addEventListener('claude:export', (e) => e.detail.setRows('#list', D.happenings.map((h) => ({ Happening: h.name, 'Who starts it': AUD[h.aud], 'Starts from': h.starts.map((s) => s.text).join('; '), Creates: h.things.create.map(short).join(', '), Changes: h.things.update.map(short).join(', '), Deletes: h.things.destroy.map(short).join(', '), 'Reaches': h.world.join(', '), Risk: h.risk.map((r) => r.t).join('; ') }))));
+addEventListener('claude:export', (e) => e.detail.setRows('#list', D.happenings.map((h) => ({ Behavior: h.name, 'Who starts it': AUD[h.aud], 'Starts from': h.starts.map((s) => s.text).join('; '), Creates: h.things.create.map(short).join(', '), Changes: h.things.update.map(short).join(', '), Deletes: h.things.destroy.map(short).join(', '), 'Reaches': h.world.join(', '), Risk: h.risk.map((r) => r.t).join('; ') }))));
 
 Promise.all([fetch('data.json').then((r) => r.json()), fetch('pr-41636.json').then((r) => r.json())]).then(([d, pr]) => {
   PR = pr; pr.migrationsInfo = pr.migrationsInfo || [];
@@ -364,7 +425,10 @@ Promise.all([fetch('data.json').then((r) => r.json()), fetch('pr-41636.json').th
   d.happenings.forEach((h, i) => { h.i = i; H.set(h.id, h); for (const a of h.alias || []) H.set(a, h); });
   d.things.forEach((t, i) => { t.i = i; T.set(t.id, t); });
   for (const w of d.world) W.set(w.id, w);
-  for (const c of pr.changes) { const h = H.get(c.id); if (h) PRS.add(h.id); }
+  buildOverlay();
+  try { const v = localStorage.getItem('bm-pr'); S.pr = v === null ? true : v === '1'; } catch { S.pr = true; }
+  $('#pr').value = S.pr ? '41636' : '';
+  renderPR();
   $('#nh').textContent = d.happenings.length; $('#nt').textContent = d.things.length; $('#nw').textContent = d.world.length;
   $('#sub').textContent = `${d.counts.entries} ways in (routes, commands, timers, federation) · ${d.counts.readOnly} only read`;
   let start = location.hash.slice(1);
