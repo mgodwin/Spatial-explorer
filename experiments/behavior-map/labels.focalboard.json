@@ -1,0 +1,524 @@
+{
+ "_note": "Names and one-line meanings written by Claude after reading the components and the Focalboard UI. Everything else on the page (where it starts, what it changes, which server calls, which stores, what screens read) comes from the index.",
+ "areas": {
+  "board": "Board views (Kanban, table, gallery, calendar)",
+  "card": "Card",
+  "sidebar": "Sidebar",
+  "templates": "Templates",
+  "share": "Sharing",
+  "account": "Sign in",
+  "settings": "Settings",
+  "onboarding": "Onboarding tour",
+  "loading": "Page loading and routing"
+ },
+ "happenings": {
+  "src::components::centerPanel.CenterPanel/addCard": {
+   "name": "Someone adds a card",
+   "what": "Adds an empty card to the board (in a column, a table group, or the calendar), opens it when asked, and remembers the new card's position in the view's card order. This is one of the few actions that puts the new card straight into the Cards store instead of waiting for the server to send it back."
+  },
+  "src::mutator::Mutator#changeBlockTitle": {
+   "name": "Someone renames a card or block",
+   "what": "Saves a new title for a card, a checklist item or a text block. Sends a patch to the server; the screen catches up when the change comes back over the live connection."
+  },
+  "src::mutator::Mutator#changeViewCardOrder": {
+   "name": "Someone drags a card to a new place",
+   "what": "Dropping a card in another column, row or gallery slot saves the view's new card order. Moving between Kanban columns also changes the card's group value."
+  },
+  "src::mutator::Mutator#updateBlock": {
+   "name": "Someone changes a card property",
+   "what": "Sets a value on a card (or hides a column) by patching the whole block, with an undo step."
+  },
+  "src::components::cardDialog.CardDialog/handleDeleteCard": {
+   "name": "Someone deletes a card from its dialog",
+   "what": "Deletes the open card on the server and closes the dialog. Can be undone, which brings the card back with an undelete call."
+  },
+  "src::components::kanban::kanbanCard.KanbanCard/handleDeleteButtonOnClick": {
+   "name": "Someone deletes a card from the board"
+  },
+  "src::components::table::tableRow.TableRow/handleDeleteButtonOnClick": {
+   "name": "Someone deletes a row from the table"
+  },
+  "src::mutator::Mutator#duplicateCard": {
+   "name": "Someone duplicates a card",
+   "what": "Asks the server to copy the card with all its content, then loads the copy into every store at once and opens it."
+  },
+  "src::components::kanban::kanbanCard.KanbanCard/onClickDuplicate@103": {
+   "name": "Someone duplicates a card from the board"
+  },
+  "src::components::table::tableRow.TableRow/onClickDuplicate@200": {
+   "name": "Someone duplicates a table row"
+  },
+  "src::components::cardDetail::commentsList.CommentsList/onSendClicked": {
+   "name": "Someone comments on a card",
+   "what": "Adds a comment block under the card."
+  },
+  "src::components::cardDetail::comment.Comment/onClick@62": {
+   "name": "Someone deletes a comment"
+  },
+  "src::components::cardDialog.CardDialog/addElement": {
+   "name": "Someone attaches a file to a card",
+   "what": "Uploads the file and adds an attachment block; upload progress lives in the Attachments store."
+  },
+  "src::components::cardDetail::cardDetail.addBlockNewEditor": {
+   "name": "Someone writes in a card (new editor)",
+   "what": "Adds a text, image or checkbox block to the card's content and saves its place in the content order."
+  },
+  "src::components::cardDetail::cardDetail.CardDetail/onBlockModified@337": {
+   "name": "Someone edits or removes a block in a card (new editor)"
+  },
+  "src::components::cardDetail::cardDetailContents.addTextBlock": {
+   "name": "Someone writes in a card"
+  },
+  "src::components::addContentMenuItem.AddContentMenuItem/onClick@39": {
+   "name": "Someone adds text, an image or a checkbox to a card"
+  },
+  "src::components::contentBlock.ContentBlock/onClick@117": {
+   "name": "Someone deletes a block in a card"
+  },
+  "src::mutator::Mutator#changeCardContentOrder": {
+   "name": "Someone reorders a card's content"
+  },
+  "src::octoClient::OctoClient#moveBlockTo": {
+   "name": "Someone moves a block in a card (new editor)"
+  },
+  "src::mutator::Mutator#changeBlockIcon": {
+   "name": "Someone changes a card's icon"
+  },
+  "src::mutator::Mutator#changePropertyTypeAndName": {
+   "name": "Someone renames a property or changes its type",
+   "what": "Changes the board's property definition and rewrites the value on every card that uses it, in one bulk call."
+  },
+  "src::octoClient::OctoClient#patchBoardsAndBlocks": {
+   "name": "Someone deletes a property",
+   "what": "Removes the property from the board and its values from every card, in one bulk call."
+  },
+  "src::mutator::Mutator#insertPropertyTemplate": {
+   "name": "Someone adds a property"
+  },
+  "src::mutator::Mutator#duplicatePropertyTemplate": {
+   "name": "Someone duplicates a property"
+  },
+  "src::properties::select::select.SelectProperty/onChange": {
+   "name": "Someone picks a select value on a card"
+  },
+  "src::properties::select::select.SelectProperty/onCreate": {
+   "name": "Someone creates a new select option"
+  },
+  "src::properties::multiselect::multiselect.MultiSelectProperty/onChange": {
+   "name": "Someone picks multi-select values"
+  },
+  "src::properties::multiselect::multiselect.MultiSelectProperty/onCreate@85": {
+   "name": "Someone creates a new multi-select option"
+  },
+  "src::properties::checkbox::checkbox.Checkbox/onChanged@16": {
+   "name": "Someone ticks a checkbox property"
+  },
+  "src::properties::baseTextEditor.BaseTextEditor/saveTextProperty": {
+   "name": "Someone edits a text property"
+  },
+  "src::properties::url::url.URLProperty/onSave@69": {
+   "name": "Someone edits a link property"
+  },
+  "src::properties::person::confirmPerson.ConfirmPerson/onChange": {
+   "name": "Someone assigns a person"
+  },
+  "src::properties::person::confirmPerson.ConfirmPerson/addUser": {
+   "name": "Someone assigns a person who isn't on the board",
+   "what": "Adds them to the board as a member first, then sets the person property."
+  },
+  "src::octoClient::OctoClient#createBoardMember": {
+   "name": "Someone @mentions a person who isn't on the board"
+  },
+  "src::properties::date::date.DateRange/onClose": {
+   "name": "Someone sets a date"
+  },
+  "src::octoClient::OctoClient#patchBoard": {
+   "name": "Someone edits the board's groups or options",
+   "what": "Adds, renames, recolors or deletes a group (a select option stored on the board), with an undo step."
+  },
+  "src::components::viewHeader::filterComponent.FilterComponent/addFilterClicked": {
+   "name": "Someone adds a filter"
+  },
+  "src::components::viewHeader::filterEntry.FilterEntry/onClick@53": {
+   "name": "Someone picks the property to filter on"
+  },
+  "src::components::viewHeader::filterValue.filterValue/onSave@54": {
+   "name": "Someone sets a filter value"
+  },
+  "src::components::viewHeader::dateFilter.DateFilter/saveValue": {
+   "name": "Someone sets a date filter"
+  },
+  "src::components::viewHeader::multipersonFilterValue.MultiPersonFilterValue/onChange@40": {
+   "name": "Someone filters by person"
+  },
+  "src::mutator::Mutator#changeViewSortOptions": {
+   "name": "Someone sorts a view"
+  },
+  "src::mutator::Mutator#changeViewGroupById": {
+   "name": "Someone groups a view by a property"
+  },
+  "src::mutator::Mutator#changeViewVisiblePropertiesOrder": {
+   "name": "Someone reorders table columns"
+  },
+  "src::mutator::Mutator#changeViewVisibleOptionIds": {
+   "name": "Someone reorders or hides groups"
+  },
+  "src::mutator::Mutator#changeViewKanbanCalculations": {
+   "name": "Someone changes a column's calculation"
+  },
+  "src::mutator::Mutator#changeViewColumnCalculations": {
+   "name": "Someone changes a table calculation"
+  },
+  "src::mutator::Mutator#changeViewDateDisplayPropertyId": {
+   "name": "Someone picks the calendar's date property"
+  },
+  "src::components::table::table.Table/resizeColumn": {
+   "name": "Someone resizes a table column"
+  },
+  "src::components::viewMenu.ViewMenu/handleDuplicateView": {
+   "name": "Someone duplicates a view"
+  },
+  "src::components::viewMenu.ViewMenu/handleDeleteView": {
+   "name": "Someone deletes a view"
+  },
+  "src::components::viewHeader::viewHeaderSearch.ViewHeaderSearch/dispatchSearchText": {
+   "name": "Someone searches cards on the board",
+   "what": "Only changes the search text in the browser; filtering happens on screen, nothing is sent."
+  },
+  "src::components::workspace.CenterContent/showCard": {
+   "name": "Someone opens a card"
+  },
+  "src::components::centerPanel.CenterPanel/addCardTemplate": {
+   "name": "Someone creates a card template"
+  },
+  "src::mutator::Mutator#setDefaultTemplate": {
+   "name": "Someone sets the default card template"
+  },
+  "src::mutator::Mutator#clearDefaultTemplate": {
+   "name": "Someone clears the default card template"
+  },
+  "src::components::viewHeader::newCardButtonTemplateItem.NewCardButtonTemplateItem/onClick@68": {
+   "name": "Someone deletes a card template"
+  },
+  "src::components::boardTemplateSelector::boardTemplateSelector.BoardTemplateSelector/handleUseTemplate": {
+   "name": "Someone creates a board from a template",
+   "what": "Copies the template on the server, loads every block of the copy into the stores, and saves that this person has used templates."
+  },
+  "src::components::boardTemplateSelector::boardTemplateSelector.BoardTemplateSelector/onClick@196": {
+   "name": "Someone creates an empty board",
+   "what": "Creates a board with one view in a single boards-and-blocks call."
+  },
+  "src::components::boardTemplateSelector::boardTemplateSelector.BoardTemplateSelector/onClick@173": {
+   "name": "Someone creates a board template"
+  },
+  "src::components::boardTemplateSelector::boardTemplateSelector.BoardTemplateSelector/onBoardTemplateDelete": {
+   "name": "Someone deletes a board template"
+  },
+  "src::components::sidebar::sidebarCategory.SidebarCategory/onDeleteBoard": {
+   "name": "Someone deletes a board",
+   "what": "Deletes the board on the server, with all its cards and views. Can be undone in the session with an undelete call."
+  },
+  "src::components::sidebar::sidebarBoardItem.SidebarBoardItem/onClick@255": {
+   "name": "Someone duplicates a board"
+  },
+  "src::components::sidebar::sidebarBoardItem.SidebarBoardItem/handleHideBoard": {
+   "name": "Someone hides a board from the sidebar"
+  },
+  "src::octoClient::OctoClient#moveBoardToCategory": {
+   "name": "Someone moves a board to a sidebar category"
+  },
+  "src::components::createCategory::createCategory.CreateCategory/onCreate": {
+   "name": "Someone creates or renames a sidebar category"
+  },
+  "src::components::sidebar::sidebar.Sidebar/onDragEnd": {
+   "name": "Someone reorders the sidebar"
+  },
+  "src::components::boardsSwitcherDialog::boardSwitcherDialog.BoardSwitcherDialog/searchHandler": {
+   "name": "Someone searches for a board"
+  },
+  "src::components::boardsSwitcherDialog::boardSwitcherDialog.BoardSwitcherDialog/selectBoard": {
+   "name": "Someone jumps to a board"
+  },
+  "src::components::sidebar::sidebarCategory.SidebarCategory/showView": {
+   "name": "Someone opens a board from the sidebar"
+  },
+  "src::octoClient::OctoClient#exportBoardArchive": {
+   "name": "Someone exports a board"
+  },
+  "src::octoClient::OctoClient#exportFullArchive": {
+   "name": "Someone exports everything"
+  },
+  "src::octoClient::OctoClient#importFullArchive": {
+   "name": "Someone imports an archive",
+   "what": "Uploads an archive file; the server creates its boards and blocks."
+  },
+  "src::components::shareBoard::shareBoard.ShareBoardDialog/onShareChanged": {
+   "name": "Someone turns public sharing on or off",
+   "what": "Publishes the board at a link anyone can read (or regenerates that link's token)."
+  },
+  "src::components::shareBoard::shareBoard.ShareBoardDialog/onChange@373": {
+   "name": "Someone invites a person to a board"
+  },
+  "src::octoClient::OctoClient#updateBoardMember": {
+   "name": "Someone changes a member's role",
+   "what": "Viewer, commenter, editor or admin."
+  },
+  "src::mutator::Mutator#deleteBoardMember": {
+   "name": "Someone removes a member from a board"
+  },
+  "src::components::sidebar::sidebarUserMenu.SidebarUserMenu/onClick@58": {
+   "name": "Someone logs out",
+   "what": "Ends the session on the server, forgets the session token in the browser and goes to the login page."
+  },
+  "src::pages::loginPage.LoginPage/handleLogin": {
+   "name": "Someone logs in",
+   "what": "Sends the password, keeps the session token in browser storage, then loads who they are and their settings."
+  },
+  "src::pages::registerPage.RegisterPage/handleRegister": {
+   "name": "Someone signs up"
+  },
+  "src::octoClient::OctoClient#changePassword": {
+   "name": "Someone changes their password"
+  },
+  "src::store::language.storeLanguage": {
+   "name": "Someone changes the language"
+  },
+  "src::pages::welcome::welcomePage.WelcomePage/startTour": {
+   "name": "Someone starts the product tour"
+  },
+  "src::pages::welcome::welcomePage.WelcomePage/skipTour": {
+   "name": "Someone skips the product tour"
+  },
+  "src::components::globalHeader::globalHeaderSettingsMenu.GlobalHeaderSettingsMenu/onClick@104": {
+   "name": "Someone restarts the product tour"
+  },
+  "src::octoClient::OctoClient#notifyAdminUpgrade": {
+   "name": "Someone asks their admin to upgrade"
+  },
+  "src::store::teams.refreshCurrentTeam": {
+   "name": "Someone regenerates the team sign-up link"
+  },
+  "src::app.App/effect@33": {
+   "name": "The app starts",
+   "what": "Loads who is signed in, their settings and the server's configuration into the stores."
+  },
+  "src::pages::boardPage::boardPage.BoardPage/effect@212": {
+   "name": "A board opens",
+   "what": "Loads the team, every board, the open board's blocks (views, cards, content, comments, attachments) and memberships into the stores. Shared (read-only) links load only that one board. Which loader runs is picked into a variable, so both are shown."
+  },
+  "src::pages::boardPage::boardPage.BoardPage/joinBoard": {
+   "name": "Someone opens a board they aren't a member of",
+   "what": "Joins the board on the server if allowed, then loads it; otherwise shows the not-found error."
+  },
+  "src::pages::boardPage::boardPage.BoardPage/effect@91": {
+   "name": "The board page picks the team"
+  },
+  "src::octoClient::OctoClient#unhideBoard": {
+   "name": "A hidden board is opened, so it comes back in the sidebar"
+  },
+  "src::pages::boardPage::teamToBoardAndViewRedirect.TeamToBoardAndViewRedirect/effect@24": {
+   "name": "An address without a board or view is completed",
+   "what": "Picks the last board and view this person had open (saved in browser storage) and rewrites the address."
+  },
+  "src::router.WorkspaceToTeamRedirect/effect@31": {
+   "name": "An old workspace link is redirected"
+  },
+  "src::router.GlobalErrorRedirect/effect@55": {
+   "name": "An error sends the page to the error screen"
+  },
+  "src::store::sidebar.fetchSidebarCategories": {
+   "name": "The sidebar loads its categories"
+  },
+  "src::components::sidebar::sidebar.Sidebar/effect@79": {
+   "name": "The sidebar starts listening for category changes"
+  },
+  "src::store::globalTemplates.fetchGlobalTemplates": {
+   "name": "The template picker loads the built-in templates"
+  },
+  "src::octoClient::OctoClient#getBlocksWithPath": {
+   "name": "The template picker previews a template"
+  },
+  "src::components::cardDetail::cardDetail.CardDetail/effect@150": {
+   "name": "A card opens"
+  },
+  "src::components::workspace.CenterContent/effect@76": {
+   "name": "The board area checks plan limits"
+  },
+  "src::wsclient::WSClient#sendCommand": {
+   "name": "The page subscribes to live updates",
+   "what": "Tells the server over the websocket which team and board this page wants updates for."
+  },
+  "src::octoClient::OctoClient#searchTeamUsers": {
+   "name": "The editor looks up people for @mentions"
+  },
+  "src::octoClient::OctoClient#getSharing": {
+   "name": "The share dialog loads the public link"
+  },
+  "src::octoClient::OctoClient#getFileInfo": {
+   "name": "An attachment shows its file details"
+  },
+  "src::octoClient::OctoClient#getFileAsDataUrl": {
+   "name": "An image or download loads a file"
+  },
+  "src::components::onboardingTour::addProperties::add_properties.AddPropertiesTourStep/task": {
+   "name": "A tour step is marked as seen"
+  },
+  "src::components::onboardingTour::sidebarCategories::sidebarCategories.SidebarCategoriesTourStep/task": {
+   "name": "The sidebar tour step is marked as seen"
+  },
+  "src::components::tutorial_tour_tip::tutorial_tour_tip_manager.useTutorialTourTipManager/handleSavePreferences": {
+   "name": "Someone moves through a tour tip with the keyboard"
+  },
+  "src::pages::boardPage::boardPage.BoardPage/incrementalBlockUpdate": {
+   "name": "The server pushes changed cards, views or content",
+   "what": "The main way the screen changes. Anyone's edit (yours too) arrives here and is sorted into the Cards, Views, Contents, Comments and Attachments stores by block type."
+  },
+  "src::store::boards.fetchBoardMembers": {
+   "name": "The server pushes a changed board"
+  },
+  "src::store::boards.updateMembersEnsuringBoardsAndUsers": {
+   "name": "The server pushes a membership change"
+  },
+  "src::components::sidebar::sidebar.Sidebar/categoryOnChangeHandler": {
+   "name": "The server pushes sidebar category changes"
+  },
+  "src::store::initialLoad.initialLoad": {
+   "name": "The live connection reconnects, so everything reloads"
+  },
+  "src::store::cards.refreshCards": {
+   "name": "The server changes the plan's card limit"
+  },
+  "src::components::workspace.CenterContent/onConfigChangeHandler": {
+   "name": "The server pushes a configuration change"
+  },
+  "src::utils::Utils.showBoard": {
+   "name": "Someone opens a board or template"
+  },
+  "src::components::cardDialog.CardDialog/deleteBlock": {
+   "name": "Someone deletes a block from the card dialog"
+  },
+  "src::components::shareBoard::shareBoard.ShareBoardDialog/onRegenerateToken": {
+   "name": "Someone regenerates the public link"
+  },
+  "src::components::sidebar::sidebar.Sidebar/blockCategoryOnChangeHandler": {
+   "name": "The server pushes which board is in which category"
+  },
+  "src::components::sidebar::sidebarBoardItem.SidebarBoardItem/onClick@262": {
+   "name": "Someone makes a template from a board"
+  },
+  "src::components::sidebar::sidebarUserMenu.SidebarUserMenu/onClick@67": {
+   "name": "Someone goes to change their password"
+  },
+  "src::mutator::Mutator#changeViewVisibleProperties": {
+   "name": "Someone shows or hides a property in a view"
+  },
+  "src::components::viewHeader::filterEntry.FilterEntry/onClick@71": {
+   "name": "Someone picks a filter condition"
+  },
+  "src::components::viewHeader::filterValue.filterValue/onClick@112": {
+   "name": "Someone ticks a filter value"
+  },
+  "src::components::viewMenu.ViewMenu/handleAddViewBoard": {
+   "name": "Someone adds a view"
+  },
+  "src::properties::multiselect::multiselect.MultiSelectProperty/onDeleteValue@84": {
+   "name": "Someone deletes a multi-select option"
+  },
+  "src::properties::select::select.SelectProperty/onDeleteValue": {
+   "name": "Someone deletes a select option"
+  }
+ },
+ "things": {
+  "src::store::cards::cardsSlice": {
+   "what": "The cards of the open board, plus card templates and which card is open. Cards past a plan limit are kept but blanked."
+  },
+  "src::store::boards::boardsSlice": {
+   "what": "Every board this person can see, board templates, the current board, and who is a member of what."
+  },
+  "src::store::views::viewsSlice": {
+   "what": "The views of each board (Kanban, table, gallery, calendar) with their filters, sorts, groups and card order."
+  },
+  "src::store::contents::contentsSlice": {
+   "what": "What is inside a card: text, images, checkboxes and dividers, by card."
+  },
+  "src::store::comments::commentsSlice": {
+   "what": "Comments, by card."
+  },
+  "src::store::attachments::attachmentSlice": {
+   "what": "File attachments by card, and upload progress."
+  },
+  "src::store::users::usersSlice": {
+   "what": "Who is signed in, their settings, the people on this board, and which cards they follow."
+  },
+  "src::store::sidebar::sidebarSlice": {
+   "what": "Sidebar categories, which boards are in each, their order and hidden boards."
+  },
+  "src::store::teams::teamSlice": {
+   "what": "The current team and all teams."
+  },
+  "src::store::clientConfig::clientConfigSlice": {
+   "what": "Server settings the page needs (telemetry, feature flags)."
+  },
+  "src::store::language::languageSlice": {
+   "what": "The interface language."
+  },
+  "src::store::searchText::searchTextSlice": {
+   "what": "What is typed in the board's card search."
+  },
+  "src::store::limits::limitsSlice": {
+   "what": "Plan limits (card counts) for cloud installs."
+  },
+  "src::store::globalTemplates::globalTemplatesSlice": {
+   "what": "Built-in board templates."
+  },
+  "src::store::globalError::globalErrorSlice": {
+   "what": "An error that should send the page to the error screen."
+  }
+ },
+ "screens": {
+  "/login": "Log in",
+  "/register": "Sign up",
+  "/change_password": "Change password",
+  "/error": "Error",
+  "/board/:boardId?/:viewId?/:cardId?": "A board (standalone)",
+  "/team/:teamId/:boardId?/:viewId?/:cardId?": "A board in a team",
+  "/team/:teamId/shared/:boardId?/:viewId?/:cardId?": "A shared board (read-only link)",
+  "/team/:teamId/new/:channelId": "New board for a channel",
+  "/:boardId?/:viewId?/:cardId?": "A board (short address)",
+  "/workspace/:workspaceId/shared/:boardId?/:viewId?/:cardId?": "Old workspace links"
+ },
+ "overview": {
+  "what": "Focalboard is a self-hosted project board, like Trello or Notion databases: boards hold cards, cards have properties (status, person, date…) and content, and each board can be seen as a Kanban, table, gallery or calendar. This is its React front end (Redux Toolkit for state, a Go server behind a REST API and a websocket).",
+  "loop": "Almost every edit follows one loop: a click calls the Mutator, which records an undo step and sends a patch to the server. It does not change the screen itself. The server applies the change and pushes it back over the live connection to every open page, yours included, and that push is what updates the stores and redraws the board.",
+  "flows": [
+   {
+    "id": "src::pages::boardPage::boardPage.BoardPage/effect@212",
+    "why": "Where all client state comes from: what a board page loads, and into which stores."
+   },
+   {
+    "id": "src::components::centerPanel.CenterPanel/addCard",
+    "why": "The one common action that writes the Cards store directly, and also asks the server."
+   },
+   {
+    "id": "src::mutator::Mutator#changeBlockTitle",
+    "why": "The typical edit: one patch, an undo step, and no local state change at all."
+   },
+   {
+    "id": "src::pages::boardPage::boardPage.BoardPage/incrementalBlockUpdate",
+    "why": "The other half of every edit: how the server's push lands in five stores."
+   },
+   {
+    "id": "src::mutator::Mutator#changeViewCardOrder",
+    "why": "Drag and drop: the card's place is saved on the view, not on the card."
+   },
+   {
+    "id": "src::components::shareBoard::shareBoard.ShareBoardDialog/onShareChanged",
+    "why": "Where data can leave the team: a public read-only link."
+   },
+   {
+    "id": "src::pages::loginPage.LoginPage/handleLogin",
+    "why": "How the session works: a token kept in browser storage."
+   }
+  ]
+ }
+}

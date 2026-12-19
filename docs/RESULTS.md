@@ -772,3 +772,35 @@ are Claude-written (experiments/behavior-map/labels.umami.json) after reading ro
 Limits: a happening's steps come from its core only, so work the entry does beside the core is dropped (POST /api/record's heatmap
 writes); config-chosen stores (Postgres vs ClickHouse vs Kafka) show as if all happen; the tracker script and React UI are not
 entry points (the map starts at the server). Unit tests fail in this container before and after (Prism gem version), outline not re-checked.
+
+## Behavior map on a React front end: Focalboard (Dec 19)
+
+Focalboard's webapp (React + Redux Toolkit, 377 TS files, sha a84bbb6, never indexed before) to see what the map looks like when
+the code is a browser app. Out of the box the TS frontend found 0 entry points: the app has no server routes. Added to the IR
+(TS frontend only, no view branches on language):
+- **Ways in for a browser app:** JSX `on…` props (inline or by reference) become `ui` entry points named from what the element
+  shows (`Click "Delete" in Comment`, label from `name`/`title`/children/`defaultMessage`); `useEffect` callbacks become `ui`
+  entry points ("CardDetail appears or card.id changes"); functions handed to `addOn…`/`addEventListener`/`subscribe` become
+  `event` entry points (`wsClient.addOnChange 'block'`). 514 ways in.
+- **Screens:** `<…Route path>` elements become `ui.screens`; the JSX render tree (`m.renders`) says which screens show a component.
+- **Client state:** `createSlice` is a store entity (lane model, table `store.<name>`, fields from the initial state's type);
+  calling an action creator is a WRITE (op from the reducer name), slices that handle it in `extraReducers` are written too;
+  `createAsyncThunk` payloads are methods and `thunk.fulfilled` handlers become WRITEs at its end; `useSelector(x)` is a READ.
+- **Callbacks through props:** `<Kanban addCard={addCard}/>` binds Kanban's `Props.addCard`, so `props.addCard()` inside Kanban
+  calls the parent's function (472 calls). Without @types/react the prop is read off the component's own props type. This took
+  the share of ways in that change something from 171 to 241.
+- **Functions picked into a variable:** `const loadAction = readonly ? initialReadOnlyLoad : initialLoad; loadAction()` calls both
+  (that is how "A board opens" reaches every loader).
+- **Outside:** `fetch` keeps verb + path (`/api/v2/boards/:boardId/blocks/:blockId`, base URLs dropped, path helpers followed);
+  `localStorage.setItem/removeItem` = `storage` effect, `history.push` = `navigate`, websocket `send` = service. Set accessors are
+  methods and `UserSettings.lastBoardId = x` calls them.
+- **Undo paths:** a closure passed where the callee's parameter is named `undo`/`onError`/`rollback`… is marked `sometimes`; its
+  effects are left out of "what it changes" and the behavior says "Can be undone" (74 of 88 server-changing actions).
+Map: 129 behaviors (101 from people, 19 when something opens, 8 live from the server), 16 stores, 48 endpoints.
+Finding the map makes obvious: 69 of 88 actions that tell the server write no client state at all; the screen changes when the
+server pushes the change back over the websocket (inferred: no store write + live listeners are the other writers; the link
+between an endpoint and a live event is matched by resource name). Grouping by screen area uses a per-repo folder map
+(profiles/focalboard.mjs); names, meanings, core flows and the overview text are Claude-written (labels.focalboard.json).
+Limits: steps are grouped by where they land, not time order; menus that only open/close are dropped (249 ways in); a handler's
+area is its component's folder; the same TS changes add 489 `ui` entry points to Umami, so its map would change if rebuilt.
+Unit tests fail in this container before and after (Prism gem). Page: experiments/behavior-map/frontend.html + data.focalboard.json.
