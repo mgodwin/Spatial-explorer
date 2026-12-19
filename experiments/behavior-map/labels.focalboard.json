@@ -430,7 +430,7 @@
  },
  "things": {
   "src::store::cards::cardsSlice": {
-   "what": "The cards of the open board, plus card templates and which card is open. Cards past a plan limit are kept but blanked."
+   "what": "The cards of the open board and card templates (the server keeps them as blocks). Also which card is open, which is page state. Cards past a plan limit are kept but blanked."
   },
   "src::store::boards::boardsSlice": {
    "what": "Every board this person can see, board templates, the current board, and who is a member of what."
@@ -460,10 +460,12 @@
    "what": "Server settings the page needs (telemetry, feature flags)."
   },
   "src::store::language::languageSlice": {
-   "what": "The interface language."
+   "what": "The interface language.",
+   "kind": "page"
   },
   "src::store::searchText::searchTextSlice": {
-   "what": "What is typed in the board's card search."
+   "what": "What is typed in the board's card search.",
+   "kind": "page"
   },
   "src::store::limits::limitsSlice": {
    "what": "Plan limits (card counts) for cloud installs."
@@ -472,7 +474,8 @@
    "what": "Built-in board templates."
   },
   "src::store::globalError::globalErrorSlice": {
-   "what": "An error that should send the page to the error screen."
+   "what": "An error that should send the page to the error screen.",
+   "kind": "page"
   }
  },
  "screens": {

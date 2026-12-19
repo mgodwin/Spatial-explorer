@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Focalboard, by behavior</title>
-<meta name="claude:search" content="A browsable map of what a React web app (Focalboard, a Trello-like board tool) does, read from its code instead of its folders. An overview of how a change travels from a click to the server and back, then three indexes: behaviors (what people do on each part of the screen), client state (the Redux stores the screens read) and the outside world (server API endpoints, live websocket updates, browser storage). Source links are the last layer.">
+<meta name="claude:search" content="A browsable map of what a React web app (Focalboard, a Trello-like board tool) does, read from its code instead of its folders. An overview of how a change travels from a click to the server and back, then three indexes: behaviors (what people do on each part of the screen), records (the browser's copies of server data, kept in Redux stores, plus page-only state) and the outside world (server API endpoints, live websocket updates, browser storage). Source links are the last layer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -133,14 +133,14 @@ td .h{display:inline;width:auto;border:0;padding:0;margin-right:10px;color:var(-
 <header>
   <h1>Focalboard, by behavior</h1>
   <span class="sub" id="sub">Reading the index…</span>
-  <input id="q" type="search" placeholder="Search behaviors, state, server calls" aria-label="Search">
+  <input id="q" type="search" placeholder="Search behaviors, records, server calls" aria-label="Search">
 </header>
 <div class="app">
   <nav>
     <div class="tabs" role="tablist">
       <button role="tab" data-t="o" aria-selected="true">Overview</button>
       <button role="tab" data-t="h" aria-selected="false">Behaviors<small id="nh"></small></button>
-      <button role="tab" data-t="t" aria-selected="false">State<small id="nt"></small></button>
+      <button role="tab" data-t="t" aria-selected="false">Records<small id="nt"></small></button>
       <button role="tab" data-t="w" aria-selected="false">Outside<small id="nw"></small></button>
     </div>
     <div class="sort" id="sort">Order
@@ -170,6 +170,7 @@ const dotsFor = (h) => {
 };
 // the pages a component shows on: one name per page component (BoardPage -> board page), not one per address
 const pagesOf = (paths) => [...new Set(paths.map((p) => D.screens.find((x) => x.paths[0] === p)?.component || p))].map((c) => c.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()).join(', ');
+const cap = (s) => s.replace(/^./, (c) => c.toUpperCase());
 const match = (s) => !S.q || s.toLowerCase().includes(S.q);
 const hText = (h) => [h.name, h.what, ...h.starts.map((s) => s.text + ' ' + s.component), ...h.endpoints, ...h.steps.map((s) => s.label)].join(' ');
 const row = (key, label, n, extra = '') => `<button class="item" role="listitem" data-k="${key}" aria-current="${S.sel === key}">${extra}<span class="t">${esc(label)}</span>${n != null ? `<span class="n">${esc(n)}</span>` : ''}</button>`;
@@ -200,7 +201,9 @@ function renderList() {
     }
   } else if (S.tab === 't') {
     const ts = D.things.filter((t) => match(t.name + ' ' + (t.what || '') + ' ' + t.fields.join(' ')));
-    html += `<h3>Stores the screens read<span>${ts.length}</span></h3>` + ts.map((t) => row('t' + t.i, t.name, `${t.n} change it`)).join('');
+    const rec = ts.filter((t) => t.kind !== 'page'), page = ts.filter((t) => t.kind === 'page');
+    html += `<h3>Records (the server keeps them, the page holds a copy)<span>${rec.length}</span></h3>` + rec.map((t) => row('t' + t.i, cap(t.name), `${t.n} change it`)).join('');
+    if (page.length) html += `<h3>Page state (only in this browser)<span>${page.length}</span></h3>` + page.map((t) => row('t' + t.i, cap(t.name), `${t.n} change it`)).join('');
   } else {
     html += `<h3>Where effects leave this page<span>${D.world.length}</span></h3>` + D.world.filter((w) => match(w.name + ' ' + w.what + ' ' + (w.endpoints || []).map((e) => e.path).join(' '))).map((w) => row('w' + w.id, w.name, `${w.by.length}`)).join('');
   }
@@ -232,12 +235,12 @@ function showO() {
         <div><b>Mutator records undo</b><span>${undo} of the ${tell.length} that tell the server can be undone</span><span class="n">${undo}</span></div>
         <div class="srv"><b>Server API</b><span>${D.counts.endpoints} endpoints are called</span><span class="n">${D.counts.endpoints}</span></div>
         <div class="lv"><b>Live update</b><span>${liveH.length} listeners take the server's pushes</span><span class="n">${liveH.length}</span></div>
-        <div class="st"><b>Stores</b><span>${storesByLive.size} of ${D.things.length} stores are written by those pushes</span><span class="n">${storesByLive.size}</span></div>
+        <div class="st"><b>Records in the page</b><span>${storesByLive.size} of ${D.things.length} stores are written by those pushes</span><span class="n">${storesByLive.size}</span></div>
         <div><b>Screen redraws</b><span>${D.counts.components} components; the ones reading a store redraw</span><span class="n">${D.counts.components}</span></div>
       </div>
       ${O.loop ? `<p class="what" style="margin-top:12px">${esc(O.loop)}</p>` : ''}
       <div class="split">
-        <div><div class="big">${quiet}</div><p>actions tell the server and change no client state themselves: the screen waits for the live update (${pct(quiet, tell.length)}% of ${tell.length})</p><div class="bar"><i style="width:${pct(quiet, tell.length)}%;background:var(--live)"></i></div></div>
+        <div><div class="big">${quiet}</div><p>actions tell the server and change no records in the page themselves: the screen waits for the live update (${pct(quiet, tell.length)}% of ${tell.length})</p><div class="bar"><i style="width:${pct(quiet, tell.length)}%;background:var(--live)"></i></div></div>
         <div><div class="big">${direct}</div><p>tell the server and also change a store right away (new cards, duplicates, sign-in)</p><div class="bar"><i style="width:${pct(direct, tell.length)}%;background:var(--update)"></i></div></div>
         <div><div class="big">${local}</div><p>stay in the browser: open a card, search, go to another page, change the language</p><div class="bar"><i style="width:${pct(local, you.length)}%;background:var(--quiet)"></i></div></div>
       </div>
@@ -245,7 +248,7 @@ function showO() {
     </section>
     <section><h4>Start with these flows</h4>
       <div class="flows">${flows.map((f) => `<button class="flow" data-k="h${f.h.i}"><b>${esc(f.h.name)}</b><span>${esc(f.why)}</span>${dotsFor(f.h)}</button>`).join('')}</div>
-      <div class="foot">Picked by Claude after reading the map. Dots: red deletes on the server, amber tells the server, blue changes client state.</div>
+      <div class="foot">Picked by Claude after reading the map. Dots: red deletes on the server, amber tells the server, blue changes a record in the page.</div>
     </section>
     <section><h4>Pages and their addresses</h4>
       <table><thead><tr><th>Page</th><th>Address</th><th>Component</th></tr></thead><tbody>
@@ -265,10 +268,10 @@ function showH(h) {
     return `<button class="step ${cls}" ${key ? `data-k="${key}"` : 'disabled'} title="${esc(s.at || '')}">${esc(s.label)}${s.n > 1 ? `<span class="x">×${s.n}</span>` : ''}</button>`;
   };
   const lane = (k, title, sub) => { const x = st(k); return x.length ? `<div class="lane"><b>${title}<small>${sub}</small></b><div class="steps">${x.map(stepBtn).join('')}</div></div>` : ''; };
-  const lanes = lane('state', 'Client state', 'stores the screens read') + lane('browser', 'In this browser', 'storage and address bar') + lane('ask', 'Asks the server', 'reads') + lane('tell', 'Tells the server', 'lasting changes');
+  const lanes = lane('state', 'Records in the page', 'its copy, in Redux stores') + lane('browser', 'In this browser', 'storage and address bar') + lane('ask', 'Asks the server', 'reads') + lane('tell', 'Tells the server', 'lasting changes');
   const starts = h.starts.slice(0, S.open.starts ? 99 : 8).map((s) => { const u = src(s.at); return `<a class="start" ${u ? `href="${esc(u)}" target="_blank" rel="noopener"` : ''}><span>${esc(s.text)}</span>${s.screens.length ? `<span class="who">on ${esc(pagesOf(s.screens))}</span>` : ''}</a>`; }).join('') + (h.starts.length > 8 && !S.open.starts ? `<button class="more" data-more="starts">${h.starts.length - 8} more</button>` : '');
   const e = h.echo;
-  const echo = e && h.who === 'you' ? `<div class="echo">${e.quiet ? '<b>Changes no client state itself.</b> The screen updates when the server pushes the change back over the live connection' : '<b>Also comes back live.</b> Besides its own store writes, the server pushes the change to every open page'}${e.by.length ? ', through:' : '.'}${e.by.length ? hLinks(e.by) : ''}<div class="foot" style="color:inherit;opacity:.75">Inferred from names: the endpoint's resource matches the live event.</div></div>` : '';
+  const echo = e && h.who === 'you' ? `<div class="echo">${e.quiet ? '<b>Changes nothing in the page itself.</b> The screen updates when the server pushes the change back over the live connection' : '<b>Also comes back live.</b> Besides its own store writes, the server pushes the change to every open page'}${e.by.length ? ', through:' : '.'}${e.by.length ? hLinks(e.by) : ''}<div class="foot" style="color:inherit;opacity:.75">Inferred from names: the endpoint's resource matches the live event.</div></div>` : '';
   const area = D.areas.find((a) => a.id === h.area)?.name || h.area;
   $('#main').innerHTML = `
     <div class="kicker">Behavior · ${esc(h.who === 'you' ? area : WHO[h.who])}</div>
@@ -290,12 +293,13 @@ function showT(t) {
   };
   const byArea = {}; for (const c of t.shownIn) (byArea[c.area] ||= []).push(c);
   $('#main').innerHTML = `
-    <div class="kicker">Client state · Redux store <code>${esc(t.name)}</code></div>
+    <div class="kicker">${t.kind === 'page' ? 'Page state · only in this browser' : 'Record · the server keeps it, the page holds a copy'} · Redux store <code>${esc(t.name)}</code></div>
     <h2>${esc(t.name.replace(/^./, (c) => c.toUpperCase()))}</h2>
     ${t.what ? `<p class="what">${esc(t.what)}</p>` : '<p class="auto">Nobody has described this one yet.</p>'}
+    ${t.kind !== 'page' ? `<p class="auto" style="margin:0 0 18px">Same idea as a model on the server: this is the browser's copy of it. Changes go to the server first and come back live, so what is listed below is how the copy gets filled and refreshed.</p>` : ''}
     <section><h4>What it holds</h4><div class="cols">${t.fields.map((c) => `<code>${esc(c)}</code>`).join('') || '<span class="empty">No fields read</span>'}</div></section>
     <section><h4>Filled and kept fresh by</h4>${t.loadedBy.length || t.liveBy.length ? hLinks([...t.liveBy, ...t.loadedBy], (h) => h.who === 'server' ? 'live from the server' : 'when something opens') : '<span class="empty">Only by people\'s actions</span>'}</section>
-    <section><h4>What people do that changes it directly</h4><div class="grid3">${col('create', 'Adds to it')}${col('update', 'Updates it')}${col('destroy', 'Removes from it')}</div></section>
+    <section><h4>Everything that writes it</h4><div class="grid3">${col('create', 'Adds to it')}${col('update', 'Updates it')}${col('destroy', 'Removes from it')}</div></section>
     <section><h4>Shown in · ${t.shownIn.length} components read it</h4>${Object.entries(byArea).map(([a, cs]) => `<div style="margin:0 0 8px"><span style="font-size:13px;color:var(--mute)">${esc(D.areas.find((x) => x.id === a)?.name || a)}</span><div class="cols" style="margin-top:4px">${cs.map((c) => { const u = src(c.at); return `<code>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener" style="text-decoration:none">${esc(c.name)}</a>` : esc(c.name)}</code>`; }).join('')}</div></div>`).join('') || '<span class="empty">No component reads it with a selector</span>'}</section>
     <div class="src">View source: ${srcLink(t.at)} · actions: ${t.reducers.map((r) => `<code>${esc(r)}</code>`).join(', ') || 'none'}</div>`;
 }
@@ -342,7 +346,7 @@ document.addEventListener('click', (e) => {
 });
 $('#q').addEventListener('input', (e) => { S.q = e.target.value.trim().toLowerCase(); if (S.q && S.tab === 'o') setTab('h', false); else renderList(); });
 addEventListener('hashchange', () => { const k = location.hash.slice(1); if (k && k !== S.sel) select(k, false); });
-addEventListener('claude:export', (e) => e.detail.setRows('#list', D.happenings.map((h) => ({ Behavior: h.name, Where: D.areas.find((a) => a.id === h.area)?.name || h.area, 'Who starts it': WHO[h.who], 'Ways in': h.starts.map((s) => s.text).join('; '), 'Client state': h.steps.filter((s) => s.lane === 'state').map((s) => s.label).join(', '), 'Server calls': h.endpoints.join(', '), Risk: h.risk.map((r) => r.t).join('; ') }))));
+addEventListener('claude:export', (e) => e.detail.setRows('#list', D.happenings.map((h) => ({ Behavior: h.name, Where: D.areas.find((a) => a.id === h.area)?.name || h.area, 'Who starts it': WHO[h.who], 'Ways in': h.starts.map((s) => s.text).join('; '), 'Records': h.steps.filter((s) => s.lane === 'state').map((s) => s.label).join(', '), 'Server calls': h.endpoints.join(', '), Risk: h.risk.map((r) => r.t).join('; ') }))));
 
 fetch('data.json').then((r) => r.json()).then((d) => {
   D = d; M = d.meta || {};

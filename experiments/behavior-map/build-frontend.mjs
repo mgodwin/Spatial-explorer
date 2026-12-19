@@ -114,7 +114,7 @@ const things = d.stores.map((s) => {
   const readers = Object.entries(d.components).filter(([, c]) => c.reads.includes(s.id));
   const lab = L.things[s.id] || {};
   const all = [...new Set([...by.create, ...by.update, ...by.destroy])].map((id) => H.get(id));
-  return { id: s.id, name: s.name, what: lab.what || null, at: s.file ? `${s.file}:${s.line || 1}` : null, fields: s.fields, reducers: s.reducers, by,
+  return { id: s.id, name: s.name, what: lab.what || null, kind: lab.kind || 'record', at: s.file ? `${s.file}:${s.line || 1}` : null, fields: s.fields, reducers: s.reducers, by,
     loadedBy: all.filter((h) => h.who === 'opens').map((h) => h.id), liveBy: all.filter((h) => h.who === 'server').map((h) => h.id),
     shownIn: readers.map(([id, c]) => ({ name: c.name, area: areaOf(c.file), at: c.file ? `${c.file}:${c.line}` : null })).sort((a, b) => a.area.localeCompare(b.area) || a.name.localeCompare(b.name)), n: all.length };
 }).sort((a, b) => { const o = Object.keys(L.things); const ia = o.indexOf(a.id), ib = o.indexOf(b.id); return (ia < 0) - (ib < 0) || (ia - ib) || b.n - a.n; });
