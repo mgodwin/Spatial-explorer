@@ -182,6 +182,9 @@ body.pr .prpick select{border-color:var(--pr);color:var(--pr);font-weight:600}
 .item .pm{font-size:11px;font-weight:700;color:var(--pr)}
 .item[aria-current=true] .pm{color:inherit}
 .prbox{border:2px solid var(--pr);background:var(--prbg);border-radius:12px;padding:12px 14px;margin:0 0 22px}
+.cols code.prcol{background:var(--prbg);color:var(--pr);font-weight:600;box-shadow:0 0 0 1px var(--pr)}
+#strip .ov{flex:1;min-width:min(100%,420px);max-width:110ch;margin:0}
+#strip .ov a{color:var(--pr);font-weight:600}
 .prbox > h4{margin:0 0 6px;color:var(--pr);font-size:14px}
 .prbox > p{margin:4px 0;max-width:80ch}
 .prbox .delta span{background:var(--panel)}
@@ -302,13 +305,36 @@ function prMark(key) {
   const v = k === 'h' ? P.h.get(D.happenings[+id]?.id) : k === 't' ? P.t.get(D.things[+id]?.id) : k === 'w' ? P.w.get(id) : null;
   return v ? (v.kind === 'new' ? 'new' : 'changed') : '';
 }
+// One or two sentences, computed from the overlay: what's new, what it changes, what it costs.
+function overview() {
+  const lk = (key, label) => key ? `<a href="#${key}">${esc(label)}</a>` : esc(label);
+  const list = (xs) => xs.length <= 2 ? xs.join(' and ') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1];
+  const hk = (id) => { const h = H.get(id); return h ? lk('h' + h.i, h.name.replace(/^./, (c) => c.toLowerCase())) : esc(id); };
+  const tk = (id) => { const t = T.get(id); return t ? lk('t' + t.i, id) : esc(id); };
+  const newT = PR.newThings, newH = PR.changes.filter((c) => c.kind === 'new'), gone = PR.changes.filter((c) => c.kind === 'gone');
+  const chH = PR.changes.filter((c) => c.kind === 'changed' && !PR.notes[c.id]?.noise && !PR.notes[c.id]?.same);
+  const ripple = PR.changes.filter((c) => PR.notes[c.id]?.same).length;
+  const chT = (PR.changedThings || []).filter((x) => !newT.includes(x));
+  const parts = [];
+  if (newT.length) parts.push(`a new record, ${list(newT.map(tk))}`.replace('a new record', newT.length > 1 ? `${newT.length} new records` : 'a new record'));
+  if (newH.length) parts.push(`${newH.length > 1 ? newH.length + ' new behaviors' : 'a new behavior'} (${list(newH.map((c) => hk(c.id)))})`);
+  let s1 = parts.length ? `Adds ${list(parts)}.` : '';
+  const ch = [];
+  if (chT.length) ch.push(`the ${list(chT.map(tk))} record${chT.length > 1 ? 's' : ''}`);
+  if (chH.length) ch.push(list(chH.map((c) => hk(c.id))));
+  let s2 = ch.length ? `Changes ${list(ch)}${ripple ? `, and ripples into ${ripple} more through deletes` : ''}.` : '';
+  if (gone.length) s2 += ` Removes ${list(gone.map((c) => esc(c.name)))}.`;
+  const mig = PR.migrationsInfo || [], risky = mig.filter((m) => m.risk === 'high');
+  const s3 = mig.length ? ` ${mig.length} migration${mig.length > 1 ? 's' : ''}${risky.length ? `, ${risky.length === 1 ? 'one' : risky.length} of which can delete data` : ''}.` : '';
+  return [s1, s2].filter(Boolean).join(' ') + s3;
+}
 function renderPR() {
   document.body.classList.toggle('pr', S.pr);
   const st = $('#strip');
   st.hidden = !S.pr;
   for (const [t, m] of [['h', P.h], ['t', P.t], ['w', P.w]]) { const el = $('#tab-' + t); el.querySelector('.prc')?.remove(); if (S.pr && m.size) el.insertAdjacentHTML('beforeend', `<span class="prc">${m.size}</span>`); }
   if (!S.pr) return;
-  st.innerHTML = `<b class="t">#${PR.number} ${esc(PR.title)}</b><ol>${PR.strip.map((x) => `<li>${esc(x)}</li>`).join('')}</ol><button id="starthere">Start with the riskiest part</button>`;
+  st.innerHTML = `<b class="t">#${PR.number} ${esc(PR.title)}</b><p class="ov">${PR.why ? esc(PR.why) + ' ' : ''}${overview()}</p><button id="starthere">Start with the riskiest part</button>`;
 }
 const keyOf = (on) => { const [k, id] = [on[0], on.slice(2)]; if (k === 'h') { const h = H.get(id); return h ? 'h' + h.i : null; } if (k === 't') { const t = T.get(id); return t ? 't' + t.i : null; } return 'w' + id; };
 const onHere = (list, kind, id) => (list || []).filter((x) => x.on === `${kind}:${id}`);
@@ -395,9 +421,9 @@ function showT(t) {
   $('#main').innerHTML = `
     <div class="kicker">Record · stored in <code>${esc(t.table || '?')}</code></div>
     <h2>${esc(t.name)}</h2>
-    ${prBox('t', t.id, t)}
     ${t.what ? `<p class="what">${esc(t.what)}</p>` : '<p class="auto">Nobody has described this one yet.</p>'}
-    <section><h4>What one holds</h4><div class="cols">${t.cols.map((c) => `<code>${esc(c)}</code>`).join('') || '<span class="empty">No columns read</span>'}</div></section>
+    ${prBox('t', t.id, t)}
+    <section><h4>What one holds</h4><div class="cols">${t.cols.map((c) => `<code${S.pr && PR.colsChanged?.[t.id]?.add.includes(c) ? ' class="prcol" title="added by the PR"' : ''}>${esc(c)}</code>`).join('') || '<span class="empty">No columns read</span>'}</div></section>
     <section><h4>What changes it</h4><div class="grid3">${col('create', 'Creates one')}${col('update', 'Changes one')}${col('destroy', 'Deletes one')}</div></section>
     ${t.world.length ? `<section><h4>When it changes, word reaches</h4><div class="links">${t.world.map((w) => `<button class="link" data-k="w${w}">${esc(W.get(w).name)}</button>`).join('')}</div></section>` : ''}
     ${t.assocs.length ? `<section><h4>Linked to</h4><div class="links">${t.assocs.slice(0, 24).map((a) => { const m = D.things.find((x) => x.table === a || x.name.toLowerCase() === a.replace(/_/g, '').replace(/s$/, '').toLowerCase()); return m ? `<button class="link" data-k="t${m.i}">${esc(a)}</button>` : `<span class="link" style="cursor:default;color:var(--mute)">${esc(a)}</span>`; }).join('')}${t.assocs.length > 24 ? `<span class="link" style="cursor:default;color:var(--mute)">${t.assocs.length - 24} more</span>` : ''}</div></section>` : ''}

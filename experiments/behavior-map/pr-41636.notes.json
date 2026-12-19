@@ -171,5 +171,6 @@
  },
  "world": {
   "servers": "Which relays receive a public post now depends on the author's opt-in, and broadcast relays are no longer trusted to forward posts. The map's steps look the same before and after, so this only shows up here."
- }
+ },
+ "why": "Lets admins make relays receive-only and opt-in, so people choose whether their public posts go to them."
 }

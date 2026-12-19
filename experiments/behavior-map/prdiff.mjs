@@ -61,8 +61,12 @@ for (const [t, h] of SA) if (!SB.has(t)) changes.push({ kind: 'gone', id: h.id, 
 const things = B.things.filter((x) => !A.things.some((y) => y.id === x.id)).map((x) => x.id);
 // records whose model file the PR touched (new columns, scopes, validations)
 const changedThings = B.things.filter((x) => touched(x.at) && !things.includes(x.id)).map((x) => x.id);
+// columns each record gained or lost
+const colsChanged = {};
+for (const x of B.things) { const o = A.things.find((y) => y.id === x.id); if (!o) continue; const add = x.cols.filter((c) => !o.cols.includes(c)), rm = o.cols.filter((c) => !x.cols.includes(c)); if (add.length || rm.length) colsChanged[x.id] = { add, rm }; }
+for (const id of Object.keys(colsChanged)) if (!changedThings.includes(id) && !things.includes(id)) changedThings.push(id);
 const migrations = files.filter((f) => /^db\/(post_)?migrate\//.test(f)).map((f) => ({ file: f, text: git('show', `${sha}:${f}`) }));
-const out = { sha, subject: git('log', '-1', '--format=%s', sha).trim(), author: git('log', '-1', '--format=%an', sha).trim(), date: git('log', '-1', '--format=%as', sha).trim(), files: files.length, changes, newThings: things, changedThings, migrations };
+const out = { sha, subject: git('log', '-1', '--format=%s', sha).trim(), author: git('log', '-1', '--format=%an', sha).trim(), date: git('log', '-1', '--format=%as', sha).trim(), files: files.length, changes, newThings: things, changedThings, colsChanged, migrations };
 fs.writeFileSync(outF, JSON.stringify(out));
 for (const c of changes) console.log(c.kind, c.name, c.runs ? 'runs ' + c.runs.join(',') : '', c.kind === 'changed' ? JSON.stringify({ add: c.added.map(stepKey), rm: c.removed.map(stepKey), mv: c.moved, risk: c.risk, la: c.leadsAdded, lr: c.leadsRemoved }) : '');
 console.log('new things', things, 'migrations', migrations.map((m) => m.file));

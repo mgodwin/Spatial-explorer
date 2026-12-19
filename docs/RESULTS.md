@@ -780,3 +780,5 @@ are Claude-written (experiments/behavior-map/labels.umami.json) after reading ro
 Limits: a happening's steps come from its core only, so work the entry does beside the core is dropped (POST /api/record's heatmap
 writes); config-chosen stores (Postgres vs ClickHouse vs Kafka) show as if all happen; the tracker script and React UI are not
 entry points (the map starts at the server). Unit tests fail in this container before and after (Prism gem version), outline not re-checked.
+
+**Overlay round 2 (Dec 19, Mark).** The PR box now sits under each page's description. The strip at the top is one sentence on what the PR is for (Claude, `why` in the notes) plus a computed overview: new records, new behaviors, changed records and behaviors (all linked), how many more it ripples into through deletes, and how many migrations can delete data. A record's added columns are marked (`colsChanged` in prdiff). To reuse it on another repo: `extract.mjs` at REV=sha^ and sha → `build.mjs` each → `prdiff.mjs` → `prpage.mjs` with a notes file (`why`, `notes`, `scenarios[].on`, `migrations[].on`, `things`, `world`, `unseen`, `startHere`). `index.html` reads `pr-<n>.json`.
