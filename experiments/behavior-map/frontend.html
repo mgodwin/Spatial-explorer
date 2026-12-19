@@ -222,9 +222,10 @@ function showO() {
   const pct = (a, b) => Math.round((100 * a) / Math.max(1, b));
   const flows = (O.flows || []).map((f) => ({ ...f, h: H.get(f.id) })).filter((f) => f.h);
   $('#main').innerHTML = `
-    <div class="kicker">Overview · ${esc(M.repoUrl ? M.repoUrl.replace('https://github.com/', '') : D.repo)} · read from the code at ${esc((D.sha || '').slice(0, 7))}</div>
-    <h2>Most edits never touch the screen directly. They go to the server and come back live.</h2>
+    <div class="kicker">${esc(M.repoUrl ? M.repoUrl.replace('https://github.com/', '') : D.repo)} · read from the code at ${esc((D.sha || '').slice(0, 7))}</div>
+    <h2>Focalboard overview</h2>
     ${O.what ? `<p class="what">${esc(O.what)}</p>` : ''}
+    <p class="what"><b>Main finding:</b> most edits never touch the screen directly. They go to the server and come back live.</p>
     <section><h4>How a change travels</h4>
       <div class="loop">
         <div class="you"><b>You click</b><span>${you.length} behaviors start from something a person does</span><span class="n">${you.length}</span></div>
