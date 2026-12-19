@@ -756,3 +756,19 @@ Mark: "maybe you shouldn't actually see the code… but files are kind of the pr
 - **Labels:** names and one-line meanings for 82 happenings and 36 things are written by Claude (`labels.mastodon.json`); the rest are named from the route ("Edit relay preference") and say so. Structure is all from the IR.
 - **Engine fix found on the way:** `effects()` skipped every template-method hook (`override` edges), so "A moderator acts on an account" (suspend/silence via `Admin::BaseAction#save!` → `Admin::AccountAction#process_action!`) showed no effects and dropped out of the map. It now follows an override when the walk knows `self` is that subclass (receiver type of the call that got there). Stress test still PASS.
 - **Limits:** effects ignore argument values, so "Someone follows" still lists conversation push and notification delete (known false positives from Dec 18). Risk score is a crude sum (deletes, cascades, federation, email, effects escaping transactions). Steps in a lane are ordered by call depth, not execution order.
+
+## Behavior map on an unseen repo: Umami (Dec 19)
+
+Umami (Next.js App Router + React + Prisma, 1,416 TS files, sha 71b7be5) was never indexed before. Out of the box the TypeScript
+frontend gave 0 entry points and 0 models, so the map was empty. Fixes, all in the IR (no view branches on language):
+Next.js `app/**/route.ts` exports become routes (147 files, 213 entry points); `schema.prisma` models become model entities
+(29) and `prisma.client.x.op` / `tx.x.op` write them; raw-SQL helpers (`writeRawQuery(\`insert into session …\`)`) map to tables;
+receivers typed by a package type (`let producer: Producer` from kafkajs) reach that package even without node_modules;
+closures inside expressions (`runQuery({ [PRISMA]: () => …, [CLICKHOUSE]: () => … })`) are walked. flow.js takes routes the
+frontend found as entry points and client-library systems (Kafka, ClickHouse, Stripe…) as a `service` effect.
+Map: 65 happenings, 29 things, 2 outside systems; 145 of 213 routes only read. Indexing 5 s. Effects that >50% of happenings share
+(API key last-used, auth refresh in Redis) are said once instead of on every happening. Names for all 65 happenings and 19 things
+are Claude-written (experiments/behavior-map/labels.umami.json) after reading routes and the schema; ~1.5 h end to end, most of it IR fixes.
+Limits: a happening's steps come from its core only, so work the entry does beside the core is dropped (POST /api/record's heatmap
+writes); config-chosen stores (Postgres vs ClickHouse vs Kafka) show as if all happen; the tracker script and React UI are not
+entry points (the map starts at the server). Unit tests fail in this container before and after (Prism gem version), outline not re-checked.
