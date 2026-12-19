@@ -764,3 +764,19 @@ Mark: "maybe you shouldn't actually see the code… but files are kind of the pr
 - PR view: `prdiff.mjs` indexes the commit and its parent, builds both maps and matches happenings by way in. A change counts only when the PR touched the file behind it, or it comes from the schema (cascades). On mastodon#41636 (broadcast relays) it found 1 new happening, 4 changed, 3 that changed only through the new cascade, 1 new record and 4 migrations. It missed which relays get a post (a query scope, the same "Other servers" before and after) and a bulk `upsert_all` insert. Scenario cards found a real migration risk: the backfill deletes any relay it can't match to an account by inbox URL.
 
 **PR as an overlay, not a tab (Dec 19, Mark).** "Happenings" is now **Behaviors** (and Things → Records). The Changes tab is gone. A PR picker in the header overlays one PR on the whole map in a single PR color (magenta). Tabs show how many items it changes. Each list pulls changed items to the top, marked new or changed. Each changed page gets a box with what changed there, plus that page's scenario cards and migrations; added steps are outlined and removed ones struck through. The opening wall of text is replaced by a three-line strip and a "Start with the riskiest part" button. Changes marked as noise don't mark records or systems. Records count as changed when the PR touches their model file (`changedThings` in prdiff).
+
+## Behavior map on an unseen repo: Umami (Dec 19)
+
+Umami (Next.js App Router + React + Prisma, 1,416 TS files, sha 71b7be5) was never indexed before. Out of the box the TypeScript
+frontend gave 0 entry points and 0 models, so the map was empty. Fixes, all in the IR (no view branches on language):
+Next.js `app/**/route.ts` exports become routes (147 files, 213 entry points); `schema.prisma` models become model entities
+(29) and `prisma.client.x.op` / `tx.x.op` write them; raw-SQL helpers (`writeRawQuery(\`insert into session …\`)`) map to tables;
+receivers typed by a package type (`let producer: Producer` from kafkajs) reach that package even without node_modules;
+closures inside expressions (`runQuery({ [PRISMA]: () => …, [CLICKHOUSE]: () => … })`) are walked. flow.js takes routes the
+frontend found as entry points and client-library systems (Kafka, ClickHouse, Stripe…) as a `service` effect.
+Map: 65 happenings, 29 things, 2 outside systems; 145 of 213 routes only read. Indexing 5 s. Effects that >50% of happenings share
+(API key last-used, auth refresh in Redis) are said once instead of on every happening. Names for all 65 happenings and 19 things
+are Claude-written (experiments/behavior-map/labels.umami.json) after reading routes and the schema; ~1.5 h end to end, most of it IR fixes.
+Limits: a happening's steps come from its core only, so work the entry does beside the core is dropped (POST /api/record's heatmap
+writes); config-chosen stores (Postgres vs ClickHouse vs Kafka) show as if all happen; the tracker script and React UI are not
+entry points (the map starts at the server). Unit tests fail in this container before and after (Prism gem version), outline not re-checked.

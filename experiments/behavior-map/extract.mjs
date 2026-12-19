@@ -26,6 +26,8 @@ function core(id, depth = 0) {
   // the callee must do all of the writing: if the caller also saves records itself, it is the work
   const writes = (x) => new Set(fxOf(x).items.filter((it) => it.type === 'db' && !it.maybe && !it.later).map((it) => `${it.model}|${it.op}`));
   if (best) { const mine = writes(id), theirs = writes(best); for (const k of mine) if (!theirs.has(k)) best = null; }
+  // a method that writes a record itself that the callee doesn't is doing its own work (delete a team, then each of its websites)
+  if (best) { const theirs = new Set(fxOf(best).items.filter(real).map((it) => it.model)); if ((F.out.get(id) || []).some((e) => e.kind === 'write' && !theirs.has(e.model))) return id; }
   if (best && bw >= 0.6 * w && ownerOf(best) !== ownerOf(id)) return core(best, depth + 1);
   if (best && bw >= 0.6 * w && depth === 0) return core(best, depth + 1); // own helper (e.g. a private do_x)
   return id;
@@ -43,6 +45,6 @@ for (const c of new Set(out.map((x) => x.core))) {
   const m = idx.methods.get(c);
   cores[c] = { file: m?.file, line: m?.loc?.[0], methods: r.methods, truncated: r.truncated, fx: r.items.filter((it) => it.type !== 'cascade' && !it.maybe).map((it) => ({ type: it.type, model: it.model, op: it.op, name: it.name, later: it.later, tx: it.tx, escapes: it.escapes, via: it.via, line: it.line, hops: it.path.length, path: it.path, file: idx.methods.get(it.via)?.file, cols: it.columns })), cascades: r.items.filter((it) => it.type === 'cascade').map((it) => ({ model: it.model, chain: it.chain })) };
 }
-const models = idx.data.entities.filter((x) => x.lane === 'model').map((x) => ({ id: x.id, file: x.files?.[0], table: F.columns.tableOf(x.id), cols: [...(F.columns.colsOf?.(x.id) || F.columns.tables.get(F.columns.tableOf(x.id)) || [])], assocs: (x.rails?.associations || []).map((a) => a.name) }));
+const models = idx.data.entities.filter((x) => x.lane === 'model').map((x) => ({ id: x.id, file: x.files?.[0], line: x.locs?.[0]?.[1], table: F.columns.tableOf(x.id) || x.table, cols: [...(F.columns.colsOf?.(x.id) || F.columns.tables.get(F.columns.tableOf(x.id)) || idx.data.tables?.[x.table] || [])], assocs: (x.rails?.associations || []).map((a) => a.name) }));
 fs.writeFileSync(process.argv[3] || '/tmp/bm.json', JSON.stringify({ repo, sha: idx.sha, entries: out, cores, models }));
 process.exit(0);

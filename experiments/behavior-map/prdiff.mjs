@@ -30,6 +30,33 @@ for (const [t, h] of SB) {
   if (added.length || removed.length || moved.length || risk.length || leadsAdded.length || leadsRemoved.length || (coreTouched && o.id !== h.id))
     changes.push({ kind: 'changed', id: h.id, was: o.id, name: h.name, starts: [t], added, removed, moved, risk, leadsAdded, leadsRemoved, coreTouched });
 }
+// Behaviors that run code the PR edited, though the map's steps look the same (a new guard, a changed query):
+// walk each behavior's calls (jobs and callbacks too) and see whether it reaches a method whose lines the PR changed.
+{
+  const { getIndex, REPOS } = await import('../../server/server.js');
+  const { flowIndex } = await import('../../server/flow.js');
+  const idx = await getIndex(B.repo, sha), F = flowIndex(idx, REPOS[B.repo]);
+  const hunks = new Map();
+  let cur = null;
+  for (const ln of git('diff', '-U0', `${sha}^`, sha).split('\n')) {
+    const f = /^\+\+\+ b\/(.*)/.exec(ln); if (f) { cur = f[1]; hunks.set(cur, []); continue; }
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(ln); if (h && cur) hunks.get(cur).push([+h[1], +h[1] + Math.max(0, (h[2] === undefined ? 1 : +h[2]) - 1)]);
+  }
+  const edited = new Set();
+  for (const m of idx.methods.values()) { const hs = hunks.get(m.file); if (hs && m.loc && hs.some(([a, b]) => a <= m.loc[2] && b >= m.loc[0])) edited.add(m.id); }
+  const reaches = (from) => {
+    const seen = new Set([from]), hit = []; let q = [from];
+    while (q.length && seen.size < 3000) { const nx = []; for (const id of q) { if (edited.has(id)) hit.push(id); for (const e of F.out.get(id) || []) if (e.to && !seen.has(e.to) && e.conf !== 'override') { seen.add(e.to); nx.push(e.to); } } q = nx; }
+    return hit;
+  };
+  for (const h of B.happenings) {
+    const hit = [...new Set([h.id, ...(h.alias || [])].flatMap(reaches))];
+    if (!hit.length) continue;
+    const c = changes.find((x) => x.id === h.id);
+    if (c) { c.runs = hit; continue; }
+    changes.push({ kind: 'reaches', id: h.id, name: h.name, starts: h.starts.map((s) => s.text), runs: hit });
+  }
+}
 for (const [t, h] of SA) if (!SB.has(t)) changes.push({ kind: 'gone', id: h.id, name: h.name, starts: [t] });
 const things = B.things.filter((x) => !A.things.some((y) => y.id === x.id)).map((x) => x.id);
 // records whose model file the PR touched (new columns, scopes, validations)
@@ -37,5 +64,5 @@ const changedThings = B.things.filter((x) => touched(x.at) && !things.includes(x
 const migrations = files.filter((f) => /^db\/(post_)?migrate\//.test(f)).map((f) => ({ file: f, text: git('show', `${sha}:${f}`) }));
 const out = { sha, subject: git('log', '-1', '--format=%s', sha).trim(), author: git('log', '-1', '--format=%an', sha).trim(), date: git('log', '-1', '--format=%as', sha).trim(), files: files.length, changes, newThings: things, changedThings, migrations };
 fs.writeFileSync(outF, JSON.stringify(out));
-for (const c of changes) console.log(c.kind, c.name, c.kind === 'changed' ? JSON.stringify({ add: c.added.map(stepKey), rm: c.removed.map(stepKey), mv: c.moved, risk: c.risk, la: c.leadsAdded, lr: c.leadsRemoved }) : '');
+for (const c of changes) console.log(c.kind, c.name, c.runs ? 'runs ' + c.runs.join(',') : '', c.kind === 'changed' ? JSON.stringify({ add: c.added.map(stepKey), rm: c.removed.map(stepKey), mv: c.moved, risk: c.risk, la: c.leadsAdded, lr: c.leadsRemoved }) : '');
 console.log('new things', things, 'migrations', migrations.map((m) => m.file));

@@ -109,7 +109,7 @@ const ASSOC = { BelongsTo: 'belongs_to', HasMany: 'has_many', HasOne: 'has_one',
 const EXTERNAL_PKGS = [[/^(axios|node-fetch|got|undici|superagent|ky|request)$/, 'HTTP'], [/^@aws-sdk|^aws-sdk/, 'AWS'], [/^(ioredis|redis)$/, 'Redis'],
   [/^nodemailer/, 'SMTP'], [/^stripe$/, 'Stripe'], [/^@slack\//, 'Slack'], [/^(openai|@anthropic-ai)/, 'LLM'], [/^(pg|mysql2?|sqlite3|better-sqlite3)$/, 'Database'],
   [/^(child_process|node:child_process)$/, 'Process'], [/^(net|node:net|dgram|tls|http|https|node:http|node:https)$/, 'Network'], [/^(fs|node:fs|fs-extra|fs\/promises|node:fs\/promises)$/, 'Filesystem'],
-  [/^@octokit/, 'GitHub'], [/^(googleapis|@google-cloud)/, 'Google'], [/^(bull|bullmq)$/, 'Queue'], [/^(socket\.io|ws)$/, 'WebSocket']];
+  [/^@octokit/, 'GitHub'], [/^kafkajs$/, 'Kafka'], [/^@clickhouse\//, 'ClickHouse'], [/^(@sendgrid|resend|postmark)/, 'Email API'], [/^(googleapis|@google-cloud)/, 'Google'], [/^(bull|bullmq)$/, 'Queue'], [/^(socket\.io|ws)$/, 'WebSocket']];
 const BENIGN_PKGS = /^(lodash|lodash\/.*|date-fns.*|dayjs|moment|zod|yup|joi|invariant|tiny-invariant|uuid|crypto|node:crypto|path|node:path|url|node:url|util|node:util|class-validator|validator|chalk|debug|ms|slugify|escape-string-regexp|fractional-index|semver|qs|querystring|he|mime-types|i18next|react|react-dom|styled-components|mobx|mobx-react|@shared\/.*)$/;
 const BENIGN_METHODS = new Set(('push pop shift unshift slice splice concat join split map filter reduce find findIndex some every includes indexOf forEach sort reverse keys values entries ' +
   'trim toLowerCase toUpperCase startsWith endsWith replace replaceAll match test exec toString toISOString getTime valueOf padStart padEnd substring substr charAt at flat flatMap fill ' +
@@ -166,6 +166,45 @@ function addMethod(node, owner, name, singleton, file, extra = {}) {
 const decoName = (d) => { const x = d.expression; const c = ts.isCallExpression(x) ? x.expression : x; return ts.isIdentifier(c) ? c.text : ts.isPropertyAccessExpression(c) ? c.name.text : ''; };
 const decorators = (n) => (ts.canHaveDecorators(n) ? ts.getDecorators(n) || [] : []);
 const isFn = (n) => n && (ts.isArrowFunction(n) || ts.isFunctionExpression(n));
+
+// ---------------------------------------------------------------- Prisma schema models
+// model Website { id String @id ... user User? @relation(fields: [userId]) ... @@map("website") }
+// Each model becomes a model entity; prisma.client.website.create(...) then writes it.
+const prismaModels = new Map(); // client accessor (website) -> entity id
+for (const [file, src] of readAll(all.filter((p) => /(^|\/)schema\.prisma$/.test(p) && !SKIP.test(p)))) {
+  const L = src.split('\n');
+  const names = new Set([...src.matchAll(/^model\s+(\w+)\s*\{/gm)].map((x) => x[1]));
+  let cur = null;
+  L.forEach((ln, i) => {
+    const h = /^model\s+(\w+)\s*\{/.exec(ln);
+    if (h) {
+      cur = { id: h[1], name: h[1], kind: 'model', files: [file], locs: [[file, i + 1, i + 1]], superclass: null, includes: [], members: [],
+        rails: { associations: [], callbacks: [], validations: [], scopes: [] }, consts: [], lang: 'typescript', ar: true, _cols: [] };
+      return;
+    }
+    if (!cur) return;
+    if (/^\}/.test(ln)) { cur.locs[0][2] = i + 1; cur.table = cur.sqlTable || cur.name; delete cur.sqlTable; tables[cur.table] = cur._cols; delete cur._cols; entities.set(cur.id, cur); byName.set(cur.name, [cur.id]); prismaModels.set(cur.name.charAt(0).toLowerCase() + cur.name.slice(1), cur.id); cur = null; return; }
+    const mp = /@@map\("([^"]+)"\)/.exec(ln); if (mp) { cur.sqlTable = mp[1]; return; }
+    const f = /^\s+(\w+)\s+(\w+)(\[\])?(\?)?/.exec(ln); if (!f) return;
+    const [, fname, type, many] = f;
+    if (names.has(type)) {
+      const fk = /fields:\s*\[(\w+)/.exec(ln)?.[1] || null;
+      const del = /onDelete:\s*(\w+)/.exec(ln)?.[1] || null;
+      cur.rails.associations.push({ kind: many ? 'has_many' : fk ? 'belongs_to' : 'has_one', name: fname, class_name: type, foreign_key: fk, line: i + 1, file, through: null, dependent: del === 'Cascade' ? 'delete_all' : null, polymorphic: false });
+    } else cur._cols.push(fname);
+  });
+}
+
+// Next.js App Router: src/app/api/websites/[websiteId]/route.ts exporting POST -> "POST /api/websites/:websiteId"
+function nextRoute(file, name, st) {
+  if (!/^(GET|POST|PUT|PATCH|DELETE)$/.test(name)) return null;
+  if (!(ts.getModifiers(st) || []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return null;
+  const m = /(?:^|\/)app\/(.*?)\/?route\.[cm]?[jt]sx?$/.exec(file);
+  if (!m) return null;
+  const p = m[1].split('/').filter((x) => x && !/^\(.*\)$/.test(x) && !x.startsWith('@'))
+    .map((x) => x.replace(/^\[\[?\.\.\.(\w+)\]\]?$/, '*$1').replace(/^\[(\w+)\]$/, ':$1')).join('/');
+  return { kind: 'http', text: `${name} /${p}` };
+}
 
 // ---------------------------------------------------------------- pass 1: skeleton
 for (const file of files) {
@@ -241,12 +280,14 @@ for (const file of files) {
       if (impl) overloads.push([st, impl]);
     }
     if (ts.isFunctionDeclaration(st) && st.body) {
-      addMethod(st, modOwner(), st.name ? st.name.text : 'default', true, file);
+      const nm = st.name ? st.name.text : 'default';
+      const nx = nextRoute(file, nm, st);
+      addMethod(st, modOwner(), nm, true, file, nx ? { route: nx, visibility: 'public' } : {});
     } else if (ts.isClassDeclaration(st)) {
       visitClass(st, path.basename(file).replace(/\..*$/, ''));
     } else if (ts.isVariableStatement(st)) {
       for (const d of st.declarationList.declarations) {
-        if (ts.isIdentifier(d.name) && isFn(d.initializer)) addMethod(d.initializer, modOwner(), d.name.text, true, file);
+        if (ts.isIdentifier(d.name) && isFn(d.initializer)) { const nx = nextRoute(file, d.name.text, st); addMethod(d.initializer, modOwner(), d.name.text, true, file, nx ? { route: nx, visibility: 'public' } : {}); }
         else if (ts.isIdentifier(d.name) && d.initializer && ts.isClassExpression(d.initializer)) visitClass(d.initializer, d.name.text);
       }
     } else if (ts.isExportAssignment(st) && isFn(st.expression)) {
@@ -496,8 +537,11 @@ class MethodCompiler {
       case K.ExpressionStatement: return this.walk(n.expression);
       case K.ParenthesizedExpression: case K.AsExpression: case K.NonNullExpression: case K.TypeAssertionExpression: case K.SatisfiesExpression:
         return this.walk(n.expression);
-      case K.FunctionDeclaration: case K.ClassDeclaration: case K.InterfaceDeclaration: case K.TypeAliasDeclaration: case K.ArrowFunction: case K.FunctionExpression:
+      case K.FunctionDeclaration: case K.ClassDeclaration: case K.InterfaceDeclaration: case K.TypeAliasDeclaration:
         return null;
+      // a closure inside an expression ({ [PRISMA]: () => relationalQuery(args) }): its calls are this method's, run when the receiver chooses
+      case K.ArrowFunction: case K.FunctionExpression:
+        this.walkFnBody(n); return null;
       case K.VariableStatement: { let r = null; for (const d of n.declarationList.declarations) r = this.walkVar(d); return r; }
       case K.IfStatement: {
         this.walk(n.expression);
@@ -721,6 +765,18 @@ class MethodCompiler {
     }
     return null;
   }
+  // let producer: Producer (imported from 'kafkajs') -> calls on producer reach that package, even when its typings are not installed
+  packageOfType(id) {
+    if (!id || !ts.isIdentifier(id)) return null;
+    for (const d of checker.getSymbolAtLocation(id)?.declarations || []) {
+      const t = ts.isVariableDeclaration(d) || ts.isParameter(d) || ts.isPropertyDeclaration(d) ? d.type : null;
+      const names = [];
+      const v = (x) => { if (ts.isTypeReferenceNode(x) && ts.isIdentifier(x.typeName)) names.push(x.typeName); ts.forEachChild(x, v); };
+      if (t) v(t);
+      for (const nm of names) { const p = this.packageOf(nm); if (p) return p; }
+    }
+    return null;
+  }
   walkCall(n) {
     const callee = n.expression;
     const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : null;
@@ -787,7 +843,7 @@ class MethodCompiler {
     if (recv && /^(ctx|context|res|reply)$/.test(text(recv, 20)) && /^(redirect|render|json|send|sendStatus|attachment|status)$/.test(name)) {
       return this.add({ ...base, k: 'RETURN', label: `${text(recv, 20)}.${name} ${args[0] ? text(args[0], 40) : ''}`.trim(), http: true, rkind: 'http', fields: kwKeys });
     }
-    if (recv && /^(query|raw|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|execute|exec)$/.test(name) && args[0] && sqlOf(args[0])) {
+    if ((recv && /^(query|raw|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|execute|exec)$/.test(name) || /^\w*(Raw|Sql)Query$/i.test(name || '')) && args[0] && sqlOf(args[0])) {
       return this.sqlOp(base, sqlOf(args[0]), label);
     }
     if (ts.isTaggedTemplateExpression?.(n)) return null;
@@ -840,15 +896,15 @@ class MethodCompiler {
         return null;
       }
     }
-    // Prisma: prisma.user.findMany(...)
-    if (recv && ts.isPropertyAccessExpression(recv) && /prisma|db|client/i.test(text(recv.expression, 20)) && (PRISMA_WRITE.has(name) || PRISMA_READ.has(name))) {
+    // Prisma: prisma.user.findMany(...), tx.user.deleteMany(...) inside a transaction
+    if (recv && ts.isPropertyAccessExpression(recv) && (/prisma|db|client/i.test(text(recv.expression, 20)) || prismaModels.has(recv.name.text)) && (PRISMA_WRITE.has(name) || PRISMA_READ.has(name))) {
       const model = recv.name.text;
-      if (PRISMA_WRITE.has(name)) return this.add({ ...base, k: 'WRITE', label: `${model}.${name}`, model: null, table: model, persist: name, attrs: kwKeys, conf: 'convention', bulk: /Many$/.test(name) });
-      return this.add({ ...base, k: 'READ', label: `${model}.${name}`, model: null, table: model, query: name, conf: 'convention' });
+      if (PRISMA_WRITE.has(name)) return this.add({ ...base, k: 'WRITE', label: `${model}.${name}`, model: prismaModels.get(model) || null, table: model, persist: name, attrs: kwKeys, conf: 'convention', bulk: /Many$/.test(name) });
+      return this.add({ ...base, k: 'READ', label: `${model}.${name}`, model: prismaModels.get(model) || null, table: model, query: name, conf: 'convention' });
     }
     // packages outside the repository
     const root = this.rootIdent(callee);
-    const pkg = this.packageOf(root);
+    const pkg = this.packageOf(root) || (recv && this.packageOfType(root));
     if (pkg) return this.external(base, pkg, label);
     if (rtype) {
       if (BENIGN_METHODS.has(name)) return null;
