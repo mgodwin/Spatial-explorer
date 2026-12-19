@@ -216,7 +216,10 @@ module Spatial
     # Resolve a constant name as written, relative to a lexical nesting.
     def resolve_const(name, nesting)
       return nil unless name
-      name = name.delete_prefix("::")
+      if name.start_with?("::")
+        name = name.delete_prefix("::")
+        return @entities.key?(name) ? name : nil
+      end
       nesting.length.downto(0) do |i|
         cand = (nesting[0, i] + [name]).join("::")
         return cand if @entities.key?(cand)
@@ -227,7 +230,8 @@ module Spatial
     def finalize_entities
       @entities.each_value do |e|
         e[:superclass_id] = resolve_const(e[:superclass], e[:id].split("::")[0..-2]) if e[:superclass]
-        e[:include_ids] = e[:includes].map { |n| resolve_const(n, e[:id].split("::")[0..-2]) }.compact
+        # `include Closeable` inside `class Card` is looked up from inside Card's body first (Card::Closeable)
+        e[:include_ids] = e[:includes].map { |n| resolve_const(n, e[:id].split("::")) }.compact - [e[:id]]
       end
       @entities.each_value do |e|
         e[:ar] = ancestors(e[:id]).any? { |a| a == "ApplicationRecord" } ||
@@ -859,6 +863,10 @@ module Spatial
       when Prism::CallNode
         rt = n.receiver ? infer(n.receiver) : { c: @owner, cls: @singleton, conf: "exact" }
         name = n.name.to_s
+        # Current.account, Current.user: ActiveSupport::CurrentAttributes holds the request's records
+        if rt && rt[:cls] && @index.entities[rt[:c]]&.dig(:superclass).to_s =~ /CurrentAttributes\z/ && !find_method(rt[:c], name, true)
+          return type_from_name(name)
+        end
         if rt && rt[:cls]
           return { c: rt[:c], conf: rt[:conf] } if name == "new" || ActiveRecordDialect::QUERY_ONE.include?(name) || %w[create create! find_or_create_by find_or_create_by!].include?(name)
           return { c: rt[:c], coll: true, conf: rt[:conf] } if ActiveRecordDialect::QUERY_MANY.include?(name)
@@ -886,6 +894,17 @@ module Spatial
           return type_from_name(name)
         end
         nil
+      end
+    end
+
+    # the model a concern is mixed into, when one model includes it (Card::Closeable -> Card)
+    def concern_host(mod)
+      @concern_hosts ||= {}
+      return @concern_hosts[mod] if @concern_hosts.key?(mod)
+      e = @index.entities[mod]
+      @concern_hosts[mod] = if e && e[:kind] == "module"
+        hosts = @index.entities.values.select { |x| x[:kind] == "class" && (x[:include_ids] || []).include?(mod) }
+        hosts.size == 1 ? hosts[0][:id] : nil
       end
     end
 
@@ -1027,6 +1046,10 @@ module Spatial
       end
 
       rt = recv ? infer(recv) : { c: @owner, cls: @singleton, conf: "exact", implicit: true }
+      # inside a concern, `self` is the class that includes it: track_event / create_closure! live on the host
+      if !recv && !@singleton && (host = concern_host(@owner)) && !find_method(@owner, name, false) && !association(@owner, name)
+        rt = rt.merge(c: host, conf: "convention")
+      end
 
       # field access on a local returned from a call: res[:total], res.total
       if recv.is_a?(Prism::LocalVariableReadNode)
@@ -1156,6 +1179,15 @@ module Spatial
           kv = kw_vals(inner)
           return add(base.merge(k: "WRITE", label: "#{ent[:name]}.#{name}", model: cls, table: ent[:table], persist: "append", sem: sem,
                                 attrs: kv.keys, kv: kv, conf: conf, lifecycle_events: ActiveRecordDialect.callback_events(%w[validation save create])))
+        end
+        if name =~ /\Acreate_(\w+?)!?\z/ && (a = association(cls, $1)) && %w[has_one belongs_to].include?(a[:kind])
+          tc = @index.resolve_const(a[:class_name], cls.split("::")) || @index.resolve_const(a[:class_name], cls.split("::")[0..-2])
+          te = tc && @index.entities[tc]
+          if te
+            return add(base.merge(k: "WRITE", label: "#{te[:name]}.#{name}", model: tc, table: te[:table], persist: "create!",
+                                  sem: ActiveRecordDialect::PERSIST["create!"], attrs: kw_keys(args), kv: kw_vals(args), conf: "convention",
+                                  lifecycle_events: ActiveRecordDialect.callback_events(%w[validation save create])))
+          end
         end
         if (sem = ActiveRecordDialect::PERSIST[name])
           attrs = sem[:attrs] == :positional ? (args.first.is_a?(Prism::SymbolNode) ? [args.first.unescaped] : []) : kw_keys(args)

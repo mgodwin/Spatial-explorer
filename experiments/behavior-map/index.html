@@ -170,6 +170,7 @@ section > h4{font-size:13px;font-weight:600;color:var(--mute);margin:0 0 8px}
 .prpick select{font:15px "IBM Plex Sans",sans-serif;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:40px}
 body.pr .prpick select{border-color:var(--pr);color:var(--pr);font-weight:600}
 #q{margin-left:0}
+#strip[hidden]{display:none}
 #strip{background:var(--prbg);border-bottom:2px solid var(--pr);padding:10px max(16px,2vw);display:flex;gap:18px;align-items:center;flex-wrap:wrap;font-size:14px}
 #strip b.t{color:var(--pr)}
 #strip ol{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 24px;flex:1;min-width:min(100%,520px)}
@@ -185,6 +186,7 @@ body.pr .prpick select{border-color:var(--pr);color:var(--pr);font-weight:600}
 .cols code.prcol{background:var(--prbg);color:var(--pr);font-weight:600;box-shadow:0 0 0 1px var(--pr)}
 #strip .ov{flex:1;min-width:min(100%,420px);max-width:110ch;margin:0}
 #strip .ov a{color:var(--pr);font-weight:600}
+.prbox ul.edits{margin:6px 0 0;padding-left:18px;font-size:14px}
 .prbox > h4{margin:0 0 6px;color:var(--pr);font-size:14px}
 .prbox > p{margin:4px 0;max-width:80ch}
 .prbox .delta span{background:var(--panel)}
@@ -255,7 +257,13 @@ function renderList() {
   const prGroup = (keys) => keys.length ? `<h3 class="prh">Changed by #${PR.number}<span>${keys.length}</span></h3>` + keys.map(([k, label]) => row(k, label)).join('') : '';
   if (S.tab === 'h') {
     let hs = D.happenings.filter((h) => match(h.name + ' ' + h.starts.map((s) => s.text).join(' ') + ' ' + h.id));
-    if (S.pr) { html += prGroup(hs.filter((h) => P.h.has(h.id)).sort((x, y) => (P.h.get(x.id).kind !== 'new') - (P.h.get(y.id).kind !== 'new')).map((h) => ['h' + h.i, h.name])); hs = hs.filter((h) => !P.h.has(h.id)); }
+    if (S.pr) {
+      const rip = (h) => P.h.get(h.id)?.kind === 'reaches';
+      html += prGroup(hs.filter((h) => P.h.has(h.id) && !rip(h)).sort((x, y) => (P.h.get(x.id).kind !== 'new') - (P.h.get(y.id).kind !== 'new')).map((h) => ['h' + h.i, h.name]));
+      const r = hs.filter(rip);
+      if (r.length) html += `<h3 class="prh">Run code #${PR.number} changed<span>${r.length}</span></h3>` + r.slice(0, S.q || S.open.rip ? 999 : 4).map((h) => row('h' + h.i, h.name)).join('') + (!S.q && !S.open.rip && r.length > 4 ? `<button class="more" data-more="rip">${r.length - 4} more</button>` : '');
+      hs = hs.filter((h) => !P.h.has(h.id));
+    }
     if (S.sort === 'risk') {
       html += `<h3>Most consequential first<span>${hs.length}</span></h3>`;
       html += hs.slice().sort((a, b) => b.score - a.score).slice(0, S.open.risk ? 999 : 60).map((h) => row('h' + h.i, h.name)).join('');
@@ -293,17 +301,18 @@ let P = { h: new Map(), t: new Map(), w: new Map() };
 function buildOverlay() {
   P = { h: new Map(), t: new Map(), w: new Map() };
   if (!PR) return;
-  for (const c of PR.changes) { const h = H.get(c.id); if (!h) continue; P.h.set(h.id, c); if (PR.notes[c.id]?.noise) continue;
+  for (const c of PR.changes) { const h = H.get(c.id); if (!h) continue; P.h.set(h.id, c); if (PR.notes[c.id]?.noise || c.kind === 'reaches') continue;
     for (const st of [...(c.added || []), ...(c.kind === 'new' ? h.steps : [])]) { if (st.kind === 'world') { if (!P.w.has(st.ref)) P.w.set(st.ref, { kind: 'changed' }); } else if (st.ref && T.has(st.ref) && !P.t.has(st.ref)) P.t.set(st.ref, { kind: 'changed' }); } }
   for (const id of PR.newThings) P.t.set(id, { kind: 'new' });
   for (const id of PR.changedThings || []) P.t.set(id, { kind: 'changed' });
+  for (const id of Object.keys(PR.things || {})) if (T.has(id) && !P.t.has(id)) P.t.set(id, { kind: 'changed' });
   for (const id of Object.keys(PR.world || {})) P.w.set(id, { kind: 'changed' });
 }
 function prMark(key) {
   if (!S.pr || !key) return '';
   const k = key[0], id = key.slice(1);
   const v = k === 'h' ? P.h.get(D.happenings[+id]?.id) : k === 't' ? P.t.get(D.things[+id]?.id) : k === 'w' ? P.w.get(id) : null;
-  return v ? (v.kind === 'new' ? 'new' : 'changed') : '';
+  return v ? (v.kind === 'new' ? 'new' : v.kind === 'reaches' ? 'runs it' : 'changed') : '';
 }
 // One or two sentences, computed from the overlay: what's new, what it changes, what it costs.
 function overview() {
@@ -326,15 +335,20 @@ function overview() {
   if (gone.length) s2 += ` Removes ${list(gone.map((c) => esc(c.name)))}.`;
   const mig = PR.migrationsInfo || [], risky = mig.filter((m) => m.risk === 'high');
   const s3 = mig.length ? ` ${mig.length} migration${mig.length > 1 ? 's' : ''}${risky.length ? `, ${risky.length === 1 ? 'one' : risky.length} of which can delete data` : ''}.` : '';
-  return [s1, s2].filter(Boolean).join(' ') + s3;
+  const runs = PR.changes.filter((c) => c.kind === 'reaches').length;
+  const s4 = runs ? ` ${runs} more behavior${runs > 1 ? 's' : ''} run code it changed.` : '';
+  return [s1, s2].filter(Boolean).join(' ') + s3 + s4;
 }
+// a hand-written summary can name records and behaviors as [[t:Id]] / [[h:Id|label]]: they become links
+const linkify = (txt) => esc(txt).replace(/\[\[([htw]):([^|\]]+)(?:\|([^\]]+))?\]\]/g, (m, k, id, lab) => { const key = keyOf(`${k}:${id}`); return key ? `<a href="#${key}">${lab || id}</a>` : (lab || id); });
 function renderPR() {
+  S.pr = !!S.pr && !!PR;
   document.body.classList.toggle('pr', S.pr);
   const st = $('#strip');
   st.hidden = !S.pr;
   for (const [t, m] of [['h', P.h], ['t', P.t], ['w', P.w]]) { const el = $('#tab-' + t); el.querySelector('.prc')?.remove(); if (S.pr && m.size) el.insertAdjacentHTML('beforeend', `<span class="prc">${m.size}</span>`); }
   if (!S.pr) return;
-  st.innerHTML = `<b class="t">#${PR.number} ${esc(PR.title)}</b><p class="ov">${PR.why ? esc(PR.why) + ' ' : ''}${overview()}</p><button id="starthere">Start with the riskiest part</button>`;
+  st.innerHTML = `<b class="t">#${PR.number} ${esc(PR.title)}</b><p class="ov">${PR.summary ? linkify(PR.summary) : (PR.why ? esc(PR.why) + ' ' : '') + overview()}</p><button id="starthere">Start with the riskiest part</button>`;
 }
 const keyOf = (on) => { const [k, id] = [on[0], on.slice(2)]; if (k === 'h') { const h = H.get(id); return h ? 'h' + h.i : null; } if (k === 't') { const t = T.get(id); return t ? 't' + t.i : null; } return 'w' + id; };
 const onHere = (list, kind, id) => (list || []).filter((x) => x.on === `${kind}:${id}`);
@@ -350,16 +364,20 @@ function prBox(kind, id, obj) {
   const mark = kind === 'h' ? P.h.get(key) : kind === 't' ? P.t.get(key) : P.w.get(key);
   if (!mark) return '';
   let body = '';
-  if (kind === 'h') {
+  const edits = (runs) => (runs || []).filter((m) => PR.edited?.[m]).map((m) => `<li>${esc(PR.edited[m])} ${cite(PR.editedAt?.[m])}</li>`).join('');
+  if (kind === 'h' && mark.kind === 'reaches') {
+    const e = edits(mark.runs);
+    body = `<p>${esc(PR.notes[mark.id]?.t || PR.reachesNote || 'Runs code this PR changed, though its steps look the same.')}</p>${e ? `<ul class="edits">${e}</ul>` : ''}`;
+  } else if (kind === 'h') {
     const c = mark, n = PR.notes[c.id] || {};
     const same = PR.changes.filter((x) => PR.notes[x.id]?.same === c.id).map((x) => H.get(x.id)).filter(Boolean);
     const ch = [...(c.risk || []).map((r) => `<span class="r">${esc(r.now.replace(/^Deletes [^,]+, and /, ''))}${r.was ? ` (was ${esc((/up to (\d+)/.exec(r.was) || [, 'none'])[1])})` : ''}</span>`), ...(c.leadsAdded || []).map((x) => `<span class="p">+ can lead to ${esc(H.get(x)?.name || x)}</span>`)].join('');
-    body = `<p>${esc(n.t || (c.kind === 'new' ? 'New in this PR.' : 'Changed in this PR.'))}</p>${ch ? `<div class="delta">${ch}</div>` : ''}${c.kind === 'new' ? '' : '<p class="cite">Steps added by the PR are outlined below; removed ones are struck through.</p>'}${same.length ? `<p class="cite">Same change on: ${same.map((h) => `<a href="#h${h.i}">${esc(h.name)}</a>`).join(', ')}</p>` : ''}${n.miss ? `<p class="miss">Can't see: ${esc(n.miss)}</p>` : ''}`;
+    body = `<p>${esc(n.t || (c.kind === 'new' ? 'New in this PR.' : 'Changed in this PR.'))}</p>${ch ? `<div class="delta">${ch}</div>` : ''}${c.kind === 'new' ? '' : '<p class="cite">Steps added by the PR are outlined below; removed ones are struck through.</p>'}${same.length ? `<p class="cite">Same change on: ${same.map((h) => `<a href="#h${h.i}">${esc(h.name)}</a>`).join(', ')}</p>` : ''}${n.miss ? `<p class="miss">Can't see: ${esc(n.miss)}</p>` : ''}${c.kind === 'changed' && edits(c.runs) ? `<ul class="edits">${edits(c.runs)}</ul>` : ''}`;
   } else if (kind === 't') {
     const users = PR.changes.map((c) => H.get(c.id)).filter((h) => h && [...h.things.create, ...h.things.update, ...h.things.destroy].includes(id));
-    body = `<p>${esc(PR.things?.[id] || (mark.kind === 'new' ? 'New record in this PR.' : 'Touched by a changed behavior.'))}</p>${users.length ? `<p class="cite">Changed behaviors that write it: ${users.map((h) => `<a href="#h${h.i}">${esc(h.name)}</a>`).join(', ')}</p>` : ''}`;
+    body = `<p>${esc(PR.things?.[id] || (mark.kind === 'new' ? 'New record in this PR.' : 'Touched by a changed behavior.'))}</p>${users.length ? `<p class="cite">Changed behaviors that write it: ${users.map((h) => `<a href="#h${h.i}">${esc(h.name)}</a>`).join(', ')}</p>` : ''}${(PR.unseen || []).filter((u) => u.on === 't:' + id).map((u) => `<p class="miss">Can't see on the map: ${esc(u.t)} ${cite(u.at)}</p>`).join('')}`;
   } else body = `<p>${esc(PR.world?.[id] || 'A changed behavior reaches it.')}</p>${(PR.unseen || []).filter((u) => u.on === 'w:' + id).map((u) => `<p class="miss">Can't see on the map: ${esc(u.t)} ${cite(u.at)}</p>`).join('')}`;
-  return `<div class="prbox"><h4>${mark.kind === 'new' ? 'New in' : 'Changed by'} #${PR.number} ${esc(PR.title)}</h4>${body}${scenarioCards(onHere(PR.scenarios, kind, kind === 'h' ? obj.id : id))}${migCards(onHere(PR.migrationsInfo, kind, id))}</div>`;
+  return `<div class="prbox"><h4>${mark.kind === 'new' ? 'New in' : mark.kind === 'reaches' ? 'Runs code changed by' : 'Changed by'} #${PR.number} ${esc(PR.title)}</h4>${body}${scenarioCards(onHere(PR.scenarios, kind, kind === 'h' ? obj.id : id))}${migCards(onHere(PR.migrationsInfo, kind, id))}</div>`;
 }
 
 function hLinks(ids, note) {
@@ -381,9 +399,9 @@ function deepRest(d) {
 function showH(h) {
   const lane = (k, title, sub) => {
     const pc = S.pr && P.h.get(h.id);
-    const added = new Set(pc && pc.kind !== 'new' ? pc.added.map((x) => x.lane + '|' + x.label) : []);
+    const added = new Set(pc && pc.kind === 'changed' ? pc.added.map((x) => x.lane + '|' + x.label) : []);
     const st = h.steps.filter((s) => s.lane === k);
-    const gone = pc && pc.kind !== 'new' ? pc.removed.filter((x) => x.lane === k) : [];
+    const gone = pc && pc.kind === 'changed' ? pc.removed.filter((x) => x.lane === k) : [];
     return `<div class="lane"><b>${title}<small>${sub}</small></b><div class="steps">${st.length ? st.map((s) => {
       const key = s.kind === 'world' ? 'w' + s.ref : s.ref ? 't' + T.get(s.ref)?.i : '';
       const lab = s.kind === 'world' ? s.label : s.label;
@@ -456,7 +474,7 @@ function showO() {
     <p class="what">${esc(O.how)}</p>
     <div class="glance">
       <div><b>${D.counts.entries}</b><span>ways in (routes)</span></div>
-      <div><b>${changing}</b><span>change data, as ${D.happenings.length} happenings</span></div>
+      <div><b>${changing}</b><span>change data, as ${D.happenings.length} behaviors</span></div>
       <div><b>${D.counts.readOnly}</b><span>only read (dashboards, reports)</span></div>
       <div><b>${D.things.length}</b><span>kinds of record written</span></div>
       <div><b>${(D.stores || []).length}</b><span>stores, ${D.world.length} outside systems</span></div>
@@ -475,7 +493,7 @@ function showS(x) {
     <h2>${esc(x.name)}</h2>
     <p class="what">${esc(x.what)}</p>
     ${x.tables.length ? `<section><h4>${x.kind === 'topics' ? 'Topics' : 'Tables'} · ${x.tables.length}</h4><div class="links">${tl}</div></section>` : ''}
-    <section><h4>Written by · ${by.length} happenings${x.everyRequest ? ', and every signed-in request' : ''}</h4>${by.length ? hLinks(by.slice(0, S.open['s' + x.id] ? 999 : 24).map((h) => h.id)) + (by.length > 24 && !S.open['s' + x.id] ? `<button class="more" data-more="s${esc(x.id)}">${by.length - 24} more</button>` : '') : '<span class="empty">Nothing writes it</span>'}</section>
+    <section><h4>Written by · ${by.length} behaviors${x.everyRequest ? ', and every signed-in request' : ''}</h4>${by.length ? hLinks(by.slice(0, S.open['s' + x.id] ? 999 : 24).map((h) => h.id)) + (by.length > 24 && !S.open['s' + x.id] ? `<button class="more" data-more="s${esc(x.id)}">${by.length - 24} more</button>` : '') : '<span class="empty">Nothing writes it</span>'}</section>
     ${x.settings.length ? `<section><h4>Turned on and pointed with</h4><div class="rows">${x.settings.map((e) => `<div><code>${esc(e.name)}</code><span class="m">read at ${srcLink(e.at)}${e.documented ? `<span class="tag">in ${esc(e.documented)}</span>` : ''}</span></div>`).join('')}</div></section>` : ''}`;
 }
 
@@ -547,13 +565,13 @@ addEventListener('claude:export', (e) => e.detail.setRows('#list', D.happenings.
 
 // the PR to overlay: data.meta.pr names its file (Mastodon's map predates meta and uses #41636)
 fetch('data.json').then((r) => r.json()).then((d) => { const f = d.meta ? d.meta.pr : 'pr-41636.json'; return f ? fetch(f).then((r) => r.json()).then((pr) => [d, pr]) : [d, null]; }).then(([d, pr]) => {
-  PR = pr; if (pr) { pr.migrationsInfo = pr.migrationsInfo || []; $('#pr').insertAdjacentHTML('beforeend', `<option value="${pr.number}">#${pr.number} ${esc(pr.title)}</option>`); } else $('.prpick').hidden = true;
+  PR = pr; if (pr) { pr.migrationsInfo = pr.migrationsInfo || []; $('#pr').insertAdjacentHTML('beforeend', `<option value="${pr.number}">#${pr.number} ${esc(pr.title)}</option>`); } else $('.prpick').style.display = 'none';
   D = d;
   const M = d.meta || {};
   if (M.audiences) AUD = M.audiences;
   if (M.who) WHO = { ...WHO, ...M.who };
   if (M.repoUrl) REPO_URL = M.repoUrl;
-  if (M.title) $('h1').textContent = M.title;
+  if (M.title) { $('h1').textContent = M.title; document.title = M.title; }
   d.happenings.forEach((h, i) => { h.i = i; H.set(h.id, h); for (const a of h.alias || []) H.set(a, h); });
   d.things.forEach((t, i) => { t.i = i; T.set(t.id, t); });
   for (const w of d.world) W.set(w.id, w);

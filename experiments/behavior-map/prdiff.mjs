@@ -30,6 +30,7 @@ for (const [t, h] of SB) {
   if (added.length || removed.length || moved.length || risk.length || leadsAdded.length || leadsRemoved.length || (coreTouched && o.id !== h.id))
     changes.push({ kind: 'changed', id: h.id, was: o.id, name: h.name, starts: [t], added, removed, moved, risk, leadsAdded, leadsRemoved, coreTouched });
 }
+const editedAt = {};
 // Behaviors that run code the PR edited, though the map's steps look the same (a new guard, a changed query):
 // walk each behavior's calls (jobs and callbacks too) and see whether it reaches a method whose lines the PR changed.
 {
@@ -44,6 +45,7 @@ for (const [t, h] of SB) {
   }
   const edited = new Set();
   for (const m of idx.methods.values()) { const hs = hunks.get(m.file); if (hs && m.loc && hs.some(([a, b]) => a <= m.loc[2] && b >= m.loc[0])) edited.add(m.id); }
+  for (const id of edited) { const m = idx.methods.get(id); editedAt[id] = `${m.file}:${m.loc[0]}`; }
   const reaches = (from) => {
     const seen = new Set([from]), hit = []; let q = [from];
     while (q.length && seen.size < 3000) { const nx = []; for (const id of q) { if (edited.has(id)) hit.push(id); for (const e of F.out.get(id) || []) if (e.to && !seen.has(e.to) && e.conf !== 'override') { seen.add(e.to); nx.push(e.to); } } q = nx; }
@@ -66,7 +68,7 @@ const colsChanged = {};
 for (const x of B.things) { const o = A.things.find((y) => y.id === x.id); if (!o) continue; const add = x.cols.filter((c) => !o.cols.includes(c)), rm = o.cols.filter((c) => !x.cols.includes(c)); if (add.length || rm.length) colsChanged[x.id] = { add, rm }; }
 for (const id of Object.keys(colsChanged)) if (!changedThings.includes(id) && !things.includes(id)) changedThings.push(id);
 const migrations = files.filter((f) => /^db\/(post_)?migrate\//.test(f)).map((f) => ({ file: f, text: git('show', `${sha}:${f}`) }));
-const out = { sha, subject: git('log', '-1', '--format=%s', sha).trim(), author: git('log', '-1', '--format=%an', sha).trim(), date: git('log', '-1', '--format=%as', sha).trim(), files: files.length, changes, newThings: things, changedThings, colsChanged, migrations };
+const out = { sha, subject: git('log', '-1', '--format=%s', sha).trim(), author: git('log', '-1', '--format=%an', sha).trim(), date: git('log', '-1', '--format=%as', sha).trim(), files: files.length, changes, newThings: things, changedThings, colsChanged, migrations, editedAt };
 fs.writeFileSync(outF, JSON.stringify(out));
 for (const c of changes) console.log(c.kind, c.name, c.runs ? 'runs ' + c.runs.join(',') : '', c.kind === 'changed' ? JSON.stringify({ add: c.added.map(stepKey), rm: c.removed.map(stepKey), mv: c.moved, risk: c.risk, la: c.leadsAdded, lr: c.leadsRemoved }) : '');
 console.log('new things', things, 'migrations', migrations.map((m) => m.file));

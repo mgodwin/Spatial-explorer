@@ -75,7 +75,7 @@ const workflows = files.filter((f) => /^\.github\/workflows\/.+\.ya?ml$/.test(f)
     pushesImage: /docker\/build-push-action|docker-build-push|docker push/.test(t), images: [...new Set([...t.matchAll(/(?:image|images):\s*([\w./-]+)/g)].map((m) => m[1]))],
     platforms: /platforms:\s*(.+)/.exec(t)?.[1]?.trim() || null };
 });
-const PLATFORMS = [['vercel.json', 'Vercel'], ['netlify.toml', 'Netlify'], ['app.json', 'Heroku (app.json)'], ['fly.toml', 'Fly.io'], ['render.yaml', 'Render'], ['Procfile', 'Procfile (Heroku-style)'], ['railway.json', 'Railway']];
+const PLATFORMS = [['vercel.json', 'Vercel'], ['netlify.toml', 'Netlify'], ['app.json', 'Heroku (app.json)'], ['fly.toml', 'Fly.io'], ['render.yaml', 'Render'], ['Procfile', 'Procfile (Heroku-style)'], ['railway.json', 'Railway'], ['config/deploy.yml', 'Kamal'], ['kamal/deploy.yml', 'Kamal']];
 const platforms = PLATFORMS.filter(([f]) => has(f)).map(([file, name]) => ({ file, name }));
 for (const f of files.filter((x) => /\.service$/.test(x))) platforms.push({ file: f, name: 'systemd service' });
 const pkg = has('package.json') ? JSON.parse(read('package.json')) : null;

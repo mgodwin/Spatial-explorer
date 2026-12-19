@@ -1,0 +1,127 @@
+{
+ "_note": "Written by Claude from the PR's diff (basecamp/fizzy#2246, merged as eceb6c9b4); the list of behavior changes beside it comes from prdiff.mjs.",
+ "number": 2246,
+ "url": "https://github.com/basecamp/fizzy/pull/2246",
+ "title": "Add self-service account deletion",
+ "summary": "Lets an account's owner delete the account: a new record, [[t:Account::Cancellation|Account::Cancellation]], locks everyone out at once, and [[h:Account::Incineratable#incinerate|a new timer]] deletes the whole account 30 days later. Webhooks, digests, push and public boards all stop for a cancelled account.",
+ "strip": [
+  "Owners can delete their account from settings; everyone is locked out at once.",
+  "A new timer deletes cancelled accounts after 30 days.",
+  "Riskiest part: that timer deletes everything, and there's no undo button."
+ ],
+ "startHere": "h:Account::Incineratable#incinerate",
+ "notes": {
+  "Account::Cancellable#cancel": {
+   "t": "New. Only the owner can do it, and only where sign-ups are open (self-hosted installs that closed sign-ups don't get the button). It writes one Cancellation row and emails the owner; it deletes nothing yet.",
+   "miss": "On the hosted version a callback in saas/ also pauses the Stripe subscription. The map doesn't follow set_callback, so Stripe isn't shown."
+  },
+  "Account::Incineratable#incinerate": {
+   "t": "New timer, every 8 hours. Finds accounts cancelled more than 30 days ago and destroys each one, which cascades through users, boards, cards, comments, events and files.",
+   "miss": "On the hosted version it first cancels the Stripe subscription (a callback in saas/)."
+  },
+  "Signup#complete": {
+   "t": "Not changed by this PR's own code. It shows up because destroying an account (which sign-up does if it fails half way) now also deletes the invite link and the cancellation.",
+   "noise": true
+  }
+ },
+ "edited": {
+  "Webhook::Triggerable#trigger": "Skips the webhook when the account is cancelled.",
+  "Account::Cancellable#cancelled?": "New check, used by the lines above.",
+  "Account::Cancellable#active?": "New check: not cancelled."
+ },
+ "reachesNote": "These run code the PR changed, though their steps look the same: the event they record no longer goes to webhooks once the account is cancelled.",
+ "unseen": [
+  {
+   "t": "Every page now refuses a cancelled account's people (the access check also asks whether the account is active). The map has no step for \"lets you in\".",
+   "at": "app/controllers/concerns/authorization.rb",
+   "on": "t:Account::Cancellation"
+  },
+  {
+   "t": "Public board links answer Not Found for a cancelled account.",
+   "at": "app/controllers/public/base_controller.rb",
+   "on": "t:Account::Cancellation"
+  },
+  {
+   "t": "Email digests and push notifications stop for a cancelled account. Both run from jobs the map can't follow yet (their target is picked at runtime).",
+   "at": "app/models/notification/bundle.rb",
+   "on": "w:email"
+  },
+  {
+   "t": "Webhook deliveries stop for a cancelled account.",
+   "at": "app/models/webhook/triggerable.rb",
+   "on": "w:webhooks"
+  }
+ ],
+ "scenarios": [
+  {
+   "title": "An owner deletes the account by mistake",
+   "earlier": "The team has used Fizzy for a year",
+   "ships": "The owner presses Delete my account and confirms",
+   "later": "A day later they realise",
+   "without": [
+    "No delete button; they'd have had to ask support",
+    "neutral"
+   ],
+   "with": [
+    "Everyone is locked out now. The email says to write to support; there is no button to undo it, only a reactivate method with no route",
+    "bad"
+   ],
+   "verdict": "Worse unless support acts within 30 days",
+   "sure": "reactivate exists in the model but nothing calls it",
+   "at": "app/models/account/cancellable.rb:25",
+   "on": "h:Account::Cancellable#cancel"
+  },
+  {
+   "title": "Day 30",
+   "earlier": "An account was cancelled on 1 March",
+   "ships": "The timer runs on 31 March (every 8 hours)",
+   "later": "It destroys the account",
+   "without": [
+    "Nothing deletes accounts on a timer",
+    "neutral"
+   ],
+   "with": [
+    "Users, boards, cards, comments, events and files are deleted, one cascade per account. The job checkpoints between accounts, so a restart picks up where it stopped",
+    "bad"
+   ],
+   "verdict": "Intended, but can't be taken back",
+   "at": "app/models/account/incineratable.rb:12",
+   "on": "h:Account::Incineratable#incinerate"
+  },
+  {
+   "title": "Jobs still queued when the account disappears",
+   "earlier": "Notifications and webhook deliveries are queued for a card",
+   "ships": "The account is incinerated before they run",
+   "later": "The jobs run and can't load their record",
+   "without": [
+    "Each would fail and be retried",
+    "neutral"
+   ],
+   "with": [
+    "Eleven job classes now discard on a missing record instead of failing",
+    "good"
+   ],
+   "verdict": "Better",
+   "at": "app/jobs/notify_recipients_job.rb",
+   "on": "h:Account::Incineratable#incinerate"
+  }
+ ],
+ "migrations": [
+  {
+   "file": "db/migrate/20251224092315_create_account_cancellations.rb",
+   "what": "New table, one row per cancelled account (unique on account)",
+   "size": "Starts empty",
+   "risk": "low",
+   "on": "t:Account::Cancellation"
+  }
+ ],
+ "things": {
+  "Account::Cancellation": "New. Its existence is the switch: an account with one is cancelled, locked, and due for deletion 30 days after it was created.",
+  "Account": "Now has a cancellation (and an \"active\" scope that leaves cancelled accounts out). Destroying an account also destroys its invite link now.",
+  "Account::JoinCode": "Now deleted along with its account (it was left behind before)."
+ },
+ "world": {
+  "email": "A new email tells the owner the account was cancelled and when it will be deleted. Digests stop for cancelled accounts.",
+  "webhooks": "No more deliveries once an account is cancelled."
+ }
+}

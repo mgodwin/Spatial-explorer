@@ -782,3 +782,29 @@ writes); config-chosen stores (Postgres vs ClickHouse vs Kafka) show as if all h
 entry points (the map starts at the server). Unit tests fail in this container before and after (Prism gem version), outline not re-checked.
 
 **Overlay round 2 (Dec 19, Mark).** The PR box now sits under each page's description. The strip at the top is one sentence on what the PR is for (Claude, `why` in the notes) plus a computed overview: new records, new behaviors, changed records and behaviors (all linked), how many more it ripples into through deletes, and how many migrations can delete data. A record's added columns are marked (`colsChanged` in prdiff). To reuse it on another repo: `extract.mjs` at REV=sha^ and sha → `build.mjs` each → `prdiff.mjs` → `prpage.mjs` with a notes file (`why`, `notes`, `scenarios[].on`, `migrations[].on`, `things`, `world`, `unseen`, `startHere`). `index.html` reads `pr-<n>.json`.
+
+## Behavior map on a Rails app nobody here had read: Fizzy, with a PR (Dec 19)
+
+Fizzy (basecamp/fizzy, 37signals' kanban app) at the merge of #2246 "Add self-service account deletion" (eceb6c9b4, Jan 2026).
+Map: 75 behaviors, 34 records, 228 ways in (routes + Solid Queue timers), 146 only read; index 1.2 s. PR overlay: 2 new behaviors,
+1 new record, 1 migration, and 12 behaviors that run code the PR edited (the webhook guard), from `prdiff.mjs`. Names, overview,
+PR summary and scenario cards are Claude-written (`labels.fizzy.json`, `profiles/fizzy.mjs`, `pr-2246.notes.json`), ~1.5 h end to end.
+
+Indexer fixes Fizzy needed (37signals style: thin controllers, behavior in many small model concerns):
+- `include Closeable` inside `class Card` now resolves to `Card::Closeable` (Ruby looks inside the class body first); `include ::Eventable` resolves top-level only. Before, almost every card action reached nothing: 43 behaviors → 65.
+- Inside a concern, an implicit-self call the concern doesn't define (`track_event`, `create_closure!`) is looked up on the one model that includes it.
+- `create_<assoc>!` on a has_one/belongs_to is a create of the target model.
+- `Current.account` / `Current.user` (ActiveSupport::CurrentAttributes) are typed by name.
+- Solid Queue `config/recurring.yml`: entries are read as blocks (`class:` or `job:` or `command: "Model.method"`, schedule before or after); a command on a concern's class method finds the concern. Before, every timer got the wrong schedule or none.
+- `prdiff.mjs` adds a `reaches` kind: walk each behavior's calls (jobs, callbacks) and mark it when it reaches a method whose lines the PR changed. This is what shows the "percolation" of a guard like `unless account.cancelled?` that changes no step.
+- `ops.mjs` recognises Kamal (`config/deploy.yml`).
+
+Page changes (shared with the Mastodon map; Mastodon still loads `pr-41636.json` when `data.meta` has no `pr`): the PR file comes from
+`data.meta.pr`; an optional hand-written `summary` (with `[[t:Id|label]]` links) replaces the computed overview; behaviors that only run
+changed code get their own "Run code #N changed" group and a box listing the edited lines in plain words (`edited` in the notes);
+records named in the notes' `things` are marked; with no PR the strip and picker stay hidden (they showed an empty pink bar before).
+
+Limits: `set_callback`/`run_callbacks` hooks aren't followed, so Stripe (saas/) is invisible and named in "Can't see" notes. Jobs whose
+target is picked at runtime (`NotifyRecipientsJob`, digests, push) stop the walk, so "push notifications stop for cancelled accounts" is
+a note, not a mark. Turbo Stream broadcasts (live updates) aren't effects yet. Routes and schedules are read from the working tree, so
+the corpus is checked out at the PR's merge commit and the parent is indexed with REV.

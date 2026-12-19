@@ -693,7 +693,9 @@ export function rootLabel(idx, id, hasCallers) {
     const p = base + (member ? '/:id' : '') + (VERB[act] ? (act === 'new' || act === 'edit' ? `/${act}` : '') : `/${act}`);
     return { kind: 'http', text: `${VERB[act] || 'POST'} ${p}`, api: /^\/api\//.test(p), convention: true };
   }
-  const sch = act === 'perform' && schedules(idx).get(cls);
+  // a command: "Card.auto_postpone_all_due" can land on a concern's class method (Card::Entropic.auto_postpone_all_due)
+  const sch = (act === 'perform' && schedules(idx).get(cls)) || schedules(idx).get(`cmd:${id}`) ||
+    (!act && id.includes('.') && [...idx.entities.values()].filter((x) => (x.include_ids || []).includes(ownerOf(id))).map((x) => schedules(idx).get(`cmd:${x.id}.${id.split('.').pop()}`)).find(Boolean));
   if (sch) return { kind: 'scheduled', text: `${sch.when}: ${cls.split('::').pop().replace(/Scheduler$/, '')}`, routed: sch.at };
   if (/^Scheduler::/.test(cls) && act === 'perform') return { kind: 'scheduled', text: `scheduled: ${cls.split('::').pop().replace(/Scheduler$/, '')}` };
   if (e?.lane === 'job' && act === 'perform' && !hasCallers) return { kind: 'job', text: `${cls.split('::').pop()} (enqueued by name elsewhere)`, weak: true };
@@ -709,14 +711,18 @@ function schedules(idx) {
   const out = new Map();
   const root = idx._flow?.root || idx.root;
   const read = (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8').split('\n'); } catch { return []; } };
-  const human = (v) => { v = v.replace(/['"\[\]]/g, '').split(',')[0].trim(); const m = /^(\d+)([smhd])$/.exec(v); if (/^0 \* \* \* \*$/.test(v)) return 'hourly'; if (/^\d+ (minute|hour|day|second)s?$/.test(v)) return `every ${v}`; return m ? `every ${m[1]}${{ s: ' s', m: ' min', h: ' h', d: ' days' }[m[2]]}` : /<%|^\S+ \S+ \* \* \*$/.test(v) ? 'daily (cron)' : `cron ${v}`; };
+  const human = (v) => { v = v.replace(/['"\[\]]/g, '').split(',')[0].trim();  if (/^every\b/.test(v)) return v; const m = /^(\d+)([smhd])$/.exec(v); if (/^0 \* \* \* \*$/.test(v)) return 'hourly'; if (/^\d+ (minute|hour|day|second)s?$/.test(v)) return `every ${v}`; return m ? `every ${m[1]}${{ s: ' s', m: ' min', h: ' h', d: ' days' }[m[2]]}` : /<%|^\S+ \S+ \* \* \*$/.test(v) ? 'daily (cron)' : `cron ${v}`; };
   for (const f of ['config/sidekiq.yml', 'config/schedule.yml', 'config/recurring.yml', 'config/sidekiq_cron.yml']) {
-    const L = read(f); let when = null, whenLine = 0;
+    // one entry per block: its class (job: in Solid Queue, or a command: "Model.method") and its schedule, in either order
+    const L = read(f); let cur = null;
+    const flush = () => { if (cur?.key) out.set(cur.key, { when: cur.when || 'scheduled', at: cur.at }); cur = null; };
     L.forEach((l, i) => {
-      const w = /^\s*(every|cron|schedule|interval):\s*(.+)$/.exec(l); if (w) { when = human(w[2]); whenLine = i + 1; }
-      const c = /^\s*class:\s*['"]?([\w:]+)/.exec(l);
-      if (c) { out.set(c[1], { when: when || 'scheduled', at: `${f}:${i + 1}` }); when = null; }
+      if (/^\s*[\w-]+:\s*(&\w+)?\s*$/.test(l) || /^\S/.test(l)) flush();
+      const w = /^\s*(every|cron|schedule|interval):\s*(.+)$/.exec(l); if (w) { cur ||= {}; cur.when = human(w[2]); }
+      const c = /^\s*(?:class|job):\s*['"]?([\w:]+)/.exec(l); if (c) { cur ||= {}; cur.key = c[1]; cur.at = `${f}:${i + 1}`; }
+      const cm = /^\s*command:\s*['"]([\w:]+)\.(\w+[!?]?)/.exec(l); if (cm) { cur ||= {}; cur.key = `cmd:${cm[1]}.${cm[2]}`; cur.at = `${f}:${i + 1}`; }
     });
+    flush();
   }
   const W = read('config/schedule.rb'); let ev = null;
   W.forEach((l, i) => { const e = /^\s*every\s+(.+?)\s+do/.exec(l); if (e) ev = e[1].replace(/:at\s*=>|at:/, 'at').replace(/['"]/g, ''); const r = /(runner|rake)\s+['"]([\w:]+)\.(perform_async|perform_later|new)/.exec(l); if (r) out.set(r[2], { when: `every ${ev || '?'}`, at: `config/schedule.rb:${i + 1}` }); });
