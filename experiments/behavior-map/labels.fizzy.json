@@ -22,13 +22,16 @@
    "what": "Makes a new invite code, so the old link stops working."
   },
   "Account::SettingsController#update": {
-   "name": "Rename the account"
+   "name": "Rename the account",
+   "what": "An owner changes the account's name in settings."
   },
   "Boards::ColumnsController#create": {
-   "name": "Add a column to a board"
+   "name": "Add a column to a board",
+   "what": "Someone adds a new column to a board, such as \"In review\", so cards can move through it."
   },
   "Boards::ColumnsController#update": {
-   "name": "Rename or recolor a column"
+   "name": "Rename or recolor a column",
+   "what": "Someone changes a column's name or color."
   },
   "Boards::ColumnsController#destroy": {
    "name": "Delete a column",
@@ -47,7 +50,8 @@
    "what": "Makes a public read-only link to the board."
   },
   "Board::Publishable#unpublish": {
-   "name": "Stop sharing a board"
+   "name": "Stop sharing a board",
+   "what": "Someone turns off a board's public link, so people outside the account can no longer view it."
   },
   "BoardsController#create": {
    "name": "Create a board",
@@ -66,37 +70,44 @@
    "what": "Assigning also makes them watch the card, and records an event that notifies them and goes to webhooks."
   },
   "Card#move_to": {
-   "name": "Move a card to another board"
+   "name": "Move a card to another board",
+   "what": "Someone moves a card to a different board. Its history moves with it, watchers are told, and webhooks fire."
   },
   "Card::Closeable#close": {
    "name": "Close a card (done)",
    "what": "Marks it done, records who closed it, and records an event."
   },
   "Card::Closeable#reopen": {
-   "name": "Reopen a closed card"
+   "name": "Reopen a closed card",
+   "what": "Someone reopens a closed card, putting it back on its board. Watchers are told and webhooks fire."
   },
   "Cards::Comments::ReactionsController#create": {
-   "name": "React to a comment"
+   "name": "React to a comment",
+   "what": "Someone adds an emoji reaction to a comment. It counts as activity on the card."
   },
   "Cards::Comments::ReactionsController#destroy": {
-   "name": "Remove a reaction"
+   "name": "Remove a reaction",
+   "what": "Someone takes back their emoji reaction on a comment."
   },
   "Cards::CommentsController#create": {
    "name": "Comment on a card",
    "what": "Comments can @mention people, which notifies them; the commenter starts watching the card."
   },
   "Cards::CommentsController#update": {
-   "name": "Edit a comment"
+   "name": "Edit a comment",
+   "what": "The author edits a comment they left on a card."
   },
   "Cards::CommentsController#destroy": {
-   "name": "Delete a comment"
+   "name": "Delete a comment",
+   "what": "The author deletes a comment from a card."
   },
   "Card::Golden#gild": {
    "name": "Mark a card golden",
    "what": "A golden card sorts to the top of its column."
   },
   "Card::Golden#ungild": {
-   "name": "Unmark a golden card"
+   "name": "Unmark a golden card",
+   "what": "Someone takes the golden (pinned to the top) mark off a card."
   },
   "Card::Postponable#postpone": {
    "name": "Put a card aside (Not now)",
@@ -111,30 +122,36 @@
    "what": "A card starts as a draft; publishing gives it a number and puts it on the board."
   },
   "Cards::ReadingsController#create": {
-   "name": "Open a card (marks it read)"
+   "name": "Open a card (marks it read)",
+   "what": "Opening a card marks its notifications as read for that person and records that they visited the board."
   },
   "Access#accessed": {
-   "name": "Mark a card unread"
+   "name": "Mark a card unread",
+   "what": "Someone marks a card unread again, so its notifications come back."
   },
   "Cards::StepsController#create": {
    "name": "Add a step to a card",
    "what": "Steps are a checklist inside a card."
   },
   "Cards::StepsController#update": {
-   "name": "Tick or edit a step"
+   "name": "Tick or edit a step",
+   "what": "Someone ticks off a step on a card's checklist, or rewords it."
   },
   "Cards::StepsController#destroy": {
-   "name": "Delete a step"
+   "name": "Delete a step",
+   "what": "Someone removes a step from a card's checklist."
   },
   "Card::Taggable#toggle_tag_with": {
-   "name": "Tag a card"
+   "name": "Tag a card",
+   "what": "Someone tags a card, or removes the tag if it's already there. A new tag name creates the tag."
   },
   "Card::Triageable#triage_into": {
    "name": "Move a card to a column",
    "what": "Dragging a card into a column, or back to the Maybe? stream."
   },
   "Card::Watchable#watch_by": {
-   "name": "Watch a card"
+   "name": "Watch a card",
+   "what": "Someone starts watching a card, so they get notified when it changes."
   },
   "CardsController#create": {
    "name": "Create a card",
@@ -145,74 +162,92 @@
    "what": "Title, description, image. Changes are recorded as events."
   },
   "CardsController#destroy": {
-   "name": "Delete a card"
+   "name": "Delete a card",
+   "what": "Someone deletes a card for good, along with its comments."
   },
   "Column::Positioned#move_left": {
-   "name": "Move a column left"
+   "name": "Move a column left",
+   "what": "Someone moves a column one place to the left on its board."
   },
   "Column::Positioned#move_right": {
-   "name": "Move a column right"
+   "name": "Move a column right",
+   "what": "Someone moves a column one place to the right on its board."
   },
   "FiltersController#destroy": {
-   "name": "Delete a saved filter"
+   "name": "Delete a saved filter",
+   "what": "Someone deletes one of their saved filters."
   },
   "JoinCodesController#create": {
    "name": "Join an account with an invite link",
    "what": "Creates the person, gives them access, and emails a sign-in link."
   },
   "JoinCodesController#set_identity": {
-   "name": "Invite link: remember who is joining"
+   "name": "Invite link: remember who is joining",
+   "what": "A newcomer opens an invite link and types their email. Fizzy remembers who they are before they join."
   },
   "My::TimezonesController#update": {
-   "name": "Set my time zone"
+   "name": "Set my time zone",
+   "what": "Someone sets their time zone, so dates and digests use their local time."
   },
   "Notification#unread": {
-   "name": "Mark notifications read or unread"
+   "name": "Mark notifications read or unread",
+   "what": "Someone marks several notifications read, or unread, at once."
   },
   "Notification#read": {
-   "name": "Read a notification"
+   "name": "Read a notification",
+   "what": "Someone marks one notification as read."
   },
   "NotificationsController#index": {
-   "name": "Open the notifications tray"
+   "name": "Open the notifications tray",
+   "what": "Someone opens the notifications tray to see what changed on cards they follow."
   },
   "User::Searcher#remember_search": {
-   "name": "Search (remembers the query)"
+   "name": "Search (remembers the query)",
+   "what": "Someone searches cards and comments. The query is saved to their recent searches."
   },
   "Sessions::MagicLinksController#create": {
-   "name": "Sign in with an emailed code"
+   "name": "Sign in with an emailed code",
+   "what": "Someone types the code from their sign-in email. The code is used up and they're signed in."
   },
   "Authentication#start_new_session_for": {
-   "name": "Move a sign-in to another device"
+   "name": "Move a sign-in to another device",
+   "what": "Someone scans a code to carry their sign-in over to another device, such as their phone."
   },
   "Signup#create_identity": {
    "name": "Start signing up or signing in",
    "what": "Fizzy has no passwords: it emails a magic link."
   },
   "Authentication#terminate_session": {
-   "name": "Sign out"
+   "name": "Sign out",
+   "what": "Someone signs out on this device."
   },
   "Signup#complete": {
    "name": "Finish signing up (new account)",
    "what": "Creates the account, its owner, and a starter board with sample cards."
   },
   "Users::EmailAddresses::ConfirmationsController#create": {
-   "name": "Confirm a new email address"
+   "name": "Confirm a new email address",
+   "what": "Someone clicks the link sent to their new email address, and their sign-in email switches to it."
   },
   "User::EmailAddressChangeable#send_email_address_change_confirmation": {
    "name": "Change my email address",
    "what": "Emails a confirmation link to the new address."
   },
   "Users::JoinsController#create": {
-   "name": "Finish joining (set my name)"
+   "name": "Finish joining (set my name)",
+   "what": "A newcomer finishes joining an account by entering their name."
   },
   "Users::RolesController#update": {
-   "name": "Make someone an admin"
+   "name": "Make someone an admin",
+   "what": "An admin makes someone an admin, or takes that away."
   },
   "User#verify": {
-   "name": "Verify a new person"
+   "name": "Verify a new person",
+   "what": "A person who just joined is marked as verified, so they count as a full member."
   },
   "UsersController#update": {
-   "name": "Edit my profile"
+   "name": "Edit my profile",
+   "what": "Someone edits a person's profile, such as their name or avatar."
   },
   "User#deactivate": {
    "name": "Remove a person from the account",
@@ -223,43 +258,52 @@
    "what": "Webhooks switch off after repeated failures."
   },
   "WebhooksController#create": {
-   "name": "Add a webhook to a board"
+   "name": "Add a webhook to a board",
+   "what": "Someone adds a webhook to a board, so another app gets told whenever cards on it change."
   },
   "WebhooksController#update": {
-   "name": "Edit a webhook"
+   "name": "Edit a webhook",
+   "what": "Someone edits a board's webhook, such as its address or which events it sends."
   },
   "WebhooksController#destroy": {
-   "name": "Delete a webhook"
+   "name": "Delete a webhook",
+   "what": "Someone deletes a board's webhook, so that app stops getting updates."
   },
   "Account::Incineratable#incinerate": {
    "name": "Delete accounts cancelled 30+ days ago",
    "what": "Every 8 hours. Deletes each such account and, through cascades, everything in it."
   },
   "DeleteUnusedTagsJob#perform": {
-   "name": "Delete tags nobody uses"
+   "name": "Delete tags nobody uses",
+   "what": "Every night a timer deletes tags that no card uses anymore."
   },
   "Account::Export.cleanup": {
-   "name": "Delete old exports"
+   "name": "Delete old exports",
+   "what": "Every hour a timer deletes account exports finished more than 24 hours ago."
   },
   "MagicLink.cleanup": {
-   "name": "Delete expired sign-in links"
+   "name": "Delete expired sign-in links",
+   "what": "Every 4 hours a timer deletes sign-in codes that have expired."
   },
   "Notification::Bundle.deliver_all_later": {
    "name": "Email notification digests",
    "what": "Every 30 minutes, people who chose bundled email get one email with what they missed."
   },
   "Webhook::Delivery.cleanup": {
-   "name": "Delete old webhook delivery logs"
+   "name": "Delete old webhook delivery logs",
+   "what": "Every 4 hours a timer deletes webhook delivery logs older than 7 days."
   },
   "Card::Entropic.auto_postpone_all_due": {
    "name": "Put idle cards aside",
    "what": "Every hour: cards with no activity for the board's idle period move to Not now."
   },
   "Card::Triageable#send_back_to_triage": {
-   "name": "Send a card back to Maybe?"
+   "name": "Send a card back to Maybe?",
+   "what": "Someone sends a card out of its column back to the Maybe? stream, to be sorted again."
   },
   "Card::Watchable#unwatch_by": {
-   "name": "Stop watching a card"
+   "name": "Stop watching a card",
+   "what": "Someone stops watching a card and stops getting its notifications."
   }
  },
  "things": {

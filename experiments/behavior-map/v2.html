@@ -154,7 +154,7 @@ function confFor(kind, o) {
   const seen = [], guess = [], cant = [];
   if (kind === 'h') {
     seen.push(`${o.steps.length} step${o.steps.length === 1 ? '' : 's'} and ${o.starts.length} way${o.starts.length === 1 ? '' : 's'} in, read from the code (${o.core.methods} methods followed)`);
-    if (o.what) guess.push('The name and sentence were written by Claude from the code.'); else guess.push('The name is made from the route.');
+    if (o.what) guess.push('The name and sentence were written by Claude from the code.'); else guess.push('The name is Claude\'s; the sentence is computed from the steps.');
     if (o.ex) guess.push('The example (people, titles, dates) is made up; the records and branches come from the code.');
     for (const b of M.blind || []) if (o.steps.some((s) => new RegExp(b.when).test(s.label))) cant.push(b.t);
     if (PR) { const n = PR.notes?.[o.id]; if (n?.miss) cant.push(n.miss); }
@@ -230,13 +230,20 @@ function home() {
     <details><summary>How it runs</summary><p>${esc(O.how || '')}</p><div class="list">${(D.stores || []).map((s) => `<a href="#s-${s.id}"><span>${esc(s.name)}</span><small>${esc(s.role)}</small></a>`).join('')}</div></details>
     <p class="small" style="margin-top:20px">${D.happenings.length} behaviors, ${D.things.length} records, from ${D.counts.entries} ways in. <a href="#all">Browse all</a></p>`;
 }
+function plainWhat(h) {
+  const v = { create: 'creates', update: 'changes', destroy: 'deletes' };
+  const parts = [...new Set(h.steps.filter((s) => s.lane === 'now' && v[s.kind] && s.ref).map((s) => `${v[s.kind]} ${s.ref}`))].slice(0, 3);
+  if (!parts.length) return 'Only reads; it changes nothing.';
+  const t = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+  return t[0].toUpperCase() + t.slice(1) + '.';
+}
 function showH(h) {
   const lane = (k, t) => { const st = h.steps.filter((s) => s.lane === k); return st.length ? `<div><b>${t}</b><div class="chips">${st.map(stepChip).join('')}</div></div>` : ''; };
   const u = src(h.core.at);
   $('#main').innerHTML = `
     <p class="kick">Behavior · ${esc(D.meta?.audiences?.[h.aud] || h.aud)}</p>
     <h2>${esc(h.name)}</h2>
-    <p class="lead">${esc((h.what || '').split(/(?<=\.)\s/)[0] || 'Named from its route.')}</p>
+    <p class="lead">${esc((h.what || '').split(/(?<=\.)\s/)[0] || plainWhat(h))}</p>
     ${prLine('h', h)}
     ${example(h)}
     ${confFor('h', h)}
