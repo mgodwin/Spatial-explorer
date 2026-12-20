@@ -270,7 +270,7 @@
    "what": "A kanban board in an account. Has columns, cards and people with access."
   },
   "Event": {
-   "what": "One thing that happened to a card or comment (created, closed, assigned\u2026). Drives the activity feed, notifications and webhooks."
+   "what": "One thing that happened to a card or comment (created, closed, assigned…). Drives the activity feed, notifications and webhooks."
   },
   "Account": {
    "what": "A team's whole Fizzy. Everything else belongs to one."
@@ -331,6 +331,301 @@
   },
   "Entropy": {
    "what": "How many idle days before cards are put aside, for an account or a board."
+  }
+ },
+ "examples": {
+  "CardsController#create": {
+   "story": "Ana presses + on the Website board.",
+   "rows": [
+    [
+     "Card",
+     "new",
+     "draft #0, “Untitled”, only Ana sees it"
+    ]
+   ],
+   "then": [
+    "Ana types a title and presses Create (that's Publish a draft card)"
+   ],
+   "branches": [
+    [
+     1,
+     "From the app's JSON API: the card is created already published"
+    ],
+    [
+     0,
+     "From the web page: only a draft, nothing else happens yet"
+    ]
+   ]
+  },
+  "Cards::PublishesController#create": {
+   "story": "Ana publishes her draft “Fix the login page”.",
+   "rows": [
+    [
+     "Card",
+     "changed",
+     "draft → published, gets number #42"
+    ],
+    [
+     "Event",
+     "new",
+     "card_published on #42"
+    ],
+    [
+     "Comment",
+     "new",
+     "system comment: “Ana added this card”"
+    ]
+   ],
+   "then": [
+    "Everyone watching the board is notified",
+    "The board's webhooks get card_published"
+   ]
+  },
+  "Card::Triageable#triage_into": {
+   "story": "Ben drags #42 from Maybe? into Doing.",
+   "rows": [
+    [
+     "Card",
+     "changed",
+     "column: none → Doing"
+    ],
+    [
+     "Card::NotNow",
+     "deleted",
+     "if it had been put aside"
+    ],
+    [
+     "Event",
+     "new",
+     "card_triaged, column “Doing”"
+    ]
+   ],
+   "then": [
+    "Watchers are notified",
+    "Webhooks get card_triaged"
+   ],
+   "branches": [
+    [
+     1,
+     "Column is on the same board → moves"
+    ],
+    [
+     0,
+     "Column from another board → refused"
+    ]
+   ]
+  },
+  "Card::Closeable#close": {
+   "story": "Ben closes #42 when the fix ships.",
+   "rows": [
+    [
+     "Closure",
+     "new",
+     "#42 closed by Ben"
+    ],
+    [
+     "Event",
+     "new",
+     "card_closed on #42"
+    ]
+   ],
+   "then": [
+    "Ana (watching) gets a notification",
+    "Webhooks get card_closed"
+   ],
+   "branches": [
+    [
+     1,
+     "Open card → closed"
+    ],
+    [
+     0,
+     "Already closed → nothing happens"
+    ]
+   ]
+  },
+  "Cards::CommentsController#create": {
+   "story": "Ana comments “@Ben can you check Safari?” on #42.",
+   "rows": [
+    [
+     "Comment",
+     "new",
+     "on #42 by Ana"
+    ],
+    [
+     "Watch",
+     "new",
+     "Ana now watches #42"
+    ],
+    [
+     "Event",
+     "new",
+     "comment_created"
+    ]
+   ],
+   "then": [
+    "Later: a Mention for Ben, and a notification",
+    "Webhooks get comment_created"
+   ]
+  },
+  "Signup#complete": {
+   "story": "Cara signs up as “Acme”.",
+   "rows": [
+    [
+     "Account",
+     "new",
+     "Acme"
+    ],
+    [
+     "User",
+     "new",
+     "Cara, owner"
+    ],
+    [
+     "Board",
+     "new",
+     "a starter board with sample cards"
+    ]
+   ],
+   "then": [
+    "If any step fails, the half-made account is deleted again"
+   ]
+  },
+  "Account::Cancellable#cancel": {
+   "story": "Cara (owner of Acme) presses Delete my account.",
+   "rows": [
+    [
+     "Account::Cancellation",
+     "new",
+     "Acme, by Cara, 20 Dec"
+    ],
+    [
+     "Account",
+     "locked",
+     "nobody can open it from now on"
+    ]
+   ],
+   "then": [
+    "Cara gets an email: deleted in 30 days",
+    "On hosted Fizzy, billing is paused"
+   ],
+   "branches": [
+    [
+     1,
+     "Owner, sign-ups open → cancelled"
+    ],
+    [
+     0,
+     "Admin who isn't owner → refused"
+    ],
+    [
+     0,
+     "Self-hosted with sign-ups closed → no button"
+    ]
+   ]
+  },
+  "Account::Incineratable#incinerate": {
+   "story": "19 Jan: the timer finds Acme, cancelled on 20 Dec.",
+   "rows": [
+    [
+     "Account",
+     "deleted",
+     "Acme"
+    ],
+    [
+     "Board, Card, Comment, Event, User…",
+     "deleted",
+     "everything in Acme, by cascade"
+    ]
+   ],
+   "then": [
+    "Files are purged from storage later",
+    "There is no copy to restore from in the app"
+   ],
+   "branches": [
+    [
+     1,
+     "Cancelled 30+ days ago → deleted"
+    ],
+    [
+     0,
+     "Cancelled 29 days ago → waits for a later run"
+    ]
+   ]
+  }
+ },
+ "thingExamples": {
+  "Card": {
+   "rows": [
+    [
+     "number",
+     "42"
+    ],
+    [
+     "title",
+     "Fix the login page"
+    ],
+    [
+     "board",
+     "Website"
+    ],
+    [
+     "column",
+     "Doing"
+    ],
+    [
+     "status",
+     "published"
+    ]
+   ]
+  },
+  "Event": {
+   "rows": [
+    [
+     "action",
+     "card_closed"
+    ],
+    [
+     "eventable",
+     "Card #42"
+    ],
+    [
+     "creator",
+     "Ben"
+    ],
+    [
+     "board",
+     "Website"
+    ]
+   ]
+  },
+  "Account::Cancellation": {
+   "rows": [
+    [
+     "account",
+     "Acme"
+    ],
+    [
+     "initiated_by",
+     "Cara"
+    ],
+    [
+     "created_at",
+     "20 Dec (deleted after 19 Jan)"
+    ]
+   ]
+  },
+  "Account": {
+   "rows": [
+    [
+     "name",
+     "Acme"
+    ],
+    [
+     "cancelled?",
+     "yes, since 20 Dec"
+    ]
+   ]
   }
  }
 }

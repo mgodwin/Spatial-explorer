@@ -117,7 +117,7 @@ for (const [core, ents] of byCore) {
     core: { id: core, at: c.file ? `${c.file}:${c.line}` : null, methods: c.methods },
     steps: [...steps.values()].sort((a, b) => (a.lane === 'later') - (b.lane === 'later') || a.hops - b.hops).map(({ via, ...x }) => x),
     things: { create: [...things.create], update: [...things.update], destroy: destroyed },
-    deep: L.deep?.[core] || null,
+    deep: L.deep?.[core] || null, ex: L.examples?.[core] || null,
     world: [...world.keys()], risk, leads: [...leads].map(([id, v]) => ({ id, ...v })), score: Math.round(score * 10) / 10,
   });
 }
@@ -153,7 +153,7 @@ const things = [...tmap].map(([id, by]) => {
   const m = models.get(id) || {};
   const lab = L.things[id] || {};
   const world = new Set(); for (const op of ['create', 'update', 'destroy']) for (const h of by[op]) for (const w of happenings.find((x) => x.id === h).world) world.add(w);
-  return { id, name: short(id), what: lab.what || null, example: lab.example || null, at: m.file ? (m.line && m.file !== m.id ? `${m.file}:${m.line}` : m.file) : null, table: m.table, cols: (m.cols || []).filter((c) => !/^(id|created_at|updated_at)$/.test(c) && /^\w+$/.test(c)), assocs: m.assocs || [], by, world: [...world], n: new Set([...by.create, ...by.update, ...by.destroy]).size };
+  return { id, name: short(id), what: lab.what || null, example: lab.example || null, ex: L.thingExamples?.[id] || null, at: m.file ? (m.line && m.file !== m.id ? `${m.file}:${m.line}` : m.file) : null, table: m.table, cols: (m.cols || []).filter((c) => !/^(id|created_at|updated_at)$/.test(c) && /^\w+$/.test(c)), assocs: m.assocs || [], by, world: [...world], n: new Set([...by.create, ...by.update, ...by.destroy]).size };
 }).sort((a, b) => { const o = Object.keys(L.things); const ia = o.indexOf(a.id), ib = o.indexOf(b.id); return (ia < 0) - (ib < 0) || (ia - ib) || b.n - a.n; }); // described things in the labels' order, then by reach
 
 // ---- world

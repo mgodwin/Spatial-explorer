@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fizzy, by behavior (v2)</title>
+<meta name="claude:search" content="A phone-friendly front door to an app's code base, organised by what the app does: a picture of its records and outside systems, its core flows as big tiles with worked examples, and a guided walk through one pull request, riskiest part first, with Next and Back. Every page says what was seen in the code, what was guessed and what can't be seen.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#161616,#f1f1f1);--mute:light-dark(#636363,#a3a3a3);--line:light-dark(#e3e3e3,#2f2f2f);--panel:light-dark(#f6f6f4,#1d1d1d);
+--create:light-dark(#0f7a3d,#5fd38d);--createbg:light-dark(#e3f4e9,#16301f);--update:light-dark(#1f5fbf,#7fb0ff);--updatebg:light-dark(#e5eefc,#18253b);--destroy:light-dark(#b3261e,#ff8a80);--destroybg:light-dark(#fbe7e5,#3a1a18);
+--world:light-dark(#8a5300,#f0b45c);--worldbg:light-dark(#fdf0dc,#33260f);--pr:light-dark(#c2185b,#ff6fa8);--prbg:light-dark(#fdeaf2,#3a1626)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+a{color:inherit}
+button{font:inherit;color:inherit}
+code{font:13px "IBM Plex Mono",monospace;overflow-wrap:anywhere}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:8px max(14px,calc((100vw - 760px)/2))}
+header .home{font-weight:700;text-decoration:none;font-size:17px;padding:10px 0;min-height:44px;display:flex;align-items:center}
+header .sp{flex:1}
+header .nav{display:flex;gap:4px}
+header .nav a{font-size:14px;color:var(--mute);text-decoration:none;padding:10px 8px;min-height:44px;display:flex;align-items:center;border-radius:8px}
+header .nav a[aria-current=true]{color:var(--ink);background:var(--panel)}
+main{max-width:760px;margin:0 auto;padding:18px 14px 120px}
+h1{font-size:clamp(30px,7vw,44px);line-height:1.05;margin:6px 0 10px;letter-spacing:-.01em}
+h2{font-size:clamp(24px,5.5vw,32px);line-height:1.1;margin:4px 0 8px}
+h3{font-size:15px;margin:26px 0 10px}
+.lead{font-size:18px;margin:0 0 14px;max-width:62ch}
+.kick{font-size:13px;color:var(--mute);margin:0}
+.pr-banner{border:2px solid var(--pr);background:var(--prbg);border-radius:14px;padding:14px;margin:18px 0}
+.pr-banner b{color:var(--pr)}
+.pr-banner p{margin:6px 0 12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:10px;border:0;background:var(--ink);color:var(--bg);font-weight:600;text-decoration:none;cursor:pointer}
+.btn.pr{background:var(--pr);color:#fff}
+.btn.ghost{background:none;color:var(--ink);border:1px solid var(--line)}
+.pic{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:6px;margin:8px 0 6px}
+.pic svg{display:block;width:100%;height:auto;max-height:440px}
+.pic g{cursor:pointer}
+.pic text{font:600 11px "IBM Plex Sans",sans-serif;fill:var(--ink);text-anchor:middle;pointer-events:none}
+.pic .rec circle{fill:var(--bg);stroke:var(--ink);stroke-width:1.2}
+.pic .sys circle{fill:var(--worldbg);stroke:var(--world);stroke-width:1.2}
+.pic .sto circle{fill:var(--panel);stroke:var(--mute);stroke-width:1;stroke-dasharray:3 2}
+.pic .on circle{stroke:var(--pr);stroke-width:3}
+.pic .sel circle{fill:var(--ink)}.pic .sel text{fill:var(--bg)}
+.pic .dim{opacity:.3}
+.pic line{stroke:var(--line);stroke-width:1}
+.cap{font-size:13px;color:var(--mute);margin:0 0 6px}
+.filter{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.filter b{font-size:15px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:10px}
+.tile{display:block;text-decoration:none;border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--bg)}
+.tile:hover{border-color:var(--ink)}
+.tile .n{font-size:12px;color:var(--mute)}
+.tile b{display:block;font-size:19px;line-height:1.2;margin:2px 0 4px}
+.tile p{margin:0 0 8px;font-size:15px}
+.tag{font-size:12px;font-weight:600;color:var(--pr);margin-left:4px}.tag.soft{font-weight:400}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:13px;border-radius:7px;padding:2px 8px;background:var(--panel);white-space:nowrap}
+.chip.create{background:var(--createbg);color:var(--create)}.chip.update{background:var(--updatebg);color:var(--update)}.chip.destroy{background:var(--destroybg);color:var(--destroy)}.chip.world{background:var(--worldbg);color:var(--world)}.chip.job{color:var(--mute)}
+.chip.later{outline:1px dashed var(--mute);outline-offset:-1px}
+a.chip{text-decoration:none}
+.conf{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 16px}
+.conf button{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:0 12px;min-height:36px;font-size:13px;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+.conf i{font-style:normal;font-weight:700}
+.conf .seen i{color:var(--create)}.conf .guess i{color:var(--world)}.conf .cant i{color:var(--destroy)}
+.confx{border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:14px;margin:-8px 0 16px}
+.confx ul{margin:4px 0;padding-left:18px}
+.ex{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:6px 0 14px}
+.ex .story{padding:12px 14px;font-weight:600;font-size:17px;border-bottom:1px solid var(--line)}
+.ex .rows > div{display:grid;grid-template-columns:minmax(0,9.5em) 5.5em minmax(0,1fr);gap:8px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:14px;align-items:baseline}
+.ex .rows code{font-size:13px}
+.ex .op{font-size:12px;font-weight:600;border-radius:5px;padding:1px 6px;justify-self:start}
+.op.new{background:var(--createbg);color:var(--create)}.op.changed,.op.locked{background:var(--updatebg);color:var(--update)}.op.deleted{background:var(--destroybg);color:var(--destroy)}
+.ex .then{padding:10px 14px;font-size:14px}
+.ex .then div{padding:2px 0 2px 16px;position:relative}.ex .then div::before{content:"→";position:absolute;left:0;color:var(--mute)}
+.ex .br{padding:8px 14px;border-top:1px solid var(--line);font-size:14px;background:var(--panel)}
+.ex .br div{display:flex;gap:8px}.ex .br i{font-style:normal;font-weight:700;width:14px;flex:none}
+.yes{color:var(--create)}.no{color:var(--destroy)}
+.ex .auto{padding:12px 14px}
+.ex .lab{font-size:12px;color:var(--mute);display:block;margin:0 0 6px}
+.prline{border-left:4px solid var(--pr);padding:6px 12px;margin:0 0 14px;font-size:15px;background:var(--prbg);border-radius:0 10px 10px 0}
+.prline b{color:var(--pr)}
+details{border-top:1px solid var(--line);margin-top:18px}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:15px}
+.lanes > div{display:grid;grid-template-columns:7em minmax(0,1fr);gap:8px;padding:6px 0;font-size:14px}
+.lanes b{font-size:13px;color:var(--mute);font-weight:600}
+.small{font-size:13px;color:var(--mute)}
+.list a{display:flex;justify-content:space-between;gap:10px;text-decoration:none;padding:11px 2px;border-bottom:1px solid var(--line);min-height:44px;align-items:center}
+.list a small{color:var(--mute);font-size:12px;white-space:nowrap}
+.list a.pr small{color:var(--pr);font-weight:700}
+.list h4{font-size:13px;color:var(--mute);margin:20px 0 4px;font-weight:600}
+input[type=search]{width:100%;font:16px "IBM Plex Sans",sans-serif;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);min-height:44px}
+.walkbar{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px max(14px,calc((100vw - 760px)/2)) calc(10px + env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center;z-index:6}
+.walkbar .dots{flex:1;display:flex;gap:6px;justify-content:center}
+.walkbar .dots a{width:10px;height:10px;border-radius:50%;background:var(--line);display:block}
+.walkbar .dots a[aria-current=true]{background:var(--pr)}
+.stop .risk{font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px;display:inline-block}
+.risk.high{background:var(--destroybg);color:var(--destroy)}.risk.medium{background:var(--worldbg);color:var(--world)}.risk.low{background:var(--panel);color:var(--mute)}
+.fork{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 14px}
+.fork div{border-radius:10px;padding:8px 10px;font-size:14px;background:var(--panel)}
+.fork b{display:block;font-size:12px;color:var(--mute)}
+.fork .bad{background:var(--destroybg)}.fork .good{background:var(--createbg)}
+.verdict{margin:0 14px 12px;font-size:13px;font-weight:700}
+.cant li{margin:0 0 8px}
+@media(max-width:520px){.ex .rows > div{grid-template-columns:minmax(0,1fr) auto}.ex .rows > div span:last-child{grid-column:1/-1;color:var(--mute)}.fork{grid-template-columns:1fr}header .nav a{padding:10px 6px}}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+</style>
+</head>
+<body>
+<header><a class="home" href="#home" id="appname">…</a><span class="sp"></span><nav class="nav"><a href="#all" id="n-all">Behaviors</a><a href="#records" id="n-rec">Records</a><a href="#walk-0" id="n-walk" hidden>PR walk</a></nav></header>
+<main id="main"><p class="small">Loading the map…</p></main>
+<div class="walkbar" id="walkbar" hidden></div>
+<script>
+{
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const short = (c) => String(c).split('::').pop();
+let D, PR = null, M = {};
+const H = new Map(), T = new Map(), W = new Map();
+const S = { f: null, q: '' };
+const P = { h: new Map(), t: new Set(), w: new Set() };
+
+const src = (at) => { if (!at || !D.sha || !M.repoUrl) return null; const [f, l] = at.split(':'); return `${M.repoUrl}/blob/${D.sha}/${f}${l ? '#L' + l : ''}`; };
+const cite = (at) => { const u = src(at); return at ? (u ? `<a class="small" href="${esc(u)}" target="_blank" rel="noopener">${esc(at.split('/').pop())}</a>` : `<span class="small">${esc(at)}</span>`) : ''; };
+const hk = (h) => `#h-${h.i}`, tk = (t) => `#t-${t.i}`;
+const keyOf = (on) => { const k = on[0], id = on.slice(2); if (k === 'h') { const h = H.get(id); return h && hk(h); } if (k === 't') { const t = T.get(id); return t && tk(t); } return '#w-' + id; };
+const objOf = (on) => { const k = on[0], id = on.slice(2); return k === 'h' ? H.get(id) : k === 't' ? T.get(id) : W.get(id); };
+const linkify = (txt) => esc(txt).replace(/\[\[([htw]):([^|\]]+)(?:\|([^\]]+))?\]\]/g, (m, k, id, lab) => { const key = keyOf(`${k}:${id}`); return key ? `<a href="${key}">${lab || id}</a>` : (lab || id); });
+
+// ---- pieces
+const stepChip = (s) => { const href = s.kind === 'world' ? `#w-${s.ref}` : s.ref && T.get(s.ref) ? tk(T.get(s.ref)) : null; const cls = `chip ${s.kind}${s.lane === 'later' ? ' later' : ''}`; const lab = esc(s.label) + (s.n > 1 ? ` ×${s.n}` : ''); return href ? `<a class="${cls}" href="${href}">${lab}</a>` : `<span class="${cls}">${lab}</span>`; };
+const keySteps = (h, n = 4) => h.steps.filter((s) => s.kind !== 'job').slice(0, n);
+function example(h) {
+  const x = h.ex;
+  if (!x) return `<div class="ex"><div class="auto"><span class="lab">What it does, read from the code</span><div class="chips">${keySteps(h, 8).map(stepChip).join('') || '<span class="small">Nothing it writes</span>'}</div></div></div>`;
+  return `<div class="ex"><div class="story">${esc(x.story)}</div><div class="rows">${(x.rows || []).map(([rec, op, what]) => { const t = T.get(rec); return `<div><span>${t ? `<a href="${tk(t)}"><code>${esc(short(rec))}</code></a>` : `<code>${esc(rec)}</code>`}</span><span class="op ${esc(op)}">${esc(op)}</span><span>${esc(what)}</span></div>`; }).join('')}</div>${x.then?.length ? `<div class="then">${x.then.map((t) => `<div>${esc(t)}</div>`).join('')}</div>` : ''}${x.branches?.length ? `<div class="br">${x.branches.map(([m, t]) => `<div><i class="${m ? 'yes' : 'no'}">${m ? '✓' : '✕'}</i><span>${esc(t)}</span></div>`).join('')}</div>` : ''}</div>`;
+}
+// seen in code / guessed / can't see
+function confFor(kind, o) {
+  const seen = [], guess = [], cant = [];
+  if (kind === 'h') {
+    seen.push(`${o.steps.length} step${o.steps.length === 1 ? '' : 's'} and ${o.starts.length} way${o.starts.length === 1 ? '' : 's'} in, read from the code (${o.core.methods} methods followed)`);
+    if (o.what) guess.push('The name and sentence were written by Claude from the code.'); else guess.push('The name is made from the route.');
+    if (o.ex) guess.push('The example (people, titles, dates) is made up; the records and branches come from the code.');
+    for (const b of M.blind || []) if (o.steps.some((s) => new RegExp(b.when).test(s.label))) cant.push(b.t);
+    if (PR) { const n = PR.notes?.[o.id]; if (n?.miss) cant.push(n.miss); }
+  } else if (kind === 't') {
+    seen.push(`Columns and the ${o.n} behavior${o.n === 1 ? '' : 's'} that write it, read from the code and schema`);
+    guess.push(o.what ? 'The sentence was written by Claude.' : 'Nobody has described it yet.');
+    if (o.ex) guess.push('Example values are made up.');
+  } else seen.push(`${o.by.length} behaviors reach it, read from the code`);
+  if (PR) for (const u of PR.unseen || []) if (u.on === `${kind}:${kind === 'w' ? o.id : o.id}`) cant.push(u.t);
+  const id = 'cx' + Math.random().toString(36).slice(2, 7);
+  return `<div class="conf" data-x="${id}"><button class="seen" data-c="seen"><i>●</i>Seen in code</button><button class="guess" data-c="guess"><i>◐</i>Guessed: ${guess.length}</button><button class="cant" data-c="cant"><i>○</i>Can't see: ${cant.length}</button></div><div class="confx" id="${id}" hidden data-seen="${esc(JSON.stringify(seen))}" data-guess="${esc(JSON.stringify(guess))}" data-cant="${esc(JSON.stringify(cant.length ? cant : ['Nothing known.']))}"></div>`;
+}
+const prLine = (kind, o) => {
+  if (!PR) return '';
+  if (kind === 'h') { const c = P.h.get(o.id); if (!c) return ''; const n = PR.notes?.[o.id];
+    if (c.kind === 'reaches') return `<div class="prline"><b>#${PR.number}</b> changes code this runs: ${esc((c.runs || []).map((m) => PR.edited?.[m]).filter(Boolean)[0] || PR.reachesNote || '')} <a href="#walk-${walkIndex('ripple')}">In the walk</a></div>`;
+    return `<div class="prline"><b>${c.kind === 'new' ? 'New in' : 'Changed by'} #${PR.number}.</b> ${esc(n?.t || '')} ${walkIndex(`h:${o.id}`) >= 0 ? `<a href="#walk-${walkIndex(`h:${o.id}`)}">In the walk</a>` : ''}</div>`; }
+  if (kind === 't' && P.t.has(o.id)) return `<div class="prline"><b>${PR.newThings.includes(o.id) ? 'New in' : 'Changed by'} #${PR.number}.</b> ${esc(PR.things?.[o.id] || '')}</div>`;
+  if (kind === 'w' && P.w.has(o.id)) return `<div class="prline"><b>Changed by #${PR.number}.</b> ${esc(PR.world?.[o.id] || '')}</div>`;
+  return '';
+};
+const walkIndex = (on) => (PR?.walk || []).findIndex((s) => (on === 'ripple' ? s.ripple : s.on === on));
+
+// ---- the picture: records in the middle, sized by how many behaviors write them; outside systems and stores around the edge
+function picture() {
+  const cx = 200, cy = 175;
+  const recs = D.things.slice().sort((a, b) => b.n - a.n).slice(0, 12);
+  const r = (n) => 13 + 5.2 * Math.sqrt(n);
+  // the edge first (outside systems, then the other stores), then records packed inside it, biggest first
+  const edge = [...D.world.map((w) => ({ kind: 'w', o: w, n: w.by.length })), ...(D.stores || []).filter((s) => s.id !== 'db').map((s) => ({ kind: 's', o: s, n: s.by.length }))];
+  edge.forEach((e, i) => { const a = -Math.PI / 2 + (i + 0.5) * (2 * Math.PI / edge.length); e.x = cx + Math.cos(a) * 176; e.y = cy + Math.sin(a) * 148; e.r = e.kind === 'w' ? 12 + 3 * Math.sqrt(e.n) : 10; });
+  const placed = [];
+  for (const t of recs) {
+    const rr = r(t.n);
+    for (let a = 0, d = 0; d < 400; a += 0.4, d += 0.6) {
+      const x = cx + Math.cos(a) * d * 1.2, y = cy + Math.sin(a) * d;
+      if (((x - cx) / 140) ** 2 + ((y - cy) / 112) ** 2 > 1) continue;
+      if ([...placed, ...edge].every((p) => Math.hypot(p.x - x, p.y - y) > p.r + rr + 4)) { placed.push({ kind: 't', o: t, x, y, r: rr }); break; }
+    }
+  }
+  const touched = S.f ? filterSet() : null;
+  const lines = edge.filter((e) => e.kind === 'w').flatMap((e) => placed.filter((p) => p.o.world.includes(e.o.id)).map((p) => `<line x1="${e.x}" y1="${e.y}" x2="${p.x}" y2="${p.y}"/>`)).join('');
+  const label = (txt, x, y, rr, inside) => { const t = esc(short(txt)); if (inside && t.length * 6.2 < rr * 2 - 4) return `<text x="${x}" y="${y + 4}">${t}</text>`; if (inside && t.length * 5.1 < rr * 2 - 2) return `<text x="${x}" y="${y + 3}" style="font-size:9px">${t}</text>`; return `<text x="${x}" y="${y + rr + 12}">${t}</text>`; };
+  const g = (p, cls, key, name, inside) => `<g class="${cls}${S.f === key ? ' sel' : ''}${touched && S.f !== key && !touched.pieces.has(key) ? ' dim' : ''}${PR && (p.kind === 't' ? P.t.has(p.o.id) : p.kind === 'w' && P.w.has(p.o.id)) ? ' on' : ''}" data-f="${key}" tabindex="0" role="button" aria-label="${esc(name)}"><circle cx="${p.x}" cy="${p.y}" r="${p.r}"/>${label(name, p.x, p.y, p.r, inside)}</g>`;
+  return `<div class="pic"><svg viewBox="-34 -8 468 368" role="img" aria-label="Records and outside systems">${lines}${placed.map((p) => g(p, 'rec', 't:' + p.o.id, p.o.id, true)).join('')}${edge.map((e) => g(e, e.kind === 'w' ? 'sys' : 'sto', e.kind + ':' + e.o.id, e.o.name.replace(/ \(.*\)/, ''), false)).join('')}</svg></div><p class="cap">Records in the middle, sized by how many behaviors write them. Outside systems (amber) and other stores (dashed) around the edge. ${PR ? `Pink outline: touched by #${PR.number}. ` : ''}Tap one to filter.</p>`;
+}
+function filterSet() {
+  const [k, id] = [S.f[0], S.f.slice(2)];
+  let hs = [];
+  if (k === 't') { const t = T.get(id); hs = [...new Set([...t.by.create, ...t.by.update, ...t.by.destroy])]; }
+  else if (k === 'w') hs = W.get(id).by;
+  else if (k === 's') hs = (D.stores.find((x) => x.id === id)?.by) || [];
+  const set = new Set(hs.map((x) => H.get(x)?.id).filter(Boolean));
+  const pieces = new Set();
+  for (const hid of set) { const h = H.get(hid); for (const m of [...h.things.create, ...h.things.update, ...h.things.destroy]) pieces.add('t:' + m); for (const w of h.world) pieces.add('w:' + w); }
+  return { set, pieces };
+}
+const prTag = (h) => { const c = PR && P.h.get(h.id); return c && !PR.notes?.[h.id]?.noise ? `<span class="tag${c.kind === 'reaches' ? ' soft' : ''}">${c.kind === 'new' ? 'new in' : c.kind === 'reaches' ? 'runs code changed in' : 'changed in'} #${PR.number}</span>` : ''; };
+const tile = (h, n, why) => `<a class="tile" href="${hk(h)}">${n || prTag(h) ? `<span class="n">${esc(n || '')} ${prTag(h)}</span>` : ''}<b>${esc(h.name)}</b><p>${esc(why || h.what || '')}</p><div class="chips">${keySteps(h).map((s) => `<span class="chip ${s.kind}${s.lane === 'later' ? ' later' : ''}">${esc(s.label)}</span>`).join('')}</div></a>`;
+
+// ---- views
+function home() {
+  const O = D.overview || {};
+  const first = (O.what || '').split(/(?<=\.)\s/)[0];
+  let flows = O.start || [];
+  let body = '';
+  if (S.f) {
+    const f = filterSet(), name = S.f[0] === 't' ? short(S.f.slice(2)) : (S.f[0] === 'w' ? W.get(S.f.slice(2)).name : D.stores.find((x) => x.id === S.f.slice(2)).name);
+    const hs = [...f.set].map((id) => H.get(id)).sort((a, b) => (PR && P.h.has(b.id)) - (PR && P.h.has(a.id)) || !!b.ex - !!a.ex || b.score - a.score);
+    body = `<div class="filter"><b>${hs.length} behavior${hs.length === 1 ? '' : 's'} touch ${esc(name)}</b><button class="btn ghost" data-clear>Show core flows</button>${S.f[0] === 't' ? `<a class="btn ghost" href="${tk(T.get(S.f.slice(2)))}">Open ${esc(name)}</a>` : ''}</div><div class="tiles">${hs.slice(0, 12).map((h) => tile(h, D.meta?.audiences?.[h.aud])).join('')}</div>${hs.length > 12 ? `<p><a href="#all">See all ${hs.length}</a></p>` : ''}`;
+  } else body = `<h3>Start with these ${flows.length}</h3><div class="tiles">${flows.map((x, i) => tile(H.get(x.id), `${i + 1}`, x.why)).join('')}</div>`;
+  $('#main').innerHTML = `
+    <p class="kick">What does this app do?</p>
+    <h1>${esc(M.title?.replace(/, by behavior$/, '') || D.repo)}</h1>
+    <p class="lead">${esc(first)}</p>
+    ${PR ? `<div class="pr-banner"><b>Reviewing #${PR.number}: ${esc(PR.title)}</b><p>${linkify(PR.summary || PR.why || '')}</p><a class="btn pr" href="#walk-0">Walk through it · ${PR.walk.length} stops</a></div>` : ''}
+    ${picture()}
+    ${body}
+    <details><summary>How it runs</summary><p>${esc(O.how || '')}</p><div class="list">${(D.stores || []).map((s) => `<a href="#" data-f="s:${s.id}"><span>${esc(s.name)}</span><small>${esc(s.role)}</small></a>`).join('')}</div></details>
+    <p class="small" style="margin-top:20px">${D.happenings.length} behaviors, ${D.things.length} records, from ${D.counts.entries} ways in. <a href="#all">Browse all</a></p>`;
+}
+function showH(h) {
+  const lane = (k, t) => { const st = h.steps.filter((s) => s.lane === k); return st.length ? `<div><b>${t}</b><div class="chips">${st.map(stepChip).join('')}</div></div>` : ''; };
+  const u = src(h.core.at);
+  $('#main').innerHTML = `
+    <p class="kick">Behavior · ${esc(D.meta?.audiences?.[h.aud] || h.aud)}</p>
+    <h2>${esc(h.name)}</h2>
+    <p class="lead">${esc((h.what || '').split(/(?<=\.)\s/)[0] || 'Named from its route.')}</p>
+    ${prLine('h', h)}
+    ${example(h)}
+    ${confFor('h', h)}
+    <details><summary>Details</summary>
+      ${(h.what || '').split(/(?<=\.)\s/).length > 1 ? `<p>${esc(h.what)}</p>` : ''}
+      ${h.risk.length ? `<p>${h.risk.map((r) => `<span class="chip ${r.k === 'deletes' ? 'destroy' : 'world'}">${esc(r.t)}</span>`).join(' ')}</p>` : ''}
+      <h3>Starts from</h3><div class="chips">${h.starts.map((s) => `<code class="chip">${esc(s.text)}</code>`).join('')}</div>
+      <h3>Every step</h3><div class="lanes">${lane('now', 'Right away')}${lane('later', 'Later, in jobs')}</div>
+      ${h.leads.length ? `<h3>Can lead to</h3><div class="chips">${h.leads.map((l) => H.get(l.id)).filter(Boolean).map((x) => `<a class="chip" href="${hk(x)}">${esc(x.name)}</a>`).join('')}</div>` : ''}
+      <p class="small" style="margin-top:16px">Source: ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener"><code>${esc(h.core.id)}</code></a>` : `<code>${esc(h.core.id)}</code>`}</p>
+    </details>`;
+}
+function showT(t) {
+  const ops = [['create', 'Creates one'], ['update', 'Changes one'], ['destroy', 'Deletes one']];
+  const u = src(t.at);
+  $('#main').innerHTML = `
+    <p class="kick">Record · <code>${esc(t.table || '')}</code></p>
+    <h2>${esc(t.id)}</h2>
+    <p class="lead">${esc(t.what || 'Nobody has described this one yet.')}</p>
+    ${prLine('t', t)}
+    ${t.ex ? `<div class="ex"><div class="rows">${t.ex.rows.map(([k, v]) => `<div><span><code>${esc(k)}</code></span><span></span><span>${esc(v)}</span></div>`).join('')}</div></div>` : ''}
+    ${confFor('t', t)}
+    ${ops.map(([op, title]) => t.by[op].length ? `<h3>${title} · ${t.by[op].length}</h3><div class="chips">${t.by[op].map((id) => H.get(id)).filter(Boolean).slice(0, 12).map((h) => `<a class="chip ${op}" href="${hk(h)}">${esc(h.name)}</a>`).join('')}</div>` : '').join('')}
+    <details><summary>Details</summary>
+      <h3>What one holds</h3><div class="chips">${t.cols.map((c) => `<code class="chip">${esc(c)}</code>`).join('')}</div>
+      ${t.assocs.length ? `<h3>Linked to</h3><div class="chips">${t.assocs.slice(0, 24).map((a) => `<span class="chip">${esc(a)}</span>`).join('')}</div>` : ''}
+      ${PR ? (PR.migrationsInfo || []).filter((m) => m.on === 't:' + t.id).map((m) => `<p>Migration: ${esc(m.what)} · ${cite(m.file)}</p>`).join('') : ''}
+      <p class="small">Source: ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener"><code>${esc(t.at)}</code></a>` : ''}</p>
+    </details>`;
+}
+function showW(w) {
+  $('#main').innerHTML = `<p class="kick">Outside the app</p><h2>${esc(w.name)}</h2><p class="lead">${esc(w.what)}</p>${prLine('w', w)}${confFor('w', w)}<h3>Reached by ${w.by.length}</h3><div class="tiles">${w.by.map((id) => H.get(id)).filter(Boolean).slice(0, 12).map((h) => tile(h)).join('')}</div>`;
+}
+function scenario(title) {
+  const s = (PR.scenarios || []).find((x) => x.title === title); if (!s) return '';
+  return `<div class="ex"><div class="story">${esc(s.title)}</div><div class="then"><div>${esc(s.earlier)}</div><div>${esc(s.ships)}</div><div>${esc(s.later)}</div></div><div class="fork"><div class="${esc(s.without[1])}"><b>Without the PR</b>${esc(s.without[0])}</div><div class="${esc(s.with[1])}"><b>With the PR</b>${esc(s.with[0])}</div></div><p class="verdict">${esc(s.verdict)} ${cite(s.at)}</p></div>`;
+}
+function showWalk(n) {
+  const st = PR.walk[n];
+  let body = '';
+  if (st.on) {
+    const o = objOf(st.on), kind = st.on[0];
+    body = `${st.scenario ? scenario(st.scenario) : kind === 'h' ? example(o) : ''}
+      ${st.migration ? (PR.migrationsInfo || []).filter((m) => m.on === st.on).map((m) => `<div class="ex"><div class="auto"><span class="lab">Migration · ${m.risk === 'high' ? 'can delete data' : 'low risk'}</span>${esc(m.what)}. ${esc(m.size || '')} ${cite(m.file)}</div></div>`).join('') : ''}
+      ${confFor(kind, o)}
+      <a class="btn ghost" href="${keyOf(st.on)}">Open ${esc(o.name || o.id)}</a>`;
+  } else if (st.ripple) {
+    const hs = PR.changes.filter((c) => c.kind === 'reaches').map((c) => H.get(c.id)).filter(Boolean);
+    const ran = new Set(PR.changes.filter((c) => c.kind === 'reaches').flatMap((c) => c.runs || [])), lines = Object.keys(PR.edited || {}).filter((m) => ran.has(m));
+    body = `<div class="ex"><div class="auto"><span class="lab">The changed lines they run</span>${lines.map((m) => `<div>${esc(PR.edited[m])} ${cite(PR.editedAt?.[m])}</div>`).join('')}</div></div><div class="chips">${hs.map((h) => `<a class="chip" href="${hk(h)}">${esc(h.name)}</a>`).join('')}</div><p class="small">Found by following each behavior's calls, jobs and callbacks to a method the PR edited.</p>`;
+  } else if (st.cant) {
+    const items = [...(PR.unseen || []).map((u) => [u.t, u.at]), ...Object.entries(PR.notes || {}).filter(([, v]) => v.miss).map(([, v]) => [v.miss, null])];
+    body = `<ul class="cant">${items.map(([t, at]) => `<li>${esc(t)} ${cite(at)}</li>`).join('')}</ul>`;
+  }
+  $('#main').innerHTML = `<div class="stop"><p class="kick">#${PR.number} · stop ${n + 1} of ${PR.walk.length} · <span class="risk ${st.risk}">${st.risk} risk</span></p><h2>${esc(st.title)}</h2><p class="lead">${esc(st.t)}</p>${body}</div>`;
+  const bar = $('#walkbar'); bar.hidden = false;
+  bar.innerHTML = `<a class="btn ghost" href="${n ? `#walk-${n - 1}` : '#home'}">${n ? 'Back' : 'Overview'}</a><div class="dots">${PR.walk.map((_, i) => `<a href="#walk-${i}" aria-label="Stop ${i + 1}" aria-current="${i === n}"></a>`).join('')}</div><a class="btn pr" href="${n < PR.walk.length - 1 ? `#walk-${n + 1}` : '#home'}">${n < PR.walk.length - 1 ? 'Next' : 'Done'}</a>`;
+}
+function showAll(kind) {
+  const draw = () => {
+    const q = S.q.toLowerCase(), m = (s) => !q || s.toLowerCase().includes(q);
+    let html = '';
+    if (kind === 'h') {
+      const hs = D.happenings.filter((h) => m(h.name + ' ' + h.starts.map((s) => s.text).join(' ')));
+      const ch = PR ? hs.filter((h) => P.h.has(h.id)) : [];
+      if (ch.length) html += `<h4>Touched by #${PR.number}</h4>` + ch.map((h) => `<a class="pr" href="${hk(h)}"><span>${esc(h.name)}</span><small>${P.h.get(h.id).kind === 'reaches' ? 'runs changed code' : P.h.get(h.id).kind}</small></a>`).join('');
+      for (const [a, name] of Object.entries(D.meta?.audiences || {})) { const g = hs.filter((h) => h.aud === a && !(PR && P.h.has(h.id))); if (g.length) html += `<h4>${esc(name)} · ${g.length}</h4>` + g.map((h) => `<a href="${hk(h)}"><span>${esc(h.name)}</span></a>`).join(''); }
+    } else {
+      const ts = D.things.filter((t) => m(t.id + ' ' + (t.what || '')));
+      html += ts.map((t) => `<a class="${PR && P.t.has(t.id) ? 'pr' : ''}" href="${tk(t)}"><span>${esc(t.id)}</span><small>${PR && P.t.has(t.id) ? (PR.newThings.includes(t.id) ? 'new' : 'changed') : `${t.n} behaviors`}</small></a>`).join('');
+    }
+    $('#listbody').innerHTML = html || '<p class="small">Nothing matches.</p>';
+  };
+  $('#main').innerHTML = `<h2>${kind === 'h' ? `All ${D.happenings.length} behaviors` : `All ${D.things.length} records`}</h2><input type="search" id="q" placeholder="Search" aria-label="Search" value="${esc(S.q)}"><div class="list" id="listbody"></div>`;
+  $('#q').addEventListener('input', (e) => { S.q = e.target.value; draw(); });
+  draw();
+}
+function route() {
+  const k = location.hash.slice(1) || 'home';
+  $('#walkbar').hidden = true;
+  for (const a of document.querySelectorAll('.nav a')) a.setAttribute('aria-current', String(a.getAttribute('href') === '#' + k || (k.startsWith('walk') && a.id === 'n-walk')));
+  let m;
+  if ((m = /^h-(\d+)$/.exec(k)) && D.happenings[+m[1]]) showH(D.happenings[+m[1]]);
+  else if ((m = /^t-(\d+)$/.exec(k)) && D.things[+m[1]]) showT(D.things[+m[1]]);
+  else if ((m = /^w-([\w-]+)$/.exec(k)) && W.get(m[1])) showW(W.get(m[1]));
+  else if ((m = /^walk-(\d+)$/.exec(k)) && PR?.walk?.[+m[1]]) showWalk(+m[1]);
+  else if (k === 'all') showAll('h');
+  else if (k === 'records') showAll('t');
+  else home();
+  scrollTo(0, 0);
+}
+
+document.addEventListener('click', (e) => {
+  const f = e.target.closest('[data-f]');
+  if (f) { e.preventDefault(); S.f = S.f === f.dataset.f ? null : f.dataset.f; if (location.hash && location.hash !== '#home') location.hash = 'home'; else home(); return; }
+  if (e.target.closest('[data-clear]')) { S.f = null; home(); return; }
+  const c = e.target.closest('.conf button');
+  if (c) { const box = document.getElementById(c.parentElement.dataset.x); const open = !box.hidden && box.dataset.open === c.dataset.c; box.hidden = open; box.dataset.open = c.dataset.c; if (!open) box.innerHTML = `<b>${{ seen: 'Seen in the code', guess: 'Guessed', cant: "Can't see" }[c.dataset.c]}</b><ul>${JSON.parse(box.dataset[c.dataset.c]).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`; }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest?.('[data-f]') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.closest('[data-f]').click(); }
+  const w = /^#walk-(\d+)$/.exec(location.hash); if (!w || e.target.matches?.('input')) return;
+  if (e.key === 'ArrowRight' && PR.walk[+w[1] + 1]) location.hash = `walk-${+w[1] + 1}`;
+  if (e.key === 'ArrowLeft') location.hash = +w[1] ? `walk-${+w[1] - 1}` : 'home';
+});
+addEventListener('hashchange', route);
+addEventListener('claude:export', (e) => e.detail.setRows('#main', D.happenings.map((h) => ({ Behavior: h.name, 'What it does': h.what || '', Steps: h.steps.map((s) => s.label).join('; ') }))));
+
+fetch('data.json').then((r) => r.json()).then((d) => d.meta?.pr ? fetch(d.meta.pr).then((r) => r.json()).then((pr) => [d, pr]) : [d, null]).then(([d, pr]) => {
+  D = d; M = d.meta || {}; PR = pr && pr.walk ? pr : null;
+  d.happenings.forEach((h, i) => { h.i = i; H.set(h.id, h); for (const a of h.alias || []) H.set(a, h); });
+  d.things.forEach((t, i) => { t.i = i; T.set(t.id, t); });
+  for (const w of d.world) W.set(w.id, w);
+  if (PR) {
+    PR.migrationsInfo ||= [];
+    for (const c of PR.changes) { const h = H.get(c.id); if (h) P.h.set(h.id, c); }
+    for (const id of [...PR.newThings, ...(PR.changedThings || []), ...Object.keys(PR.things || {})]) if (T.has(id)) P.t.add(id);
+    for (const id of Object.keys(PR.world || {})) P.w.add(id);
+    $('#n-walk').hidden = false;
+  }
+  $('#appname').textContent = (M.title || d.repo).replace(/, by behavior$/, '');
+  document.title = M.title || d.repo;
+  route();
+}).catch((e) => { $('#main').innerHTML = `<p>Could not load the map: ${esc(e.message)}</p>`; });
+}
+</script>
+</body>
+</html>

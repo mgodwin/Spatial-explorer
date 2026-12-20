@@ -23,6 +23,12 @@ export const meta = {
   ways: 'routes and timers',
   start: 'CardsController#create',
   pr: 'pr-2246.json',
+  // what the map can't see, said on each page whose steps match (regex over step labels)
+  blind: [
+    { when: 'notify recipients', t: 'Who gets notified: the notify job picks its target at runtime, so the map stops at queuing it.' },
+    { when: 'Creates Event', t: 'Live updates to open pages (Turbo Stream broadcasts) aren\'t tracked yet.' },
+    { when: '^Deletes', t: 'Attached files are purged by Active Storage later; not shown.' },
+  ],
 };
 
 export const STORES = [
@@ -38,7 +44,7 @@ export const OVERVIEW = {
   what: 'Fizzy is 37signals\' kanban tool for issues and ideas. An account has boards; a board has cards that move through columns. New cards land in a "Maybe?" stream to be triaged; cards can be closed as done, or put aside as "Not now", and idle cards are put aside automatically after a while. Every change to a card is recorded as an event, and events drive notifications, the activity feed and webhooks.',
   how: 'One Rails app with server-rendered pages (Hotwire). It needs nothing but its database: SQLite by default, MySQL optional. Jobs, cache and live updates all run on the database too (Solid Queue, Solid Cache, Solid Cable). Ships as a Docker image, deployed with Kamal. A separate saas/ folder adds billing (Stripe) for the hosted version.',
   start: [
-    { id: 'CardsController#create', why: 'The thing people do most. Shows the event fan-out every card change goes through.' },
+    { id: 'Cards::PublishesController#create', why: 'How a card appears: drafted, then published. Shows the event fan-out every card change goes through.' },
     { id: 'Card::Triageable#triage_into', why: 'How a card moves on a board: into a column, back to the stream.' },
     { id: 'Card::Closeable#close', why: 'Done. Small, and the cleanest example of "change + event".' },
     { id: 'Cards::CommentsController#create', why: 'Comments create mentions, notifications and webhooks.' },

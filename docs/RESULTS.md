@@ -808,3 +808,11 @@ Limits: `set_callback`/`run_callbacks` hooks aren't followed, so Stripe (saas/) 
 target is picked at runtime (`NotifyRecipientsJob`, digests, push) stop the walk, so "push notifications stop for cancelled accounts" is
 a note, not a mark. Turbo Stream broadcasts (live updates) aren't effects yet. Routes and schedules are read from the working tree, so
 the corpus is checked out at the PR's merge commit and the parent is indexed with REV.
+
+**Fizzy map v2 (Dec 20, Mark said yes to the coordinator's UX list).** `experiments/behavior-map/v2.html`, same data.json and pr json, phone first.
+Front door: one sentence, the PR banner (2 sentences + "Walk through it"), a picture (records packed in the middle sized by how many
+behaviors write them, outside systems and other stores on the rim; tap to filter the tiles), then the 6 core flows as tiles.
+Behavior pages: one sentence, a worked example (made-up people, real records and branches; `examples` in labels.fizzy.json), and
+three marks: seen in code / guessed / can't see (profile `meta.blind` rules plus the PR's unseen notes); the rest is behind Details.
+PR: a 5-stop walk (`walk` in the notes), riskiest first, Next/Back and arrow keys; elsewhere the PR is a one-line note and a small tag,
+never a frame. Checked at iPhone 13 width, no horizontal overflow.

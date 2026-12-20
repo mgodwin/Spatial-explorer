@@ -123,5 +123,40 @@
  "world": {
   "email": "A new email tells the owner the account was cancelled and when it will be deleted. Digests stop for cancelled accounts.",
   "webhooks": "No more deliveries once an account is cancelled."
- }
+ },
+ "walk": [
+  {
+   "on": "h:Account::Incineratable#incinerate",
+   "title": "Riskiest first: a timer that deletes accounts",
+   "t": "Every 8 hours it destroys accounts cancelled 30+ days ago, with everything in them.",
+   "scenario": "Day 30",
+   "risk": "high"
+  },
+  {
+   "on": "h:Account::Cancellable#cancel",
+   "title": "How an account gets there",
+   "t": "Only the owner can press Delete my account. Everyone is locked out at once; nothing is deleted yet.",
+   "scenario": "An owner deletes the account by mistake",
+   "risk": "medium"
+  },
+  {
+   "on": "t:Account::Cancellation",
+   "title": "One new record is the switch",
+   "t": "An account with a Cancellation row is cancelled. Remove the row and it's back.",
+   "migration": true,
+   "risk": "low"
+  },
+  {
+   "ripple": true,
+   "title": "Where it reaches",
+   "t": "12 card actions run the changed webhook code: once an account is cancelled, their events stop going to webhooks.",
+   "risk": "low"
+  },
+  {
+   "cant": true,
+   "title": "What the map can't check",
+   "t": "These changed too, but the map can't see them. Read these in the diff.",
+   "risk": "medium"
+  }
+ ]
 }
