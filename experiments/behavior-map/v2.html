@@ -44,7 +44,7 @@ h3{font-size:15px;margin:26px 0 10px}
 .pic .sto circle{fill:var(--panel);stroke:var(--mute);stroke-width:1;stroke-dasharray:3 2}
 .pic .on circle{stroke:var(--pr);stroke-width:3}
 .pic .sel circle{fill:var(--ink)}.pic .sel text{fill:var(--bg)}
-.pic .dim{opacity:.3}
+.pic .dim{opacity:.25}.pic g{transition:opacity .2s}
 .pic line{stroke:var(--line);stroke-width:1}
 .cap{font-size:13px;color:var(--mute);margin:0 0 6px}
 .filter{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
@@ -105,12 +105,24 @@ input[type=search]{width:100%;font:16px "IBM Plex Sans",sans-serif;padding:10px 
 .verdict{margin:0 14px 12px;font-size:13px;font-weight:700}
 .cant li{margin:0 0 8px}
 @media(max-width:520px){.ex .rows > div{grid-template-columns:minmax(0,1fr) auto}.ex .rows > div span:last-child{grid-column:1/-1;color:var(--mute)}.fork{grid-template-columns:1fr}header .nav a{padding:10px 6px}}
+aside{display:none}
+.where{font-size:14px;margin:8px 4px 0}.where b{font-weight:600}
+@media(min-width:960px){
+  header{padding:8px 20px}
+  .app{display:grid;grid-template-columns:minmax(0,46%) minmax(0,1fr)}
+  aside{display:flex;flex-direction:column;position:sticky;top:61px;height:calc(100vh - 61px);border-right:1px solid var(--line);padding:16px 18px;overflow:auto;background:var(--panel)}
+  aside .pic{flex:1;display:flex;align-items:center;border:0;background:none;padding:0;margin:0}
+  aside .pic svg{max-height:none;height:100%}
+  main{max-width:780px;margin:0;padding:24px 36px 120px}
+  .inline-pic{display:none}
+  .walkbar{left:46%;padding:10px 36px}
+}
 @media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
 </style>
 </head>
 <body>
 <header><a class="home" href="#home" id="appname">…</a><span class="sp"></span><nav class="nav"><a href="#all" id="n-all">Behaviors</a><a href="#records" id="n-rec">Records</a><a href="#walk-0" id="n-walk" hidden>PR walk</a></nav></header>
-<main id="main"><p class="small">Loading the map…</p></main>
+<div class="app"><aside id="map" aria-label="Map of the app"></aside><main id="main"><p class="small">Loading the map…</p></main></div>
 <div class="walkbar" id="walkbar" hidden></div>
 <script>
 {
@@ -119,7 +131,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const short = (c) => String(c).split('::').pop();
 let D, PR = null, M = {};
 const H = new Map(), T = new Map(), W = new Map();
-const S = { f: null, q: '' };
+const S = { q: '', hl: { sel: null, on: null } };
 const P = { h: new Map(), t: new Set(), w: new Set() };
 
 const src = (at) => { if (!at || !D.sha || !M.repoUrl) return null; const [f, l] = at.split(':'); return `${M.repoUrl}/blob/${D.sha}/${f}${l ? '#L' + l : ''}`; };
@@ -183,22 +195,20 @@ function picture() {
       if ([...placed, ...edge].every((p) => Math.hypot(p.x - x, p.y - y) > p.r + rr + 4)) { placed.push({ kind: 't', o: t, x, y, r: rr }); break; }
     }
   }
-  const touched = S.f ? filterSet() : null;
+  const { sel, on } = S.hl;
   const lines = edge.filter((e) => e.kind === 'w').flatMap((e) => placed.filter((p) => p.o.world.includes(e.o.id)).map((p) => `<line x1="${e.x}" y1="${e.y}" x2="${p.x}" y2="${p.y}"/>`)).join('');
   const label = (txt, x, y, rr, inside) => { const t = esc(short(txt)); if (inside && t.length * 6.2 < rr * 2 - 4) return `<text x="${x}" y="${y + 4}">${t}</text>`; if (inside && t.length * 5.1 < rr * 2 - 2) return `<text x="${x}" y="${y + 3}" style="font-size:9px">${t}</text>`; return `<text x="${x}" y="${y + rr + 12}">${t}</text>`; };
-  const g = (p, cls, key, name, inside) => `<g class="${cls}${S.f === key ? ' sel' : ''}${touched && S.f !== key && !touched.pieces.has(key) ? ' dim' : ''}${PR && (p.kind === 't' ? P.t.has(p.o.id) : p.kind === 'w' && P.w.has(p.o.id)) ? ' on' : ''}" data-f="${key}" tabindex="0" role="button" aria-label="${esc(name)}"><circle cx="${p.x}" cy="${p.y}" r="${p.r}"/>${label(name, p.x, p.y, p.r, inside)}</g>`;
-  return `<div class="pic"><svg viewBox="-34 -8 468 368" role="img" aria-label="Records and outside systems">${lines}${placed.map((p) => g(p, 'rec', 't:' + p.o.id, p.o.id, true)).join('')}${edge.map((e) => g(e, e.kind === 'w' ? 'sys' : 'sto', e.kind + ':' + e.o.id, e.o.name.replace(/ \(.*\)/, ''), false)).join('')}</svg></div><p class="cap">Records in the middle, sized by how many behaviors write them. Outside systems (amber) and other stores (dashed) around the edge. ${PR ? `Pink outline: touched by #${PR.number}. ` : ''}Tap one to filter.</p>`;
+  const g = (p, cls, key, name, inside) => `<g class="${cls}${sel === key ? ' sel' : ''}${on && sel !== key && !on.has(key) ? ' dim' : ''}${PR && (p.kind === 't' ? P.t.has(p.o.id) : p.kind === 'w' && P.w.has(p.o.id)) ? ' on' : ''}" data-go="${key}" tabindex="0" role="button" aria-label="${esc(name)}"><circle cx="${p.x}" cy="${p.y}" r="${p.r}"/>${label(name, p.x, p.y, p.r, inside)}</g>`;
+  return `<div class="pic"><svg viewBox="-34 -8 468 368" role="img" aria-label="Records and outside systems">${lines}${placed.map((p) => g(p, 'rec', 't:' + p.o.id, p.o.id, true)).join('')}${edge.map((e) => g(e, e.kind === 'w' ? 'sys' : 'sto', e.kind + ':' + e.o.id, e.o.name.replace(/ \(.*\)/, ''), false)).join('')}</svg></div><p class="cap">Records in the middle, sized by how many behaviors write them. Outside systems (amber) and other stores (dashed) around the edge. ${PR ? `Pink outline: touched by #${PR.number}. ` : ''}Tap one to open it.</p>`;
 }
-function filterSet() {
-  const [k, id] = [S.f[0], S.f.slice(2)];
-  let hs = [];
-  if (k === 't') { const t = T.get(id); hs = [...new Set([...t.by.create, ...t.by.update, ...t.by.destroy])]; }
-  else if (k === 'w') hs = W.get(id).by;
-  else if (k === 's') hs = (D.stores.find((x) => x.id === id)?.by) || [];
-  const set = new Set(hs.map((x) => H.get(x)?.id).filter(Boolean));
-  const pieces = new Set();
-  for (const hid of set) { const h = H.get(hid); for (const m of [...h.things.create, ...h.things.update, ...h.things.destroy]) pieces.add('t:' + m); for (const w of h.world) pieces.add('w:' + w); }
-  return { set, pieces };
+const piecesOf = (hs) => { const on = new Set(); for (const h of hs) { if (!h) continue; for (const m of [...h.things.create, ...h.things.update, ...h.things.destroy]) on.add('t:' + m); for (const w of h.world) on.add('w:' + w); } return on; };
+const goKey = (k) => { const id = k.slice(2); return k[0] === 't' ? (T.get(id) ? tk(T.get(id)) : null) : k[0] === 'w' ? '#w-' + id : '#s-' + id; };
+// the map keeps the same 12 biggest records so it never jumps; smaller ones lit on this page are named under it
+const onMap = () => new Set(D.things.slice().sort((a, b) => b.n - a.n).slice(0, 12).map((t) => t.id));
+function renderMap(where) {
+  const el = $('#map'); if (getComputedStyle(el).display === 'none') return;
+  const shown = onMap(), extra = [...(S.hl.on || []), S.hl.sel].filter((k) => k && k[0] === 't' && !shown.has(k.slice(2))).map((k) => T.get(k.slice(2))).filter(Boolean);
+  el.innerHTML = picture() + (where ? `<p class="where">${where}</p>` : '') + (extra.length ? `<div class="chips" style="margin:6px 4px 0"><span class="small">Also, too small for the map:</span>${[...new Set(extra)].map((t) => `<a class="chip" href="${tk(t)}">${esc(short(t.id))}</a>`).join('')}</div>` : '');
 }
 const prTag = (h) => { const c = PR && P.h.get(h.id); return c && !PR.notes?.[h.id]?.noise ? `<span class="tag${c.kind === 'reaches' ? ' soft' : ''}">${c.kind === 'new' ? 'new in' : c.kind === 'reaches' ? 'runs code changed in' : 'changed in'} #${PR.number}</span>` : ''; };
 const tile = (h, n, why) => `<a class="tile" href="${hk(h)}">${n || prTag(h) ? `<span class="n">${esc(n || '')} ${prTag(h)}</span>` : ''}<b>${esc(h.name)}</b><p>${esc(why || h.what || '')}</p><div class="chips">${keySteps(h).map((s) => `<span class="chip ${s.kind}${s.lane === 'later' ? ' later' : ''}">${esc(s.label)}</span>`).join('')}</div></a>`;
@@ -209,19 +219,15 @@ function home() {
   const first = (O.what || '').split(/(?<=\.)\s/)[0];
   let flows = O.start || [];
   let body = '';
-  if (S.f) {
-    const f = filterSet(), name = S.f[0] === 't' ? short(S.f.slice(2)) : (S.f[0] === 'w' ? W.get(S.f.slice(2)).name : D.stores.find((x) => x.id === S.f.slice(2)).name);
-    const hs = [...f.set].map((id) => H.get(id)).sort((a, b) => (PR && P.h.has(b.id)) - (PR && P.h.has(a.id)) || !!b.ex - !!a.ex || b.score - a.score);
-    body = `<div class="filter"><b>${hs.length} behavior${hs.length === 1 ? '' : 's'} touch ${esc(name)}</b><button class="btn ghost" data-clear>Show core flows</button>${S.f[0] === 't' ? `<a class="btn ghost" href="${tk(T.get(S.f.slice(2)))}">Open ${esc(name)}</a>` : ''}</div><div class="tiles">${hs.slice(0, 12).map((h) => tile(h, D.meta?.audiences?.[h.aud])).join('')}</div>${hs.length > 12 ? `<p><a href="#all">See all ${hs.length}</a></p>` : ''}`;
-  } else body = `<h3>Start with these ${flows.length}</h3><div class="tiles">${flows.map((x, i) => tile(H.get(x.id), `${i + 1}`, x.why)).join('')}</div>`;
+  body = `<h3>Start with these ${flows.length}</h3><div class="tiles">${flows.map((x, i) => tile(H.get(x.id), `${i + 1}`, x.why)).join('')}</div>`;
   $('#main').innerHTML = `
     <p class="kick">What does this app do?</p>
     <h1>${esc(M.title?.replace(/, by behavior$/, '') || D.repo)}</h1>
     <p class="lead">${esc(first)}</p>
     ${PR ? `<div class="pr-banner"><b>Reviewing #${PR.number}: ${esc(PR.title)}</b><p>${linkify(PR.summary || PR.why || '')}</p><a class="btn pr" href="#walk-0">Walk through it · ${PR.walk.length} stops</a></div>` : ''}
-    ${picture()}
+    <div class="inline-pic">${picture()}</div>
     ${body}
-    <details><summary>How it runs</summary><p>${esc(O.how || '')}</p><div class="list">${(D.stores || []).map((s) => `<a href="#" data-f="s:${s.id}"><span>${esc(s.name)}</span><small>${esc(s.role)}</small></a>`).join('')}</div></details>
+    <details><summary>How it runs</summary><p>${esc(O.how || '')}</p><div class="list">${(D.stores || []).map((s) => `<a href="#s-${s.id}"><span>${esc(s.name)}</span><small>${esc(s.role)}</small></a>`).join('')}</div></details>
     <p class="small" style="margin-top:20px">${D.happenings.length} behaviors, ${D.things.length} records, from ${D.counts.entries} ways in. <a href="#all">Browse all</a></p>`;
 }
 function showH(h) {
@@ -253,7 +259,7 @@ function showT(t) {
     ${prLine('t', t)}
     ${t.ex ? `<div class="ex"><div class="rows">${t.ex.rows.map(([k, v]) => `<div><span><code>${esc(k)}</code></span><span></span><span>${esc(v)}</span></div>`).join('')}</div></div>` : ''}
     ${confFor('t', t)}
-    ${ops.map(([op, title]) => t.by[op].length ? `<h3>${title} · ${t.by[op].length}</h3><div class="chips">${t.by[op].map((id) => H.get(id)).filter(Boolean).slice(0, 12).map((h) => `<a class="chip ${op}" href="${hk(h)}">${esc(h.name)}</a>`).join('')}</div>` : '').join('')}
+    ${ops.map(([op, title]) => t.by[op].length ? `<h3>${title} · ${t.by[op].length}</h3><div class="tiles">${t.by[op].map((id) => H.get(id)).filter(Boolean).sort((a, b) => !!b.ex - !!a.ex || !!b.what - !!a.what || b.score - a.score).slice(0, 6).map((h) => tile(h)).join('')}</div>${t.by[op].length > 6 ? `<div class="chips" style="margin-top:8px">${t.by[op].map((id) => H.get(id)).filter(Boolean).slice(6).map((h) => `<a class="chip ${op}" href="${hk(h)}">${esc(h.name)}</a>`).join('')}</div>` : ''}` : '').join('')}
     <details><summary>Details</summary>
       <h3>What one holds</h3><div class="chips">${t.cols.map((c) => `<code class="chip">${esc(c)}</code>`).join('')}</div>
       ${t.assocs.length ? `<h3>Linked to</h3><div class="chips">${t.assocs.slice(0, 24).map((a) => `<span class="chip">${esc(a)}</span>`).join('')}</div>` : ''}
@@ -263,6 +269,10 @@ function showT(t) {
 }
 function showW(w) {
   $('#main').innerHTML = `<p class="kick">Outside the app</p><h2>${esc(w.name)}</h2><p class="lead">${esc(w.what)}</p>${prLine('w', w)}${confFor('w', w)}<h3>Reached by ${w.by.length}</h3><div class="tiles">${w.by.map((id) => H.get(id)).filter(Boolean).slice(0, 12).map((h) => tile(h)).join('')}</div>`;
+}
+function showS(st) {
+  const hs = st.by.map((id) => H.get(id)).filter(Boolean);
+  $('#main').innerHTML = `<p class="kick">Where data is stored · ${esc(st.role)}</p><h2>${esc(st.name)}</h2><p class="lead">${esc(st.what)}</p>${hs.length ? `<h3>Written by ${hs.length}</h3><div class="tiles">${hs.slice(0, 12).map((h) => tile(h)).join('')}</div>${hs.length > 12 ? `<p><a href="#all">See all</a></p>` : ''}` : ''}${st.settings?.length ? `<details><summary>Settings</summary><div class="chips">${st.settings.map((x) => `<code class="chip">${esc(x.name)}</code>`).join('')}</div></details>` : ''}`;
 }
 function scenario(title) {
   const s = (PR.scenarios || []).find((x) => x.title === title); if (!s) return '';
@@ -312,31 +322,38 @@ function route() {
   const k = location.hash.slice(1) || 'home';
   $('#walkbar').hidden = true;
   for (const a of document.querySelectorAll('.nav a')) a.setAttribute('aria-current', String(a.getAttribute('href') === '#' + k || (k.startsWith('walk') && a.id === 'n-walk')));
-  let m;
-  if ((m = /^h-(\d+)$/.exec(k)) && D.happenings[+m[1]]) showH(D.happenings[+m[1]]);
-  else if ((m = /^t-(\d+)$/.exec(k)) && D.things[+m[1]]) showT(D.things[+m[1]]);
-  else if ((m = /^w-([\w-]+)$/.exec(k)) && W.get(m[1])) showW(W.get(m[1]));
-  else if ((m = /^walk-(\d+)$/.exec(k)) && PR?.walk?.[+m[1]]) showWalk(+m[1]);
+  let m, where = '';
+  S.hl = { sel: null, on: null };
+  if ((m = /^h-(\d+)$/.exec(k)) && D.happenings[+m[1]]) { const h = D.happenings[+m[1]]; S.hl.on = piecesOf([h]); where = `<b>${esc(h.name)}</b> touches what's left lit.`; showH(h); }
+  else if ((m = /^t-(\d+)$/.exec(k)) && D.things[+m[1]]) { const t = D.things[+m[1]]; S.hl = { sel: 't:' + t.id, on: piecesOf([...t.by.create, ...t.by.update, ...t.by.destroy].map((id) => H.get(id))) }; where = `Lit: what the behaviors that write <b>${esc(t.id)}</b> also touch.`; showT(t); }
+  else if ((m = /^w-([\w-]+)$/.exec(k)) && W.get(m[1])) { const w = W.get(m[1]); S.hl = { sel: 'w:' + w.id, on: piecesOf(w.by.map((id) => H.get(id))) }; showW(w); }
+  else if ((m = /^s-([\w-]+)$/.exec(k)) && D.stores?.find((x) => x.id === m[1])) { const st = D.stores.find((x) => x.id === m[1]); S.hl = { sel: 's:' + st.id, on: piecesOf(st.by.map((id) => H.get(id))) }; showS(st); }
+  else if ((m = /^walk-(\d+)$/.exec(k)) && PR?.walk?.[+m[1]]) { const st = PR.walk[+m[1]];
+    if (st.on?.[0] === 'h') S.hl.on = piecesOf([objOf(st.on)]); else if (st.on) S.hl = { sel: st.on, on: new Set([st.on]) };
+    else if (st.ripple) S.hl.on = piecesOf(PR.changes.filter((c) => c.kind === 'reaches').map((c) => H.get(c.id)));
+    else S.hl.on = new Set([...P.t].map((x) => 't:' + x).concat([...P.w].map((x) => 'w:' + x)));
+    where = `#${PR.number}, stop ${+m[1] + 1}: what it touches is lit.`; showWalk(+m[1]); }
   else if (k === 'all') showAll('h');
   else if (k === 'records') showAll('t');
-  else home();
+  else { home(); where = 'Tap a record or system to open it.'; }
+  renderMap(where);
   scrollTo(0, 0);
 }
 
 document.addEventListener('click', (e) => {
-  const f = e.target.closest('[data-f]');
-  if (f) { e.preventDefault(); S.f = S.f === f.dataset.f ? null : f.dataset.f; if (location.hash && location.hash !== '#home') location.hash = 'home'; else home(); return; }
-  if (e.target.closest('[data-clear]')) { S.f = null; home(); return; }
+  const g = e.target.closest('[data-go]');
+  if (g) { const to = goKey(g.dataset.go); if (to) location.hash = to.slice(1); return; }
   const c = e.target.closest('.conf button');
   if (c) { const box = document.getElementById(c.parentElement.dataset.x); const open = !box.hidden && box.dataset.open === c.dataset.c; box.hidden = open; box.dataset.open = c.dataset.c; if (!open) box.innerHTML = `<b>${{ seen: 'Seen in the code', guess: 'Guessed', cant: "Can't see" }[c.dataset.c]}</b><ul>${JSON.parse(box.dataset[c.dataset.c]).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`; }
 });
 document.addEventListener('keydown', (e) => {
-  if (e.target.closest?.('[data-f]') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.closest('[data-f]').click(); }
+  if (e.target.closest?.('[data-go]') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.closest('[data-go]').dispatchEvent(new MouseEvent('click', { bubbles: true })); }
   const w = /^#walk-(\d+)$/.exec(location.hash); if (!w || e.target.matches?.('input')) return;
   if (e.key === 'ArrowRight' && PR.walk[+w[1] + 1]) location.hash = `walk-${+w[1] + 1}`;
   if (e.key === 'ArrowLeft') location.hash = +w[1] ? `walk-${+w[1] - 1}` : 'home';
 });
 addEventListener('hashchange', route);
+matchMedia('(min-width: 960px)').addEventListener('change', route);
 addEventListener('claude:export', (e) => e.detail.setRows('#main', D.happenings.map((h) => ({ Behavior: h.name, 'What it does': h.what || '', Steps: h.steps.map((s) => s.label).join('; ') }))));
 
 fetch('data.json').then((r) => r.json()).then((d) => d.meta?.pr ? fetch(d.meta.pr).then((r) => r.json()).then((pr) => [d, pr]) : [d, null]).then(([d, pr]) => {

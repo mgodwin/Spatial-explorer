@@ -816,3 +816,5 @@ Behavior pages: one sentence, a worked example (made-up people, real records and
 three marks: seen in code / guessed / can't see (profile `meta.blind` rules plus the PR's unseen notes); the rest is behind Details.
 PR: a 5-stop walk (`walk` in the notes), riskiest first, Next/Back and arrow keys; elsewhere the PR is a one-line note and a small tag,
 never a frame. Checked at iPhone 13 width, no horizontal overflow.
+
+v2 two-panel (Dec 20): on screens 960px and wider the records/outside picture stays on the left (sticky) and pages open in the right panel. Clicking a piece of the map opens that record, system or store; the map lights whatever the current page touches (behavior, walk stop, record) and keeps one fixed arrangement so it works as orientation. Phones keep the single column with the picture inline on the front door.
