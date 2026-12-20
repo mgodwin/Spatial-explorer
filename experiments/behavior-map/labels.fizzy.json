@@ -683,5 +683,49 @@
   "Sessions::MagicLinksController#create|Deletes MagicLink": "Each emailed code works once: using it deletes it.",
   "JoinCodesController#create|Deletes Session": "If someone else is signed in on this browser, joining signs them out first.",
   "Users::EmailAddresses::ConfirmationsController#create|Deletes Session": "After the email address changes, this browser's sign-in is ended, so the person signs in again with the new address."
+ },
+ "worldDetail": {
+  "webhooks": {
+   "rows": [
+    [
+     "Who gets it",
+     "Every active webhook on the card's board that subscribed to this event's action. Webhooks belong to a board, not the account."
+    ],
+    [
+     "Which events",
+     "Only 11 actions can be sent: card_assigned, card_closed, card_postponed, card_auto_postponed, card_board_changed, card_published, card_reopened, card_sent_back_to_triage, card_triaged, card_unassigned, comment_created. Any other event (a title edit, for example) goes to nobody."
+    ],
+    [
+     "What's sent",
+     "A POST with the event as JSON: id, action, created_at, the card or comment, the board and who did it. Slack, Campfire and Basecamp addresses get a chat message instead."
+    ],
+    [
+     "Headers",
+     "X-Webhook-Signature (HMAC-SHA256 of the body, with the webhook's secret) and X-Webhook-Timestamp."
+    ],
+    [
+     "If it fails",
+     "7-second timeout, 100 KB response cap, private addresses refused. Each try is saved as a Delivery (kept 7 days), and a tracker counts failures for the webhook."
+    ],
+    [
+     "Since #2246",
+     "Nothing is sent for a cancelled account."
+    ]
+   ],
+   "at": [
+    "app/models/webhook.rb:9",
+    "app/views/webhooks/event.json.jbuilder:1",
+    "app/models/webhook/delivery.rb:113",
+    "app/models/webhook/triggerable.rb:9"
+   ]
+  },
+  "email": {
+   "rows": [
+    [
+     "How",
+     "Sent by a mailer from a background job (deliver_later), so a slow mail server never holds up the page."
+    ]
+   ]
+  }
  }
 }

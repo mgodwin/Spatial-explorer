@@ -100,8 +100,8 @@ for (const [core, ents] of byCore) {
     if (f.escapes) escapes++;
     const lane = f.later || (kind === 'world' && f.type === 'job') ? 'later' : 'now'; // a queued delivery reaches the world later
     const k = `${lane}|${key}`;
-    if (!steps.has(k)) steps.set(k, { lane, kind, ref, label, n: 0, hops: f.hops, at: f.file ? `${f.file}:${f.line}` : null, via: f.via, why: f.why, escapes: false });
-    const s = steps.get(k); s.n++; s.hops = Math.min(s.hops, f.hops); if (f.escapes) s.escapes = true;
+    if (!steps.has(k)) steps.set(k, { lane, kind, ref, label, n: 0, hops: f.hops, at: f.file ? `${f.file}:${f.line}` : null, via: f.via, why: f.why, cols: [], escapes: false });
+    const s = steps.get(k); for (const c of f.cols || []) if (!s.cols.includes(c)) s.cols.push(c); s.n++; s.hops = Math.min(s.hops, f.hops); if (f.escapes) s.escapes = true;
   }
   const destroyed = [...things.destroy];
   const casc = (c.cascades || []).filter((x) => things.destroy.has(x.model)).reduce((n, x) => n + JSON.stringify(x.chain).split('"model"').length - 1, 0);
@@ -158,7 +158,7 @@ const things = [...tmap].map(([id, by]) => {
 
 // ---- world
 for (const h of happenings) for (const l of h.leads) { const t = happenings.find((x) => x.id === l.id); (t.from ||= []).push(h.id); }
-const world = WORLD.map((w) => ({ id: w.id, name: w.name, what: w.what, by: happenings.filter((h) => h.world.includes(w.id)).map((h) => h.id) })).filter((w) => w.by.length);
+const world = WORLD.map((w) => ({ id: w.id, name: w.name, what: w.what, detail: L.worldDetail?.[w.id] || null, by: happenings.filter((h) => h.world.includes(w.id)).map((h) => h.id) })).filter((w) => w.by.length);
 
 // a happening whose only work was background is read-only after all
 for (let i = happenings.length - 1; i >= 0; i--) if (!happenings[i].steps.length && !happenings[i].leads.length) happenings.splice(i, 1);
@@ -183,6 +183,12 @@ const stores = (P.STORES || []).map((st) => {
 });
 const overview = P.OVERVIEW ? { ...P.OVERVIEW, start: P.OVERVIEW.start.map((x) => ({ ...x, id: happeningOf(x.id)?.id })).filter((x) => x.id) } : null;
 const running = ops ? { groups: ops.groups, settings: ops.settings, dockerfiles: ops.dockerfiles, compose: ops.compose, workflows: ops.workflows, platforms: ops.platforms, build: ops.build, monitoring: ops.monitoring } : null;
-const out = { repo: d.repo, meta, background: [...background.values()], sha: process.env.SHA || null, counts: { entries: d.entries.length, readOnly: d.entries.length - happenings.reduce((n, h) => n + h.starts.length, 0), models: d.models.length }, happenings, things, world, stores, overview, running };
+// source lines behind every step and call along its path, so a page can show the code without the repo
+const SRC_DIR = process.env.SRC_DIR, src = {};
+if (SRC_DIR) for (const h of happenings) for (const st of h.steps) for (const at of [st.at, ...(st.why || []).map((x) => x.at)]) {
+  if (!at || src[at]) continue; const [f, l] = at.split(':'); const ln = +l; if (!ln) continue;
+  try { const L = fs.readFileSync(`${SRC_DIR}/${f}`, 'utf8').split('\n'); const a = Math.max(1, ln - 2); src[at] = [a, L.slice(a - 1, ln + 2)]; } catch { /* file gone */ }
+}
+const out = { src, repo: d.repo, meta, background: [...background.values()], sha: process.env.SHA || null, counts: { entries: d.entries.length, readOnly: d.entries.length - happenings.reduce((n, h) => n + h.starts.length, 0), models: d.models.length }, happenings, things, world, stores, overview, running };
 fs.writeFileSync(outF, JSON.stringify(out));
 console.log(`happenings ${happenings.length}, things ${things.length}, world ${world.length}, ${(JSON.stringify(out).length / 1024) | 0} KB`);
