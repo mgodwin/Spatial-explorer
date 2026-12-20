@@ -61,6 +61,7 @@ h3{font-size:15px;margin:26px 0 10px}
 .chip.create{background:var(--createbg);color:var(--create)}.chip.update{background:var(--updatebg);color:var(--update)}.chip.destroy{background:var(--destroybg);color:var(--destroy)}.chip.world{background:var(--worldbg);color:var(--world)}.chip.job{color:var(--mute)}
 .chip.later{outline:1px dashed var(--mute);outline-offset:-1px}
 a.chip{text-decoration:none}
+.trust{border:1px solid var(--line);border-radius:12px;margin:10px 0 16px;padding:0 14px}.trust summary{flex-wrap:wrap;gap:2px 10px;font-size:14px;min-height:44px;padding:6px 0}.trust .tl{font-weight:400;color:var(--mute);font-size:13px}.trust i{font-style:normal;font-weight:700}.trust .seen{color:var(--create)}.trust .guess{color:var(--world)}.trust .cant{color:var(--destroy)}.trust .tb{font-size:14px;padding-bottom:10px}.trust .tb p{margin:8px 0 2px}.trust ul{margin:0;padding-left:20px}
 .conf{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 16px}
 .conf button{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:0 12px;min-height:36px;font-size:13px;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
 .conf i{font-style:normal;font-weight:700}
@@ -171,8 +172,9 @@ function confFor(kind, o) {
     if (o.ex) guess.push('Example values are made up.');
   } else seen.push(`${o.by.length} behaviors reach it, read from the code`);
   if (PR) for (const u of PR.unseen || []) if (u.on === `${kind}:${kind === 'w' ? o.id : o.id}`) cant.push(u.t);
-  const id = 'cx' + Math.random().toString(36).slice(2, 7);
-  return `<div class="conf" data-x="${id}"><button class="seen" data-c="seen"><i>●</i>Seen in code</button><button class="guess" data-c="guess"><i>◐</i>Guessed: ${guess.length}</button><button class="cant" data-c="cant"><i>○</i>Can't see: ${cant.length}</button></div><div class="confx" id="${id}" hidden data-seen="${esc(JSON.stringify(seen))}" data-guess="${esc(JSON.stringify(guess))}" data-cant="${esc(JSON.stringify(cant.length ? cant : ['Nothing known.']))}"></div>`;
+  const li = (xs) => xs.map((x) => `<li>${esc(x)}</li>`).join('');
+  return `<details class="trust"><summary><span>How sure is this page?</span><span class="tl"><i class="seen">●</i>${seen.length ? 'facts from the code' : ''} · <i class="guess">●</i>${guess.length} written by Claude · <i class="cant">○</i>${cant.length} the map can't check</span></summary>
+    <div class="tb"><p><i class="seen">●</i> <b>Read from the code</b>, so it's exact:</p><ul>${li(seen)}</ul><p><i class="guess">●</i> <b>Written by Claude</b> from the code, so it could be off:</p><ul>${li(guess)}</ul><p><i class="cant">○</i> <b>The map can't check</b> these. Read them in the code:</p><ul>${li(cant.length ? cant : ['Nothing known.'])}</ul></div></details>`;
 }
 const prLine = (kind, o) => {
   if (!PR) return '';
