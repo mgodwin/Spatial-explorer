@@ -671,5 +671,17 @@
     ]
    ]
   }
+ },
+ "stepWhy": {
+  "Signup#complete|Deletes Account": "Clean-up, not the goal. If anything goes wrong partway through signing up, the half-made account is deleted again so no broken account is left behind.",
+  "Card::Closeable#close|Deletes NotNow": "A card that was put aside (Not now) loses that mark when it's closed, so it doesn't show in two places.",
+  "Card::Postponable#postpone|Deletes ActivitySpike": "Putting a card aside clears its \"busy lately\" flag, so a parked card doesn't look hot.",
+  "Card::Triageable#triage_into|Deletes ActivitySpike": "Moving a card into a column resumes it: any \"busy lately\" flag from before is cleared.",
+  "Card::Triageable#triage_into|Deletes NotNow": "If the card had been put aside (Not now), moving it into a column brings it back, so that mark is removed.",
+  "Card::Triageable#send_back_to_triage|Deletes ActivitySpike": "Sending a card back to Maybe? resumes it, which clears its \"busy lately\" flag.",
+  "Card::Triageable#send_back_to_triage|Deletes NotNow": "If the card had been put aside, sending it back to Maybe? brings it back, so the Not now mark is removed.",
+  "Sessions::MagicLinksController#create|Deletes MagicLink": "Each emailed code works once: using it deletes it.",
+  "JoinCodesController#create|Deletes Session": "If someone else is signed in on this browser, joining signs them out first.",
+  "Users::EmailAddresses::ConfirmationsController#create|Deletes Session": "After the email address changes, this browser's sign-in is ended, so the person signs in again with the new address."
  }
 }

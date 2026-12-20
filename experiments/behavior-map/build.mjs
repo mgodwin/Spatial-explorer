@@ -100,7 +100,7 @@ for (const [core, ents] of byCore) {
     if (f.escapes) escapes++;
     const lane = f.later || (kind === 'world' && f.type === 'job') ? 'later' : 'now'; // a queued delivery reaches the world later
     const k = `${lane}|${key}`;
-    if (!steps.has(k)) steps.set(k, { lane, kind, ref, label, n: 0, hops: f.hops, at: f.file ? `${f.file}:${f.line}` : null, via: f.via, escapes: false });
+    if (!steps.has(k)) steps.set(k, { lane, kind, ref, label, n: 0, hops: f.hops, at: f.file ? `${f.file}:${f.line}` : null, via: f.via, why: f.why, escapes: false });
     const s = steps.get(k); s.n++; s.hops = Math.min(s.hops, f.hops); if (f.escapes) s.escapes = true;
   }
   const destroyed = [...things.destroy];
@@ -115,7 +115,7 @@ for (const [core, ents] of byCore) {
     id: core, name: lab.name || nameOf(ents[0]), what: lab.what || null, aud,
     starts: ents.map((e) => ({ kind: e.kind, text: e.text, aud: whoStarts(e), at: e.file ? `${e.file}:${e.line}` : null })),
     core: { id: core, at: c.file ? `${c.file}:${c.line}` : null, methods: c.methods },
-    steps: [...steps.values()].sort((a, b) => (a.lane === 'later') - (b.lane === 'later') || a.hops - b.hops).map(({ via, ...x }) => x),
+    steps: [...steps.values()].sort((a, b) => (a.lane === 'later') - (b.lane === 'later') || a.hops - b.hops).map(({ via, ...x }) => (L.stepWhy?.[`${core}|${x.label}`] ? { ...x, because: L.stepWhy[`${core}|${x.label}`] } : x)),
     things: { create: [...things.create], update: [...things.update], destroy: destroyed },
     deep: L.deep?.[core] || null, ex: L.examples?.[core] || null,
     world: [...world.keys()], risk, leads: [...leads].map(([id, v]) => ({ id, ...v })), score: Math.round(score * 10) / 10,

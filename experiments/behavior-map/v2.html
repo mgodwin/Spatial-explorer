@@ -71,6 +71,10 @@ a.chip{text-decoration:none}
 .ex .story{padding:12px 14px;font-weight:600;font-size:17px;border-bottom:1px solid var(--line)}
 .ex .rows > div{display:grid;grid-template-columns:minmax(0,9.5em) 5.5em minmax(0,1fr);gap:8px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:14px;align-items:baseline}
 .ex .rows code{font-size:13px}
+.ex .exhead{padding:10px 14px 12px;border-bottom:1px solid var(--line)}.ex .exhead .lab{margin:0 0 2px;text-transform:uppercase;letter-spacing:.04em;font-weight:600}.ex .exhead .story{padding:0;border:0}
+.ex .rows2 > div{grid-template-columns:minmax(0,13em) minmax(0,1fr)}.ex .rows2 .colhead{font-size:12px;color:var(--mute);padding-top:6px;padding-bottom:6px}.ex .rows2 .op{margin-right:4px}
+.steps{list-style:none;padding:0;margin:6px 0}.steps li{border-bottom:1px solid var(--line)}.steps details{border:0;margin:0}.steps summary{font-weight:400;font-size:14px;gap:8px;min-height:40px;flex-wrap:wrap}.steps .when{color:var(--mute);font-size:12.5px}.steps .why{padding:0 0 12px 4px;font-size:14px}.steps .because{background:var(--panel);border-radius:8px;padding:8px 10px;margin:0 0 8px}.steps .hop{padding:2px 0 2px 16px;position:relative;font-size:13px}.steps .hop::before{content:"↳";position:absolute;left:0;color:var(--mute)}.steps .hop i{font-style:normal;color:var(--mute)}.steps summary .q{font-size:11px;font-weight:700;color:var(--pr);border:1px solid currentColor;border-radius:9px;padding:0 6px}
+.ask{margin-top:22px;border-top:1px solid var(--line);padding-top:14px}.ask form{display:flex;gap:8px}.ask input{flex:1;min-width:0;font:inherit;font-size:15px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:inherit}.ask .ans{white-space:pre-wrap;font-size:15px;margin-top:10px;line-height:1.5}.ask .small{margin-top:6px}
 .ex .op{font-size:12px;font-weight:600;border-radius:5px;padding:1px 6px;justify-self:start}
 .op.new{background:var(--createbg);color:var(--create)}.op.changed,.op.locked{background:var(--updatebg);color:var(--update)}.op.deleted{background:var(--destroybg);color:var(--destroy)}
 .ex .then{padding:10px 14px;font-size:14px}
@@ -89,6 +93,8 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weig
 .small{font-size:13px;color:var(--mute)}
 .list a{display:flex;justify-content:space-between;gap:10px;text-decoration:none;padding:11px 2px;border-bottom:1px solid var(--line);min-height:44px;align-items:center}
 .list a small{color:var(--mute);font-size:12px;white-space:nowrap}
+.cover > div{display:grid;grid-template-columns:2.4em 1fr;gap:8px;padding:8px 14px;border-top:1px solid var(--line);font-size:14px;align-items:baseline}.cover .cnt{font-weight:700;text-align:right}.cover .ok{color:#1a7f37}.cover .mid{color:var(--mute)}.cover .bad{color:#b42318}
+.list.rec a{display:block}.list.rec small{white-space:normal;font-size:13.5px;display:block;margin-top:2px}.list.rec b{font-weight:600}
 .list a.pr small{color:var(--pr);font-weight:700}
 .list h4{font-size:13px;color:var(--mute);margin:20px 0 4px;font-weight:600}
 input[type=search]{width:100%;font:16px "IBM Plex Sans",sans-serif;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);min-height:44px}
@@ -104,7 +110,7 @@ input[type=search]{width:100%;font:16px "IBM Plex Sans",sans-serif;padding:10px 
 .fork .bad{background:var(--destroybg)}.fork .good{background:var(--createbg)}
 .verdict{margin:0 14px 12px;font-size:13px;font-weight:700}
 .cant li{margin:0 0 8px}
-@media(max-width:520px){.ex .rows > div{grid-template-columns:minmax(0,1fr) auto}.ex .rows > div span:last-child{grid-column:1/-1;color:var(--mute)}.fork{grid-template-columns:1fr}header .nav a{padding:10px 6px}}
+@media(max-width:520px){.ex .rows2 > div{grid-template-columns:1fr !important}.ex .rows2 .colhead{display:none !important}.ex .rows > div{grid-template-columns:minmax(0,1fr) auto}.ex .rows > div span:last-child{grid-column:1/-1;color:var(--mute)}.fork{grid-template-columns:1fr}header .nav a{padding:10px 6px}}
 aside{display:none}
 .where{font-size:14px;margin:8px 4px 0}.where b{font-weight:600}
 @media(min-width:960px){
@@ -147,7 +153,8 @@ const keySteps = (h, n = 4) => h.steps.filter((s) => s.kind !== 'job').slice(0, 
 function example(h) {
   const x = h.ex;
   if (!x) return `<div class="ex"><div class="auto"><span class="lab">What it does, read from the code</span><div class="chips">${keySteps(h, 8).map(stepChip).join('') || '<span class="small">Nothing it writes</span>'}</div></div></div>`;
-  return `<div class="ex"><div class="story">${esc(x.story)}</div><div class="rows">${(x.rows || []).map(([rec, op, what]) => { const t = T.get(rec); return `<div><span>${t ? `<a href="${tk(t)}"><code>${esc(short(rec))}</code></a>` : `<code>${esc(rec)}</code>`}</span><span class="op ${esc(op)}">${esc(op)}</span><span>${esc(what)}</span></div>`; }).join('')}</div>${x.then?.length ? `<div class="then">${x.then.map((t) => `<div>${esc(t)}</div>`).join('')}</div>` : ''}${x.branches?.length ? `<div class="br">${x.branches.map(([m, t]) => `<div><i class="${m ? 'yes' : 'no'}">${m ? '✓' : '✕'}</i><span>${esc(t)}</span></div>`).join('')}</div>` : ''}</div>`;
+  const OPW = { new: 'Creates', created: 'Creates', create: 'Creates', changed: 'Changes', update: 'Changes', updated: 'Changes', deleted: 'Deletes', destroy: 'Deletes', gone: 'Deletes', removed: 'Deletes' };
+  return `<div class="ex"><div class="exhead"><span class="lab">Example</span><div class="story">${esc(x.story)}</div></div><div class="rows rows2"><div class="colhead"><span>What happens</span><span>In the example</span></div>${(x.rows || []).map(([rec, op, what]) => { const t = T.get(rec); const w = OPW[op] || op; return `<div><span><span class="op ${esc(op)}">${esc(w)}</span> ${t ? `<a href="${tk(t)}">${esc(short(rec))}</a>` : esc(rec)}</span><span>${esc(what)}</span></div>`; }).join('')}</div>${x.then?.length ? `<div class="then">${x.then.map((t) => `<div>${esc(t)}</div>`).join('')}</div>` : ''}${x.branches?.length ? `<div class="br">${x.branches.map(([m, t]) => `<div><i class="${m ? 'yes' : 'no'}">${m ? '✓' : '✕'}</i><span>${esc(t)}</span></div>`).join('')}</div>` : ''}</div>`;
 }
 // seen in code / guessed / can't see
 function confFor(kind, o) {
@@ -237,6 +244,38 @@ function plainWhat(h) {
   const t = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
   return t[0].toUpperCase() + t.slice(1) + '.';
 }
+const WV = { create: 'Creates', update: 'Changes', destroy: 'Deletes' };
+const shortM = (id) => id.split(/[#.]/).pop();
+function stepList(h, lane, title) {
+  const st = h.steps.filter((s) => s.lane === lane); if (!st.length) return '';
+  // a condition most steps share is just the normal path (e.g. "if the form is valid"); flag only the rest
+  const whenOf = (s) => (s.why || []).flatMap((x) => x.when || []).filter((x) => !/ block$/.test(x));
+  const all = h.steps.map((s) => new Set(whenOf(s))), cnt = new Map();
+  for (const c of all) for (const x of c) cnt.set(x, (cnt.get(x) || 0) + 1);
+  const odd = (s) => whenOf(s).filter((x) => cnt.get(x) <= h.steps.length / 2);
+  return `<h3 style="font-size:14px">${title}</h3><ul class="steps">${st.map((s) => { const w = odd(s); const c = w.find((x) => /fails/.test(x)) ? 'only if something fails' : w.length === 1 && w[0].length < 48 ? `only ${w[0].replace(/^if /, 'if ').replace(/^not: /, 'unless ')}` : w.length ? 'only in some cases' : '';
+    return `<li><details><summary>${stepChip(s).replace(/^<a ([^>]*)href="[^"]*"([^>]*)>(.*)<\/a>$/, '<span $1$2>$3</span>')}${c ? `<span class="when">${c}</span>` : ''}${s.because ? '<span class="q">why?</span>' : ''}</summary><div class="why">${s.because ? `<div class="because">${esc(s.because)}</div>` : ''}${(s.why || []).map((x) => `<div class="hop"><code>${esc(shortM(x.in))}</code> calls <code>${esc(x.call || '')}</code>${x.when?.length ? ` <i>${esc(x.when.map((y) => y.length > 60 ? y.slice(0, 58) + '…' : y).join(', '))}</i>` : ''} ${cite(x.at)}</div>`).join('') || `<div class="small">${cite(s.at)}</div>`}</div></details></li>`; }).join('')}</ul>`;
+}
+// ---- ask a question about the page in front of you (Claude answers from the map's facts only)
+let SAMPLE = null;
+(async () => { for (let i = 0; i < 20 && !window.claude?.use; i++) await new Promise((r) => setTimeout(r, 250)); try { SAMPLE = window.claude?.use ? await window.claude.use('sample') : null; } catch { SAMPLE = null; } for (const el of document.querySelectorAll('.ask')) el.hidden = !SAMPLE; })();
+function factsFor(kind, o) {
+  const th = (id) => { const t = T.get(id); return t ? { record: t.id, what: t.what } : { record: id }; };
+  if (kind === 'h') return { behavior: o.name, what: o.what, ways_in: o.starts.map((s) => s.text), example: o.ex, steps: o.steps.map((s) => ({ step: s.label, lane: s.lane === 'later' ? 'later, in a background job' : 'right away', because: s.because, call_path: (s.why || []).map((x) => `${x.in} calls ${x.call}${x.when?.length ? ' [' + x.when.join('; ') + ']' : ''} (${x.at})`) })), records: [...new Set(o.steps.map((s) => s.ref).filter((r) => T.get(r)))].map(th) };
+  if (kind === 't') return { record: o.id, what: o.what, table: o.table, columns: o.cols, linked_to: o.assocs, created_by: o.by.create.map((id) => H.get(id)?.name), changed_by: o.by.update.map((id) => H.get(id)?.name), deleted_by: o.by.destroy.map((id) => H.get(id)?.name) };
+  return o;
+}
+function askBox(kind, o) { return `<div class="ask" data-kind="${kind}" data-id="${esc(o.id)}" ${SAMPLE ? '' : 'hidden'}><form><input name="q" placeholder="Ask about this, e.g. why does it delete that?" aria-label="Ask a question about this page" autocomplete="off"><button class="btn ghost" type="submit">Ask</button></form><div class="ans" aria-live="polite"></div></div>`; }
+document.addEventListener('submit', async (e) => {
+  const box = e.target.closest('.ask'); if (!box || !SAMPLE) return; e.preventDefault();
+  const q = box.querySelector('input').value.trim(); if (!q) return;
+  const kind = box.dataset.kind, id = box.dataset.id, o = kind === 'h' ? D.happenings.find((x) => x.id === id) : D.things.find((x) => x.id === id);
+  const out = box.querySelector('.ans'), btn = box.querySelector('button'); out.textContent = 'Thinking…'; btn.disabled = true;
+  const prompt = `You explain a software app to someone who has not read its code. The app: ${(D.overview?.what || '')}\n\nFacts read from the code about the page they are looking at (JSON):\n${JSON.stringify(factsFor(kind, o))}\n\nQuestion: ${q}\n\nAnswer in 2 to 4 short sentences of plain words, with a concrete example if it helps. Use only these facts and say what you are inferring. If the facts don't show the answer, say so and name the file and line from call_path they should open. No code names unless needed, no markdown.`;
+  try { await SAMPLE(prompt, { modelTier: 'default', onText: ({ text }) => { out.textContent = text; } }); }
+  catch (err) { out.textContent = err?.code === 'rate_limited' ? 'Too many questions just now. Try again in a minute.' : err?.code === 'not_granted' ? 'Asking is turned off for this page.' : 'Could not get an answer.'; }
+  btn.disabled = false;
+});
 function showH(h) {
   const lane = (k, t) => { const st = h.steps.filter((s) => s.lane === k); return st.length ? `<div><b>${t}</b><div class="chips">${st.map(stepChip).join('')}</div></div>` : ''; };
   const u = src(h.core.at);
@@ -246,33 +285,34 @@ function showH(h) {
     <p class="lead">${esc((h.what || '').split(/(?<=\.)\s/)[0] || plainWhat(h))}</p>
     ${prLine('h', h)}
     ${example(h)}
+    ${h.steps.some((s) => s.because && s.kind === 'destroy') ? `<p class="small">${h.steps.filter((s) => s.because && s.kind === 'destroy').map((s) => `<b>${esc(s.label)}?</b> ${esc(s.because)}`).join(' ')}</p>` : ''}
     ${confFor('h', h)}
     <details><summary>Details</summary>
       ${(h.what || '').split(/(?<=\.)\s/).length > 1 ? `<p>${esc(h.what)}</p>` : ''}
       ${h.risk.length ? `<p>${h.risk.map((r) => `<span class="chip ${r.k === 'deletes' ? 'destroy' : 'world'}">${esc(r.t)}</span>`).join(' ')}</p>` : ''}
       <h3>Starts from</h3><div class="chips">${h.starts.map((s) => `<code class="chip">${esc(s.text)}</code>`).join('')}</div>
-      <h3>Every step</h3><div class="lanes">${lane('now', 'Right away')}${lane('later', 'Later, in jobs')}</div>
+      <h3>Every step</h3><p class="small">Tap a step to see why it happens.</p>${stepList(h, 'now', 'Right away')}${stepList(h, 'later', 'Later, in background jobs')}
       ${h.leads.length ? `<h3>Can lead to</h3><div class="chips">${h.leads.map((l) => H.get(l.id)).filter(Boolean).map((x) => `<a class="chip" href="${hk(x)}">${esc(x.name)}</a>`).join('')}</div>` : ''}
       <p class="small" style="margin-top:16px">Source: ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener"><code>${esc(h.core.id)}</code></a>` : `<code>${esc(h.core.id)}</code>`}</p>
-    </details>`;
+    </details>${askBox('h', h)}`;
 }
 function showT(t) {
-  const ops = [['create', 'Creates one'], ['update', 'Changes one'], ['destroy', 'Deletes one']];
+  const ops = [['create', 'Created by'], ['update', 'Changed by'], ['destroy', 'Deleted by']];
   const u = src(t.at);
   $('#main').innerHTML = `
     <p class="kick">Record · <code>${esc(t.table || '')}</code></p>
     <h2>${esc(t.id)}</h2>
     <p class="lead">${esc(t.what || 'Nobody has described this one yet.')}</p>
     ${prLine('t', t)}
-    ${t.ex ? `<div class="ex"><div class="rows">${t.ex.rows.map(([k, v]) => `<div><span><code>${esc(k)}</code></span><span></span><span>${esc(v)}</span></div>`).join('')}</div></div>` : ''}
+    ${t.ex ? `<div class="ex"><div class="exhead"><span class="lab">Example</span><div class="story">One ${esc(short(t.id))}</div></div><div class="rows">${t.ex.rows.map(([k, v]) => `<div><span><code>${esc(k)}</code></span><span></span><span>${esc(v)}</span></div>`).join('')}</div></div>` : ''}
     ${confFor('t', t)}
-    ${ops.map(([op, title]) => t.by[op].length ? `<h3>${title} · ${t.by[op].length}</h3><div class="tiles">${t.by[op].map((id) => H.get(id)).filter(Boolean).sort((a, b) => !!b.ex - !!a.ex || !!b.what - !!a.what || b.score - a.score).slice(0, 6).map((h) => tile(h)).join('')}</div>${t.by[op].length > 6 ? `<div class="chips" style="margin-top:8px">${t.by[op].map((id) => H.get(id)).filter(Boolean).slice(6).map((h) => `<a class="chip ${op}" href="${hk(h)}">${esc(h.name)}</a>`).join('')}</div>` : ''}` : '').join('')}
+    ${ops.map(([op, title]) => t.by[op].length ? `<h3>${title} · ${t.by[op].length}</h3><div class="list rec">${t.by[op].map((id) => H.get(id)).filter(Boolean).sort((a, b) => !!b.ex - !!a.ex || b.score - a.score).map((h) => `<a href="${hk(h)}"><span><b>${esc(h.name)}</b>${prTag(h)}<br><small>${esc((h.what || plainWhat(h)).split(/(?<=\.)\s/)[0])}</small></span></a>`).join('')}</div>` : '').join('')}
     <details><summary>Details</summary>
       <h3>What one holds</h3><div class="chips">${t.cols.map((c) => `<code class="chip">${esc(c)}</code>`).join('')}</div>
       ${t.assocs.length ? `<h3>Linked to</h3><div class="chips">${t.assocs.slice(0, 24).map((a) => `<span class="chip">${esc(a)}</span>`).join('')}</div>` : ''}
       ${PR ? (PR.migrationsInfo || []).filter((m) => m.on === 't:' + t.id).map((m) => `<p>Migration: ${esc(m.what)} · ${cite(m.file)}</p>`).join('') : ''}
       <p class="small">Source: ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener"><code>${esc(t.at)}</code></a>` : ''}</p>
-    </details>`;
+    </details>${askBox('t', t)}`;
 }
 function showW(w) {
   $('#main').innerHTML = `<p class="kick">Outside the app</p><h2>${esc(w.name)}</h2><p class="lead">${esc(w.what)}</p>${prLine('w', w)}${confFor('w', w)}<h3>Reached by ${w.by.length}</h3><div class="tiles">${w.by.map((id) => H.get(id)).filter(Boolean).slice(0, 12).map((h) => tile(h)).join('')}</div>`;
@@ -298,6 +338,20 @@ function showWalk(n) {
     const hs = PR.changes.filter((c) => c.kind === 'reaches').map((c) => H.get(c.id)).filter(Boolean);
     const ran = new Set(PR.changes.filter((c) => c.kind === 'reaches').flatMap((c) => c.runs || [])), lines = Object.keys(PR.edited || {}).filter((m) => ran.has(m));
     body = `<div class="ex"><div class="auto"><span class="lab">The changed lines they run</span>${lines.map((m) => `<div>${esc(PR.edited[m])} ${cite(PR.editedAt?.[m])}</div>`).join('')}</div></div><div class="chips">${hs.map((h) => `<a class="chip" href="${hk(h)}">${esc(h.name)}</a>`).join('')}</div><p class="small">Found by following each behavior's calls, jobs and callbacks to a method the PR edited.</p>`;
+  } else if (st.cover && PR.coverage) {
+    const C = PR.coverage, N = PR.coverNotes || {};
+    const groups = new Map(); for (const d of C.decl) { const k = Object.keys(N).find((x) => d.text.startsWith(x)) || d.text; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(d); }
+    const row = (n, t, cls) => `<div><span class="cnt ${cls}">${n}</span><span>${t}</span></div>`;
+    const off = [...groups].filter(([k]) => N[k] !== '' ), mapped = C.behavior.length + C.entry.length;
+    body = `<div class="ex"><div class="exhead"><span class="lab">Every changed line, sorted</span><div class="story">${mapped + C.guard.length} of ${mapped + C.guard.length + C.nocaller.length} changed methods are on the map</div></div><div class="cover">
+      ${row(mapped, `On the map: run by a behavior, or a way in`, 'ok')}
+      ${row(C.guard.length, `Checks that block things but write nothing: ${C.guard.map((x) => `<code>${esc(shortM(x.id))}</code>`).join(', ')}`, 'ok')}
+      ${row(C.read.length, `Files the map reads itself (routes, timers, schema)`, 'ok')}
+      ${row(C.screens.length, `Screens and email templates (not mapped)`, 'mid')}
+      ${row(C.nocaller.length, `Changed code nothing calls: ${C.nocaller.map((x) => `${esc(N['#' + x.id] || shortM(x.id))} ${cite(x.at)}`).join('; ')}`, 'bad')}
+      ${row(off.length, `Declarations outside any method`, 'bad')}</div></div>
+      <h3>Not on the map</h3><ul class="cant">${off.map(([k, ds]) => `<li>${N[k] ? esc(N[k]) : `<code>${esc(k)}</code>`}${ds.length > 1 ? ` <b>(${ds.length} files)</b>` : ''} ${cite(ds[0].at)}</li>`).join('')}</ul>
+      ${(PR.unseen || []).length ? `<h3>Also can't see</h3><ul class="cant">${PR.unseen.map((u) => `<li>${esc(u.t)} ${cite(u.at)}</li>`).join('')}</ul>` : ''}`;
   } else if (st.cant) {
     const items = [...(PR.unseen || []).map((u) => [u.t, u.at]), ...Object.entries(PR.notes || {}).filter(([, v]) => v.miss).map(([, v]) => [v.miss, null])];
     body = `<ul class="cant">${items.map(([t, at]) => `<li>${esc(t)} ${cite(at)}</li>`).join('')}</ul>`;

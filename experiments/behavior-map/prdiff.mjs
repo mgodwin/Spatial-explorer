@@ -31,6 +31,7 @@ for (const [t, h] of SB) {
     changes.push({ kind: 'changed', id: h.id, was: o.id, name: h.name, starts: [t], added, removed, moved, risk, leadsAdded, leadsRemoved, coreTouched });
 }
 const editedAt = {};
+let out_coverage = null;
 // Behaviors that run code the PR edited, though the map's steps look the same (a new guard, a changed query):
 // walk each behavior's calls (jobs and callbacks too) and see whether it reaches a method whose lines the PR changed.
 {
@@ -51,6 +52,40 @@ const editedAt = {};
     while (q.length && seen.size < 3000) { const nx = []; for (const id of q) { if (edited.has(id)) hit.push(id); for (const e of F.out.get(id) || []) if (e.to && !seen.has(e.to) && e.conf !== 'override') { seen.add(e.to); nx.push(e.to); } } q = nx; }
     return hit;
   };
+  // Coverage: every changed line outside tests lands in exactly one bucket, so "is the map missing something?"
+  // has an answer per PR. Anything in `decl` (class-level lines) or `nocaller` is not on the map.
+  const isTest = (f) => /(^|\/)(test|spec)\//.test(f);
+  const startAt = new Set(B.happenings.flatMap((h) => h.starts.map((s) => s.at)).filter(Boolean));
+  const viaBehavior = new Set();
+  for (const h of B.happenings) { const seen = new Set([h.id, ...(h.alias || [])]); let q = [...seen];
+    while (q.length && seen.size < 3000) { const nx = []; for (const id of q) for (const e of F.out.get(id) || []) if (e.to && !seen.has(e.to) && e.conf !== 'override') { seen.add(e.to); nx.push(e.to); } q = nx; }
+    for (const id of seen) if (edited.has(id)) viaBehavior.add(id); }
+  const callers = new Map();
+  for (const [from, es] of F.out) for (const e of es) if (e.to) callers.set(e.to, (callers.get(e.to) || 0) + 1);
+  const coverage = { behavior: [], entry: [], guard: [], nocaller: [], decl: [], read: [], screens: [], other: [] };
+  for (const id of edited) {
+    const m = idx.methods.get(id), at = `${m.file}:${m.loc[0]}`;
+    if (isTest(m.file)) continue;
+    const isStart = [...startAt].some((x) => x.split(':')[0] === m.file && +x.split(':')[1] >= m.loc[0] && +x.split(':')[1] <= m.loc[2]);
+    const b = viaBehavior.has(id) ? 'behavior' : isStart ? 'entry' : callers.get(id) || /Controller#/.test(id) || /Job#perform$/.test(id) ? 'guard' : 'nocaller';
+    coverage[b].push({ id, at });
+  }
+  const inMethod = (f, l) => [...idx.methods.values()].some((m) => m.file === f && m.loc && l >= m.loc[0] && l <= m.loc[2]);
+  for (const [f, hs] of hunks) {
+    if (isTest(f)) continue;
+    if (/\.(erb|haml|slim|jsx|tsx|vue|svelte|html)$/.test(f)) { coverage.screens.push(f); continue; }
+    if (/^config\/(routes|recurring)|^db\/|schema/.test(f)) { coverage.read.push(f); continue; }
+    if (!/\.rb$/.test(f)) { coverage.other.push(f); continue; }
+    const src = git('show', `${sha}:${f}`).split('\n');
+    for (const [a, b] of hs) for (let l = a; l <= b; l++) { const t = (src[l - 1] || '').trim(); if (t && t !== 'end' && !inMethod(f, l)) coverage.decl.push({ at: `${f}:${l}`, text: t }); }
+  }
+  // wiring that the map already reflects: class headers, visibility, comments
+  coverage.decl = coverage.decl.filter((d) => !/^(class|module)\s|^(private|protected|public)$|^#|^include\s|^extend\s/.test(d.text));
+  // before_action/after_action :name makes that method a guard on every action of the controller
+  const hooked = new Set(coverage.decl.flatMap((d) => /^(before|after|around)_action\s/.test(d.text) ? [...d.text.matchAll(/:(\w+[?!]?)/g)].map((x) => x[1]) : []));
+  for (const x of coverage.nocaller.slice()) if (hooked.has(x.id.split('#')[1])) { coverage.nocaller.splice(coverage.nocaller.indexOf(x), 1); coverage.guard.push(x); }
+  coverage.decl = coverage.decl.filter((d) => !/^(before|after|around)_action\s/.test(d.text));
+  out_coverage = coverage;
   for (const h of B.happenings) {
     const hit = [...new Set([h.id, ...(h.alias || [])].flatMap(reaches))];
     if (!hit.length) continue;
@@ -68,7 +103,8 @@ const colsChanged = {};
 for (const x of B.things) { const o = A.things.find((y) => y.id === x.id); if (!o) continue; const add = x.cols.filter((c) => !o.cols.includes(c)), rm = o.cols.filter((c) => !x.cols.includes(c)); if (add.length || rm.length) colsChanged[x.id] = { add, rm }; }
 for (const id of Object.keys(colsChanged)) if (!changedThings.includes(id) && !things.includes(id)) changedThings.push(id);
 const migrations = files.filter((f) => /^db\/(post_)?migrate\//.test(f)).map((f) => ({ file: f, text: git('show', `${sha}:${f}`) }));
-const out = { sha, subject: git('log', '-1', '--format=%s', sha).trim(), author: git('log', '-1', '--format=%an', sha).trim(), date: git('log', '-1', '--format=%as', sha).trim(), files: files.length, changes, newThings: things, changedThings, colsChanged, migrations, editedAt };
+const out = { sha, subject: git('log', '-1', '--format=%s', sha).trim(), author: git('log', '-1', '--format=%an', sha).trim(), date: git('log', '-1', '--format=%as', sha).trim(), files: files.length, changes, newThings: things, changedThings, colsChanged, migrations, editedAt, coverage: out_coverage };
 fs.writeFileSync(outF, JSON.stringify(out));
 for (const c of changes) console.log(c.kind, c.name, c.runs ? 'runs ' + c.runs.join(',') : '', c.kind === 'changed' ? JSON.stringify({ add: c.added.map(stepKey), rm: c.removed.map(stepKey), mv: c.moved, risk: c.risk, la: c.leadsAdded, lr: c.leadsRemoved }) : '');
+console.log('coverage', Object.fromEntries(Object.entries(out_coverage).map(([k, v]) => [k, v.length])));
 console.log('new things', things, 'migrations', migrations.map((m) => m.file));

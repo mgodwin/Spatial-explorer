@@ -153,10 +153,29 @@
    "risk": "low"
   },
   {
-   "cant": true,
-   "title": "What the map can't check",
-   "t": "These changed too, but the map can't see them. Read these in the diff.",
+   "cover": true,
+   "title": "What else changed",
+   "t": "Every changed line sorted into what the map covers. The red rows are yours to read.",
    "risk": "medium"
   }
- ]
+ ],
+ "coverNotes": {
+  "discard_on ActiveJob::DeserializationError": "Background jobs now drop themselves quietly if the record they were queued for has been deleted, instead of failing. After an account is deleted, its leftover jobs vanish without a trace.",
+  "has_one :join_code, dependent: :destroy": "Deleting an account now also deletes its invite link.",
+  "has_one :cancellation, dependent: :destroy": "",
+  "belongs_to :": "",
+  "included do": "",
+  "scope :active": "Cancelled accounts drop out of the account switcher menus (the menus now list only active accounts).",
+  "scope :due_for_incineration": "",
+  "INCINERATION_GRACE_PERIOD = 30.days": "",
+  "queue_as :incineration": "",
+  "define_callbacks": "",
+  "set_callback :incinerate, :before": "Hosted version: deleting an account cancels its Stripe subscription first.",
+  "set_callback :cancel, :after": "Hosted version: cancelling pauses the Stripe subscription.",
+  "set_callback :reactivate, :before": "Hosted version: un-cancelling resumes the Stripe subscription.",
+  "#Account::Cancellable#reactivate": "Undo a cancellation (nothing in the app calls it; support would run it by hand)",
+  "#Account::Subscription#pause": "Pause Stripe billing (called through the hooks below)",
+  "#Account::Subscription#resume": "Resume Stripe billing (same)",
+  "#Account::Subscription#cancel": "Cancel Stripe billing (same)"
+ }
 }

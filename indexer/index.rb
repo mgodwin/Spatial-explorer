@@ -832,6 +832,8 @@ module Spatial
     # ---------------------------------------------------------------- types
     def model_ent(t) = t && @index.entities[t[:c]]
 
+    RAILS_REQUEST_OBJECTS = %w[session cookies flash params request response headers].freeze
+
     def type_from_name(name)
       return nil if name.nil? || name.empty?
       base = name.sub(/_id\z/, "")
@@ -891,6 +893,8 @@ module Spatial
             fq = @index.resolve_const(base, @cc.nesting) || @index.resolve_const(singularize(base), @cc.nesting)
             return { c: fq, conf: "convention" } if fq && @index.entities[fq][:kind] == "class"
           end
+          # a bare `session` / `cookies` in a controller is Rails' per-request object, not a model of that name
+          return nil if RAILS_REQUEST_OBJECTS.include?(name) && %r{app/(controllers|helpers)/}.match?(@m[:file].to_s)
           return type_from_name(name)
         end
         nil

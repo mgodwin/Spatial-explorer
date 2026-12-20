@@ -39,11 +39,28 @@ for (const e of entries(idx, root)) {
   const c = core(e.id);
   out.push({ ...e, file: m?.file, line: m?.loc?.[0], core: c, coreLane: idx.entities.get(ownerOf(c))?.lane, weight: weight(e.id) });
 }
+// Why a step happens: the conditions (if / else / rescue / when) on each call along its path, from the IR's guards.
+const condsAt = (m, opIdx) => (m?.ops?.[opIdx]?.guard || []).map(([d, br]) => {
+  const lab = m.ops[d]?.label || '';
+  if (/^rescue/.test(br)) return `if something fails (${br})`;
+  if (br === 'then') return lab; if (br === 'else') return `not: ${lab}`; return `${lab} ${br}`;
+}).filter((x) => x && !/^rescue boundary/.test(x));
+function whyOf(it) {
+  const hops = [], path = it.path || [];
+  for (let i = 0; i < path.length - 1; i++) {
+    const m = idx.methods.get(path[i]), e = (F.out.get(path[i]) || []).find((x) => x.to === path[i + 1]);
+    hops.push({ in: path[i], call: e?.label || path[i + 1].split(/[#.]/).pop(), at: m ? `${m.file}:${e?.line || m.loc?.[0]}` : null, when: e?.op != null ? condsAt(m, e.op) : [], how: e?.kind && e.kind !== 'call' ? e.kind : undefined });
+  }
+  const vm = idx.methods.get(it.via);
+  const op = vm?.ops?.findIndex((o) => o.loc?.[0] === it.line && o.k !== 'DECIDE');
+  hops.push({ in: it.via, call: vm?.ops?.[op]?.label || null, at: vm ? `${vm.file}:${it.line}` : null, when: op >= 0 ? condsAt(vm, op) : [] });
+  return hops;
+}
 const cores = {};
 for (const c of new Set(out.map((x) => x.core))) {
   const r = fxOf(c);
   const m = idx.methods.get(c);
-  cores[c] = { file: m?.file, line: m?.loc?.[0], methods: r.methods, truncated: r.truncated, fx: r.items.filter((it) => it.type !== 'cascade' && !it.maybe).map((it) => ({ type: it.type, model: it.model, op: it.op, name: it.name, later: it.later, tx: it.tx, escapes: it.escapes, via: it.via, line: it.line, hops: it.path.length, path: it.path, file: idx.methods.get(it.via)?.file, cols: it.columns })), cascades: r.items.filter((it) => it.type === 'cascade').map((it) => ({ model: it.model, chain: it.chain })) };
+  cores[c] = { file: m?.file, line: m?.loc?.[0], methods: r.methods, truncated: r.truncated, fx: r.items.filter((it) => it.type !== 'cascade' && !it.maybe).map((it) => ({ type: it.type, model: it.model, op: it.op, name: it.name, later: it.later, tx: it.tx, escapes: it.escapes, via: it.via, line: it.line, hops: it.path.length, path: it.path, why: whyOf(it), file: idx.methods.get(it.via)?.file, cols: it.columns })), cascades: r.items.filter((it) => it.type === 'cascade').map((it) => ({ model: it.model, chain: it.chain })) };
 }
 const models = idx.data.entities.filter((x) => x.lane === 'model').map((x) => ({ id: x.id, file: x.files?.[0], line: x.locs?.[0]?.[1], table: F.columns.tableOf(x.id) || x.table, cols: [...(F.columns.colsOf?.(x.id) || F.columns.tables.get(F.columns.tableOf(x.id)) || idx.data.tables?.[x.table] || [])], assocs: (x.rails?.associations || []).map((a) => a.name) }));
 fs.writeFileSync(process.argv[3] || '/tmp/bm.json', JSON.stringify({ repo, sha: idx.sha, entries: out, cores, models }));
