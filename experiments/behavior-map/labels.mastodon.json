@@ -1,0 +1,895 @@
+{
+ "_note": "Names and one-line meanings written by Claude for the most-used happenings and things. Everything else on the page (who starts it, what it changes, where it reaches) comes from the index.",
+ "happenings": {
+  "PostStatusService#call": {
+   "name": "Someone posts",
+   "what": "A person writes a post (maybe with media, a poll, or scheduled for later); it lands on followers' timelines here and on other servers."
+  },
+  "UpdateStatusService#call": {
+   "name": "Someone edits a post",
+   "what": "The post's text, media or poll changes; people who boosted or quoted it hear about the edit."
+  },
+  "Api::V1::StatusesController#destroy": {
+   "name": "Someone deletes a post",
+   "what": "The post is removed here and a Delete goes out to every server that has a copy."
+  },
+  "ReblogService#call": {
+   "name": "Someone boosts a post",
+   "what": "Shares another person's post to their own followers."
+  },
+  "Api::V1::Statuses::ReblogsController#destroy": {
+   "name": "Someone un-boosts a post"
+  },
+  "FavouriteService#call": {
+   "name": "Someone favourites a post",
+   "what": "A like; the author gets a notification."
+  },
+  "Api::V1::Statuses::FavouritesController#destroy": {
+   "name": "Someone un-favourites a post"
+  },
+  "Api::V1::Statuses::BookmarksController#create": {
+   "name": "Someone bookmarks a post"
+  },
+  "VoteService#call": {
+   "name": "Someone votes in a poll"
+  },
+  "FollowService#call": {
+   "name": "Someone follows an account",
+   "what": "Follows right away, or sends a follow request if the account is locked or lives on another server."
+  },
+  "UnfollowService#call": {
+   "name": "Someone unfollows an account"
+  },
+  "Api::V1::FollowRequestsController#authorize": {
+   "name": "Someone accepts a follow request"
+  },
+  "RejectFollowService#call": {
+   "name": "Someone rejects a follow request"
+  },
+  "BlockService#call": {
+   "name": "Someone blocks an account",
+   "what": "Breaks any follow both ways, hides each from the other, and tells the other server."
+  },
+  "UnblockService#call": {
+   "name": "Someone unblocks an account"
+  },
+  "MuteService#call": {
+   "name": "Someone mutes an account"
+  },
+  "UnmuteService#call": {
+   "name": "Someone unmutes an account"
+  },
+  "Api::V1::DomainBlocksController#create": {
+   "name": "Someone blocks a whole server",
+   "what": "A personal block of every account on a domain: drops follows with them and hides their posts."
+  },
+  "ReportService#call": {
+   "name": "Someone reports an account",
+   "what": "Files a report for moderators, optionally forwarded to the other server."
+  },
+  "UpdateAccountService#call": {
+   "name": "Someone edits their profile",
+   "what": "Name, bio, avatar, fields; the change is sent to followers' servers."
+  },
+  "Auth::RegistrationsController#create": {
+   "name": "Someone signs up",
+   "what": "Creates the user and account; a confirmation email goes out."
+  },
+  "Settings::DeletesController#destroy_account!": {
+   "name": "Someone deletes their own account"
+  },
+  "AccountMigration#save_with_challenge": {
+   "name": "Someone moves to another server",
+   "what": "Points this account at a new one; followers are moved over by the other side."
+  },
+  "Settings::ImportsController#confirm": {
+   "name": "Someone imports follows, blocks or mutes",
+   "what": "Runs a CSV of follows, blocks, mutes, domain blocks or bookmarks, one row at a time in the background."
+  },
+  "Settings::ExportsController#create": {
+   "name": "Someone asks for an archive of their data"
+  },
+  "Api::V1::MediaController#create": {
+   "name": "Someone uploads media"
+  },
+  "Api::V2::MediaController#create": {
+   "name": "Someone uploads media (v2)"
+  },
+  "Api::V1::Statuses::PinsController#create": {
+   "name": "Someone pins a post to their profile"
+  },
+  "AppealService#call": {
+   "name": "Someone appeals a moderation decision"
+  },
+  "Api::V1::ListsController#create": {
+   "name": "Someone creates a list"
+  },
+  "AddAccountsToListService#call": {
+   "name": "Someone adds people to a list"
+  },
+  "CreateCollectionService#call": {
+   "name": "Someone creates a collection"
+  },
+  "RevokeQuoteService#call": {
+   "name": "Someone removes a quote of their post"
+  },
+  "Api::V1::NotificationsController#clear": {
+   "name": "Someone clears their notifications"
+  },
+  "SearchService#call": {
+   "name": "Someone searches",
+   "what": "A search can fetch an unknown account or post from another server by its address."
+  },
+  "ActivityPub::FetchRemotePollService#call": {
+   "name": "Someone opens a poll from another server",
+   "what": "Viewing a remote poll refreshes it from its home server first."
+  },
+  "Api::V1::Statuses::ContextsController#show": {
+   "name": "Someone opens a thread",
+   "what": "Opening a conversation can fetch missing replies from other servers."
+  },
+  "Form::AccountBatch#save": {
+   "name": "Someone acts on many accounts at once",
+   "what": "The bulk follow, unfollow, remove-follower and admin approve/reject forms."
+  },
+  "DeleteAccountService#call": {
+   "name": "An account's data is deleted",
+   "what": "The shared clean-up behind rejecting sign-ups, deleting accounts and purging suspended ones."
+  },
+  "Admin::Accounts::ModerationActionsController#create": {
+   "name": "A moderator acts on an account",
+   "what": "Warn, freeze, limit (silence), mark sensitive or suspend, from the admin screen; can email the user and resolve reports."
+  },
+  "Api::V1::Admin::AccountActionsController#create": {
+   "name": "A moderator acts on an account (API)"
+  },
+  "User#approve!": {
+   "name": "A moderator approves a sign-up"
+  },
+  "Admin::AccountsController#unsuspend": {
+   "name": "A moderator lifts a suspension"
+  },
+  "Admin::AccountsController#destroy": {
+   "name": "A moderator deletes a suspended account"
+  },
+  "Admin::DomainBlocksController#create": {
+   "name": "A moderator blocks a server",
+   "what": "Silence or suspend a whole domain; with suspend, every account from it is suspended."
+  },
+  "Admin::DomainBlocksController#update": {
+   "name": "A moderator changes a server block"
+  },
+  "Admin::DomainBlocksController#destroy": {
+   "name": "A moderator lifts a server block"
+  },
+  "Admin::InstancesController#destroy": {
+   "name": "A moderator purges a whole server",
+   "what": "Deletes every account and post this server holds from that domain."
+  },
+  "Admin::Disputes::AppealsController#approve": {
+   "name": "A moderator approves an appeal",
+   "what": "Undoes the original strike: unsuspend, unsilence, restore posts."
+  },
+  "Admin::ReportsController#resolve": {
+   "name": "A moderator resolves a report"
+  },
+  "Admin::AnnouncementsController#publish": {
+   "name": "An admin publishes an announcement"
+  },
+  "Admin::AnnouncementsController#create": {
+   "name": "An admin writes an announcement"
+  },
+  "Scheduler::ModerationListSynchronizationScheduler#perform": {
+   "name": "A shared blocklist is applied",
+   "what": "Moderation subscriptions: domain blocks from a list are added or removed to match it."
+  },
+  "Admin::ConfirmationsController#create": {
+   "name": "A moderator confirms someone's email"
+  },
+  "Admin::ResetsController#create": {
+   "name": "A moderator resets someone's password"
+  },
+  "Admin::Users::RolesController#update": {
+   "name": "An admin changes someone's role"
+  },
+  "Admin::RelaysController#create": {
+   "name": "An admin adds a relay"
+  },
+  "ActivityPub::Activity::Follow#perform": {
+   "name": "Someone elsewhere follows a local account"
+  },
+  "ActivityPub::Activity::Like#perform": {
+   "name": "Someone elsewhere favourites a local post"
+  },
+  "ActivityPub::Activity::Announce#perform": {
+   "name": "A boost arrives from another server"
+  },
+  "ActivityPub::Activity::Delete#perform": {
+   "name": "Another server deletes a post or account"
+  },
+  "ActivityPub::Activity::Undo#perform": {
+   "name": "Another server takes something back",
+   "what": "Undo of a follow, like, boost or block."
+  },
+  "ActivityPub::Activity::Block#perform": {
+   "name": "Someone elsewhere blocks a local account"
+  },
+  "ActivityPub::Activity::Accept#perform": {
+   "name": "Another server accepts a follow request"
+  },
+  "ActivityPub::ProcessAccountService#call": {
+   "name": "A remote account is refreshed or moves",
+   "what": "A new copy of a remote profile arrives; if it says the account moved or was suspended, this server follows suit."
+  },
+  "ActivityPub::Activity::QuoteRequest#accept_quote_request!": {
+   "name": "Someone elsewhere asks to quote a local post"
+  },
+  "ActivityPub::Activity::Add#perform": {
+   "name": "Another server updates pinned posts"
+  },
+  "SignatureVerification#signed_request_actor": {
+   "name": "A signed request from an unknown server arrives",
+   "what": "Any request signed by an account this server hasn't seen makes it fetch that account first."
+  },
+  "AccountStatusesCleanupService#call": {
+   "name": "Old posts are auto-deleted",
+   "what": "Every minute, for people who turned on automatic post deletion."
+  },
+  "Scheduler::UserCleanupScheduler#perform": {
+   "name": "Nightly clean-up of deleted posts and stale sign-ups"
+  },
+  "Scheduler::ScheduledStatusesScheduler#publish_scheduled_statuses!": {
+   "name": "Scheduled posts go out",
+   "what": "Every 5 minutes, posts whose time has come are published."
+  },
+  "Scheduler::SuspendedUserCleanupScheduler#process_deletion_requests!": {
+   "name": "Suspended accounts are purged after 30 days"
+  },
+  "Scheduler::SelfDestructScheduler#delete_accounts!": {
+   "name": "The server deletes itself",
+   "what": "Only in self-destruct mode: tells the fediverse every local account is gone."
+  },
+  "SoftwareUpdateCheckService#call": {
+   "name": "Check for Mastodon updates"
+  },
+  "Scheduler::IpCleanupScheduler#perform": {
+   "name": "Old IP addresses are erased"
+  },
+  "Scheduler::PendingAccountsNotificationScheduler#notify_staff_about_pending_accounts!": {
+   "name": "Moderators are reminded of pending sign-ups"
+  },
+  "Scheduler::AutoCloseRegistrationsScheduler#switch_to_approval_mode!": {
+   "name": "Registrations close when no moderator is around"
+  },
+  "Mastodon::CLI::Accounts#modify": {
+   "name": "Operator changes an account (tootctl)"
+  },
+  "Mastodon::CLI::Accounts#create": {
+   "name": "Operator creates an account (tootctl)"
+  },
+  "Mastodon::CLI::Accounts#migrate": {
+   "name": "Operator moves an account (tootctl)"
+  },
+  "Mastodon::CLI::Statuses#remove_statuses": {
+   "name": "Operator prunes old remote posts (tootctl)"
+  },
+  "Mastodon::CLI::Media#remove": {
+   "name": "Operator prunes cached media (tootctl)"
+  },
+  "Form::RelayPreferencesBatch#save": {
+   "name": "Someone opts in or out of relays",
+   "what": "Settings → Privacy → Manage your relays: choose which opt-in relays get your public posts."
+  }
+ },
+ "things": {
+  "Account": {
+   "what": "A profile: anyone who can post, here or on another server. Users are the local ones who log in."
+  },
+  "User": {
+   "what": "The login behind a local account: email, password, settings, role."
+  },
+  "Status": {
+   "what": "A post. Boosts are posts too, pointing at the original."
+  },
+  "Follow": {
+   "what": "One account following another. Locked accounts start with a FollowRequest instead."
+  },
+  "FollowRequest": {
+   "what": "A pending follow, waiting for the other side to accept."
+  },
+  "Notification": {
+   "what": "One entry in someone's notifications: a follow, mention, favourite, boost, poll end and so on."
+  },
+  "NotificationRequest": {
+   "what": "Notifications held back from people you don't follow, waiting for you to accept or dismiss."
+  },
+  "MediaAttachment": {
+   "what": "An image, video or audio file on a post, with its thumbnails and description."
+  },
+  "AccountStat": {
+   "what": "Counters on a profile: posts, followers, following, last post time."
+  },
+  "StatusStat": {
+   "what": "Counters on a post: replies, boosts, favourites."
+  },
+  "AccountConversation": {
+   "what": "A direct-message thread as one person sees it in their inbox."
+  },
+  "Web::PushSubscription": {
+   "what": "A phone or browser that asked for push notifications."
+  },
+  "Admin::ActionLog": {
+   "what": "The audit trail: one row per moderator or admin action."
+  },
+  "UserRole": {
+   "what": "Owner, Admin, Moderator or a custom role, with its permissions."
+  },
+  "Keypair": {
+   "what": "Signing keys an account uses to prove its requests to other servers."
+  },
+  "Fasp::Provider": {
+   "what": "An outside auxiliary service this server shares data with."
+  },
+  "Mention": {
+   "what": "An @-mention of an account inside a post."
+  },
+  "Poll": {
+   "what": "A poll on a post, with its options and vote counts."
+  },
+  "Favourite": {
+   "what": "A like on a post."
+  },
+  "Bookmark": {
+   "what": "A private save of a post."
+  },
+  "Report": {
+   "what": "A complaint about an account, for moderators to resolve."
+  },
+  "Block": {
+   "what": "One account blocking another."
+  },
+  "DomainBlock": {
+   "what": "A server-wide moderation decision about another domain: silence or suspend."
+  },
+  "AccountDeletionRequest": {
+   "what": "A suspended account queued to be purged after 30 days."
+  },
+  "Tag": {
+   "what": "A hashtag."
+  },
+  "FeaturedTag": {
+   "what": "A hashtag pinned to a profile."
+  },
+  "StatusPin": {
+   "what": "A post pinned to its author's profile."
+  },
+  "Tombstone": {
+   "what": "A marker that a remote post was deleted, so a late copy isn't accepted."
+  },
+  "Announcement": {
+   "what": "An admin message shown at the top of everyone's home feed."
+  },
+  "CustomFilter": {
+   "what": "A personal filter that hides or warns about posts matching keywords."
+  },
+  "Collection": {
+   "what": "A curated list of accounts someone recommends."
+  },
+  "Quote": {
+   "what": "One post quoting another, with the quoted author's approval."
+  },
+  "Invite": {
+   "what": "An invite link that lets someone sign up."
+  },
+  "AccountMigration": {
+   "what": "A record that this account moved to another one."
+  },
+  "SeveredRelationship": {
+   "what": "A follow that was cut because a moderator blocked a server, kept so people can see what they lost."
+  },
+  "RelationshipSeveranceEvent": {
+   "what": "The moderation event that cut a batch of follows."
+  },
+  "Relay": {
+   "what": "A hub server this server swaps public posts with, set up by an admin."
+  },
+  "RelayPreference": {
+   "what": "One person's choice to send (or not send) their public posts to an opt-in relay."
+  }
+ },
+ "_deep_note": "Deep sections (branches, before/after, size badges, how sure, input/output) are written by Claude from the source lines cited in each 'at'; the steps they annotate come from the index.",
+ "deep": {
+  "FollowService#call": {
+   "sure": {
+    "level": "high",
+    "text": "Every step comes from calls the indexer could type. Two steps can't really happen on a follow: “Deletes Notification” (a clean-up when the notification's target is gone) and “Creates AccountConversation” (only for direct-message mentions). The indexer doesn't read which notification type is passed, so it can't rule them out.",
+    "at": "app/services/notify_service.rb:238"
+   },
+   "branches": [
+    {
+     "when": "Ana follows Ben, an unlocked account on this server",
+     "then": [
+      [
+       "Follow row created right away",
+       1
+      ],
+      [
+       "Ben gets a “followed you” notification",
+       1
+      ],
+      [
+       "Ben's recent posts are merged into Ana's home feed",
+       1
+      ],
+      [
+       "Nothing is sent to other servers",
+       0
+      ]
+     ],
+     "at": "app/services/follow_service.rb:27"
+    },
+    {
+     "when": "Ben's account is locked (or Ana is limited by a moderator)",
+     "then": [
+      [
+       "Follow request created; no Follow yet",
+       1
+      ],
+      [
+       "Ben gets a “wants to follow you” notification",
+       1
+      ],
+      [
+       "Ana sees nothing from Ben until he accepts",
+       1
+      ]
+     ],
+     "at": "app/services/follow_service.rb:25"
+    },
+    {
+     "when": "Ben is @ben@other.social, on another server",
+     "then": [
+      [
+       "Follow request created here",
+       1
+      ],
+      [
+       "A Follow activity is delivered to other.social",
+       1
+      ],
+      [
+       "Becomes a Follow only when other.social sends Accept",
+       "link:ActivityPub::Activity::Accept#perform"
+      ],
+      [
+       "No notification here",
+       0
+      ]
+     ],
+     "at": "app/services/follow_service.rb:75"
+    },
+    {
+     "when": "Ana already follows Ben",
+     "then": [
+      [
+       "Only boosts, notify and language options change",
+       1
+      ],
+      [
+       "No notification, nothing delivered",
+       0
+      ]
+     ],
+     "at": "app/services/follow_service.rb:15"
+    },
+    {
+     "when": "Ben blocked Ana, Ben moved away, or Ana blocks Ben's server",
+     "then": [
+      [
+       "Refused with an error",
+       0
+      ],
+      [
+       "Nothing is written",
+       0
+      ]
+     ],
+     "at": "app/services/follow_service.rb:45"
+    }
+   ],
+   "records": [
+    {
+     "thing": "Follow",
+     "note": "new row (local, unlocked target)",
+     "rows": [
+      [
+       "account",
+       "—",
+       "Ana"
+      ],
+      [
+       "target_account",
+       "—",
+       "Ben"
+      ],
+      [
+       "show_reblogs",
+       "—",
+       "true"
+      ],
+      [
+       "notify",
+       "—",
+       "false"
+      ],
+      [
+       "languages",
+       "—",
+       "nil (all)"
+      ]
+     ]
+    },
+    {
+     "thing": "AccountStat",
+     "note": "Ana's counters",
+     "rows": [
+      [
+       "following_count",
+       "41",
+       "42"
+      ]
+     ]
+    },
+    {
+     "thing": "AccountStat",
+     "note": "Ben's counters",
+     "rows": [
+      [
+       "followers_count",
+       "1,208",
+       "1,209"
+      ]
+     ]
+    }
+   ],
+   "io": {
+    "title": "Does Ben get an email about it?",
+    "at": "app/services/notify_service.rb:305",
+    "cols": [
+     "Ben has the app open",
+     "Ben's “always email” setting",
+     "Ben's email-on-follow setting"
+    ],
+    "rows": [
+     [
+      [
+       "no",
+       "off",
+       "on"
+      ],
+      "Email in 2 minutes",
+      1
+     ],
+     [
+      [
+       "yes",
+       "off",
+       "on"
+      ],
+      "No email (he saw it live)",
+      0
+     ],
+     [
+      [
+       "yes",
+       "on",
+       "on"
+      ],
+      "Email in 2 minutes",
+      1
+     ],
+     [
+      [
+       "no",
+       "off",
+       "off"
+      ],
+      "No email",
+      0
+     ]
+    ]
+   },
+   "badges": {
+    "Creates Follow": [
+     "1 row"
+    ],
+    "Changes Follow": [
+     "1 row"
+    ],
+    "Creates FollowRequest": [
+     "1 row"
+    ],
+    "Changes FollowRequest": [
+     "1 row"
+    ],
+    "Changes AccountStat": [
+     "2 rows"
+    ],
+    "Queues merge": [
+     "Ben's recent posts",
+     "seconds"
+    ],
+    "Queues local notification": [
+     "1 notification"
+    ],
+    "Other servers in the fediverse": [
+     "1 server",
+     "retries for days"
+    ],
+    "Email": [
+     "1 email",
+     "2 min delay"
+    ],
+    "Push notifications": [
+     "each of Ben's devices"
+    ],
+    "Open browsers and apps": [
+     "Ben's open tabs"
+    ]
+   }
+  },
+  "Admin::Accounts::ModerationActionsController#create": {
+   "focus": "Suspend",
+   "sure": {
+    "level": "medium",
+    "text": "The indexer missed this whole branch until today (the suspend code runs through a template method, which it now follows). This page also folds seven moderator actions into one: steps like “Creates Tombstone” and “Deletes Status” belong to “delete posts”, not to suspend. The branches below split them.",
+    "at": "app/controllers/admin/accounts/moderation_actions_controller.rb:15"
+   },
+   "branches": [
+    {
+     "when": "Suspend @spammer, a local account",
+     "then": [
+      [
+       "Account marked suspended; can't log in, posts hidden",
+       1
+      ],
+      [
+       "Their email is blocked from signing up again",
+       1
+      ],
+      [
+       "Every follower's server is told the account changed",
+       1
+      ],
+      [
+       "Their open sessions are cut off right away",
+       1
+      ],
+      [
+       "Data is purged 30 days later, unless lifted",
+       "link:Scheduler::SuspendedUserCleanupScheduler#process_deletion_requests!"
+      ],
+      [
+       "Email to the user, if “notify” is ticked",
+       1
+      ]
+     ],
+     "at": "app/models/concerns/account/suspensions.rb:36"
+    },
+    {
+     "when": "Suspend @troll@other.social, a remote account",
+     "then": [
+      [
+       "Suspended on this server only",
+       1
+      ],
+      [
+       "Its follows of local people are rejected, which can't be undone",
+       1
+      ],
+      [
+       "No email (they have no login here)",
+       0
+      ],
+      [
+       "Nothing sent to its followers' servers",
+       0
+      ]
+     ],
+     "at": "app/services/suspend_account_service.rb:24"
+    },
+    {
+     "when": "The account is already suspended",
+     "then": [
+      [
+       "Suspend isn't offered",
+       0
+      ]
+     ],
+     "at": "app/models/admin/account_action.rb:31"
+    },
+    {
+     "when": "Warn, freeze, limit or mark sensitive instead",
+     "then": [
+      [
+       "Warning (strike) recorded",
+       1
+      ],
+      [
+       "Account flag changes; nothing deleted",
+       1
+      ],
+      [
+       "No purge scheduled",
+       0
+      ]
+     ],
+     "at": "app/models/admin/account_action.rb:58"
+    },
+    {
+     "when": "Delete posts or mark posts sensitive instead",
+     "then": [
+      [
+       "Selected posts removed (or flagged) and a Delete goes to other servers",
+       1
+      ],
+      [
+       "Account itself unchanged",
+       0
+      ]
+     ],
+     "at": "app/controllers/admin/accounts/moderation_actions_controller.rb:12"
+    }
+   ],
+   "records": [
+    {
+     "thing": "Account",
+     "note": "@spammer",
+     "rows": [
+      [
+       "suspended_at",
+       "—",
+       "Dec 19, 2026"
+      ],
+      [
+       "suspension_origin",
+       "—",
+       "local"
+      ],
+      [
+       "posts others can see",
+       "412",
+       "0 (kept 30 days)"
+      ]
+     ]
+    },
+    {
+     "thing": "AccountDeletionRequest",
+     "note": "new row",
+     "rows": [
+      [
+       "account",
+       "—",
+       "@spammer"
+      ],
+      [
+       "created_at",
+       "—",
+       "Dec 19; purge on Jan 18"
+      ]
+     ]
+    },
+    {
+     "thing": "CanonicalEmailBlock",
+     "note": "new row",
+     "rows": [
+      [
+       "canonical_email_hash",
+       "—",
+       "hash of spammer@mail.com"
+      ]
+     ]
+    },
+    {
+     "thing": "AccountWarning",
+     "note": "new strike",
+     "rows": [
+      [
+       "action",
+       "—",
+       "suspend"
+      ],
+      [
+       "text",
+       "—",
+       "the moderator's note + preset"
+      ],
+      [
+       "status_ids",
+       "—",
+       "the reported posts"
+      ]
+     ]
+    }
+   ],
+   "io": {
+    "title": "Which actions the moderator is offered",
+    "at": "app/models/admin/account_action.rb:23",
+    "cols": [
+     "Account lives",
+     "Current state"
+    ],
+    "rows": [
+     [
+      [
+       "here",
+       "normal"
+      ],
+      "warn, freeze, mark sensitive, limit, suspend",
+      1
+     ],
+     [
+      [
+       "other server",
+       "normal"
+      ],
+      "mark sensitive, limit, suspend",
+      1
+     ],
+     [
+      [
+       "here",
+       "limited"
+      ],
+      "warn, freeze, mark sensitive, suspend",
+      1
+     ],
+     [
+      [
+       "either",
+       "suspended"
+      ],
+      "limit and suspend greyed out",
+      0
+     ]
+    ]
+   },
+   "badges": {
+    "Queues suspension": [
+     "every follower",
+     "minutes to hours"
+    ],
+    "Creates CanonicalEmailBlock": [
+     "1 row"
+    ],
+    "Creates AccountWarning": [
+     "1 row"
+    ],
+    "Creates ActionLog": [
+     "1 row"
+    ],
+    "Other servers in the fediverse": [
+     "every follower's server",
+     "1,000 per batch"
+    ],
+    "Email": [
+     "1 email"
+    ],
+    "File storage": [
+     "all their media",
+     "later"
+    ],
+    "Deletes Status": [
+     "selected posts only"
+    ],
+    "Creates Tombstone": [
+     "per deleted post"
+    ],
+    "now|Open browsers and apps": [
+     "their open sessions",
+     "inside the transaction"
+    ]
+   }
+  }
+ }
+}
