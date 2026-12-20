@@ -61,6 +61,7 @@ h3{font-size:15px;margin:26px 0 10px}
 .chip.create{background:var(--createbg);color:var(--create)}.chip.update{background:var(--updatebg);color:var(--update)}.chip.destroy{background:var(--destroybg);color:var(--destroy)}.chip.world{background:var(--worldbg);color:var(--world)}.chip.job{color:var(--mute)}
 .chip.later{outline:1px dashed var(--mute);outline-offset:-1px}
 a.chip{text-decoration:none}
+.unsure{text-decoration:underline dotted #d4a017;text-decoration-thickness:2px;text-underline-offset:3px}.unsure-note{border-left:3px dotted #d4a017}
 .trust{border:1px solid var(--line);border-radius:12px;margin:10px 0 16px;padding:0 14px}.trust summary{flex-wrap:wrap;gap:2px 10px;font-size:14px;min-height:44px;padding:6px 0}.trust .tl{font-weight:400;color:var(--mute);font-size:13px}.trust i{font-style:normal;font-weight:700}.trust .seen{color:var(--create)}.trust .guess{color:var(--world)}.trust .cant{color:var(--destroy)}.trust .tb{font-size:14px;padding-bottom:10px}.trust .tb p{margin:8px 0 2px}.trust ul{margin:0;padding-left:20px}
 .conf{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 16px}
 .conf button{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:0 12px;min-height:36px;font-size:13px;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
@@ -149,7 +150,8 @@ const objOf = (on) => { const k = on[0], id = on.slice(2); return k === 'h' ? H.
 const linkify = (txt) => esc(txt).replace(/\[\[([htw]):([^|\]]+)(?:\|([^\]]+))?\]\]/g, (m, k, id, lab) => { const key = keyOf(`${k}:${id}`); return key ? `<a href="${key}">${lab || id}</a>` : (lab || id); });
 
 // ---- pieces
-const stepChip = (s) => { const href = s.kind === 'world' ? `#w-${s.ref}` : s.ref && T.get(s.ref) ? tk(T.get(s.ref)) : null; const cls = `chip ${s.kind}${s.lane === 'later' ? ' later' : ''}`; const lab = esc(s.label) + (s.n > 1 ? ` ×${s.n}` : ''); return href ? `<a class="${cls}" href="${href}">${lab}</a>` : `<span class="${cls}">${lab}</span>`; };
+const unsure = (s) => (M.blind || []).find((b) => b.mark && new RegExp(b.when).test(s.label));
+const stepChip = (s) => { const href = s.kind === 'world' ? `#w-${s.ref}` : s.ref && T.get(s.ref) ? tk(T.get(s.ref)) : null; const u = unsure(s), cls = `chip ${s.kind}${s.lane === 'later' ? ' later' : ''}${u ? ' unsure' : ''}`, tt = u ? ` title="${esc(u.t)}"` : ''; const lab = esc(s.label) + (s.n > 1 ? ` ×${s.n}` : ''); return href ? `<a class="${cls}"${tt} href="${href}">${lab}</a>` : `<span class="${cls}"${tt}>${lab}</span>`; };
 const keySteps = (h, n = 4) => h.steps.filter((s) => s.kind !== 'job').slice(0, n);
 function example(h) {
   const x = h.ex;
@@ -159,6 +161,7 @@ function example(h) {
 }
 // seen in code / guessed / can't see
 function confFor(kind, o) {
+  return ''; // Mark (Dec 20): no confidence box; really unsure bits get a yellow dotted underline instead (see unsure())
   const seen = [], guess = [], cant = [];
   if (kind === 'h') {
     seen.push(`${o.steps.length} step${o.steps.length === 1 ? '' : 's'} and ${o.starts.length} way${o.starts.length === 1 ? '' : 's'} in, read from the code (${o.core.methods} methods followed)`);
@@ -256,7 +259,7 @@ function stepList(h, lane, title) {
   for (const c of all) for (const x of c) cnt.set(x, (cnt.get(x) || 0) + 1);
   const odd = (s) => whenOf(s).filter((x) => cnt.get(x) <= h.steps.length / 2);
   return `<h3 style="font-size:14px">${title}</h3><ul class="steps">${st.map((s) => { const w = odd(s); const c = w.find((x) => /fails/.test(x)) ? 'only if something fails' : w.length === 1 && w[0].length < 48 ? `only ${w[0].replace(/^if /, 'if ').replace(/^not: /, 'unless ')}` : w.length ? 'only in some cases' : '';
-    return `<li><details><summary>${stepChip(s).replace(/^<a ([^>]*)href="[^"]*"([^>]*)>(.*)<\/a>$/, '<span $1$2>$3</span>')}${c ? `<span class="when">${c}</span>` : ''}${s.because ? '<span class="q">why?</span>' : ''}</summary><div class="why">${s.because ? `<div class="because">${esc(s.because)}</div>` : ''}${(s.why || []).map((x) => `<div class="hop"><code>${esc(shortM(x.in))}</code> calls <code>${esc(x.call || '')}</code>${x.when?.length ? ` <i>${esc(x.when.map((y) => y.length > 60 ? y.slice(0, 58) + '…' : y).join(', '))}</i>` : ''} ${cite(x.at)}</div>`).join('') || `<div class="small">${cite(s.at)}</div>`}</div></details></li>`; }).join('')}</ul>`;
+    return `<li><details><summary>${stepChip(s).replace(/^<a ([^>]*)href="[^"]*"([^>]*)>(.*)<\/a>$/, '<span $1$2>$3</span>')}${c ? `<span class="when">${c}</span>` : ''}${s.because ? '<span class="q">why?</span>' : ''}</summary><div class="why">${unsure(s) ? `<div class="because unsure-note">${esc(unsure(s).t)}</div>` : ''}${s.because ? `<div class="because">${esc(s.because)}</div>` : ''}${(s.why || []).map((x) => `<div class="hop"><code>${esc(shortM(x.in))}</code> calls <code>${esc(x.call || '')}</code>${x.when?.length ? ` <i>${esc(x.when.map((y) => y.length > 60 ? y.slice(0, 58) + '…' : y).join(', '))}</i>` : ''} ${cite(x.at)}</div>`).join('') || `<div class="small">${cite(s.at)}</div>`}</div></details></li>`; }).join('')}</ul>`;
 }
 // ---- ask a question about the page in front of you (Claude answers from the map's facts only)
 let SAMPLE = null;

@@ -25,7 +25,7 @@ export const meta = {
   pr: 'pr-2246.json',
   // what the map can't see, said on each page whose steps match (regex over step labels)
   blind: [
-    { when: 'notify recipients', t: 'Who gets notified: the notify job picks its target at runtime, so the map stops at queuing it.' },
+    { when: 'notify recipients', mark: true, t: 'Who gets notified: the notify job picks its target at runtime, so the map stops at queuing it.' },
     { when: 'Creates Event', t: 'Live updates to open pages (Turbo Stream broadcasts) aren\'t tracked yet.' },
     { when: '^Deletes', t: 'Attached files are purged by Active Storage later; not shown.' },
   ],
