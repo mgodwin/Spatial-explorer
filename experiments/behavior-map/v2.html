@@ -20,6 +20,7 @@ code{font:13px "IBM Plex Mono",monospace;overflow-wrap:anywhere}
 header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:8px max(14px,calc((100vw - 760px)/2))}
 header .home{font-weight:700;text-decoration:none;font-size:17px;padding:10px 0;min-height:44px;display:flex;align-items:center}
 header .sp{flex:1}
+header .back{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;min-height:36px;padding:0 10px;cursor:pointer}
 header .nav{display:flex;gap:4px}
 header .nav a{font-size:14px;color:var(--mute);text-decoration:none;padding:10px 8px;min-height:44px;display:flex;align-items:center;border-radius:8px}
 header .nav a[aria-current=true]{color:var(--ink);background:var(--panel)}
@@ -35,6 +36,14 @@ h3{font-size:15px;margin:26px 0 10px}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:10px;border:0;background:var(--ink);color:var(--bg);font-weight:600;text-decoration:none;cursor:pointer}
 .btn.pr{background:var(--pr);color:#fff}
 .btn.ghost{background:none;color:var(--ink);border:1px solid var(--line)}
+.swim{margin:8px 0 6px}.swim .sw{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--panel)}.swim svg{display:block;max-width:none}
+.swim .lane{fill:transparent}.swim .lane.alt{fill:light-dark(#efefec,#1a1a1a)}.swim .ln{font:600 11.5px "IBM Plex Sans",sans-serif;fill:var(--mute)}.swim .ch{font:11px "IBM Plex Sans",sans-serif;fill:var(--mute);text-anchor:middle}
+.swim path{fill:none;stroke:light-dark(#9a9a9a,#666);stroke-width:1.2;stroke-linejoin:round}.swim .nd rect{fill:var(--bg);stroke:var(--line);stroke-width:1.2}.swim .nd .t{font:600 12.5px "IBM Plex Sans",sans-serif;fill:var(--ink)}.swim .nd .s{font:11px "IBM Plex Sans",sans-serif;fill:var(--mute)}
+.swim .nd.l0 rect{fill:var(--ink)}.swim .nd.l0 .t{fill:var(--bg)}.swim .nd.l0 .s{fill:light-dark(#cfcfcf,#555)}
+.swim .nd.create rect{fill:var(--createbg);stroke:var(--create)}.swim .nd.update rect{fill:var(--updatebg);stroke:var(--update)}.swim .nd.destroy rect{fill:var(--destroybg);stroke:var(--destroy)}
+.swim .nd.l2 rect{stroke-dasharray:4 3;stroke:var(--mute)}.swim .nd.l3 rect{fill:var(--worldbg);stroke:var(--world)}.swim .nd.on rect{stroke:var(--pr);stroke-width:2.5}
+.swim .nd.unsure .t{text-decoration:underline dotted #d4a017;text-decoration-thickness:2px;text-underline-offset:3px}.swim [data-go]{cursor:pointer}
+aside .swim{flex:1;display:flex;flex-direction:column;margin:0}aside .swim .sw{flex:none}
 .pic{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:6px;margin:8px 0 6px}
 .pic svg{display:block;width:100%;height:auto;max-height:440px}
 .pic g{cursor:pointer}
@@ -129,7 +138,7 @@ aside{display:none}
 </style>
 </head>
 <body>
-<header><a class="home" href="#home" id="appname">…</a><span class="sp"></span><nav class="nav"><a href="#all" id="n-all">Behaviors</a><a href="#records" id="n-rec">Records</a><a href="#walk-0" id="n-walk" hidden>PR walk</a></nav></header>
+<header><button class="back" id="back" hidden aria-label="Back">‹ Back</button><a class="home" href="#home" id="appname">…</a><span class="sp"></span><nav class="nav"><a href="#all" id="n-all">Behaviors</a><a href="#records" id="n-rec">Records</a><a href="#walk-0" id="n-walk" hidden>PR walk</a></nav></header>
 <div class="app"><aside id="map" aria-label="Map of the app"></aside><main id="main"><p class="small">Loading the map…</p></main></div>
 <div class="walkbar" id="walkbar" hidden></div>
 <script>
@@ -213,6 +222,59 @@ function picture() {
   const g = (p, cls, key, name, inside) => `<g class="${cls}${sel === key ? ' sel' : ''}${on && sel !== key && !on.has(key) ? ' dim' : ''}${PR && (p.kind === 't' ? P.t.has(p.o.id) : p.kind === 'w' && P.w.has(p.o.id)) ? ' on' : ''}" data-go="${key}" tabindex="0" role="button" aria-label="${esc(name)}"><circle cx="${p.x}" cy="${p.y}" r="${p.r}"/>${label(name, p.x, p.y, p.r, inside)}</g>`;
   return `<div class="pic"><svg viewBox="-34 -8 468 368" role="img" aria-label="Records and outside systems">${lines}${placed.map((p) => g(p, 'rec', 't:' + p.o.id, p.o.id, true)).join('')}${edge.map((e) => g(e, e.kind === 'w' ? 'sys' : 'sto', e.kind + ':' + e.o.id, e.o.name.replace(/ \(.*\)/, ''), false)).join('')}</svg></div><p class="cap">Records in the middle, sized by how many behaviors write them. Outside systems (amber) and other stores (dashed) around the edge. ${PR ? `Pink outline: touched by #${PR.number}. ` : ''}Tap one to open it.</p>`;
 }
+// ---- one behavior as swimlanes: way in, records, background jobs, outside; left to right in time
+function flowOf(h) {
+  const nodes = new Map(), edges = new Set();
+  const add = (key, o) => { if (!nodes.has(key)) nodes.set(key, { key, ...o, ops: new Set(), n: 0 }); return nodes.get(key); };
+  const st = h.starts[0];
+  const root = add('in', { lane: 0, col: 0, title: st.kind === 'scheduled' || /^every|^daily|^hourly/.test(st.text) ? st.text.split(':')[0] : st.text.replace(/\/:\w+(?=\/)/g, '/…').replace(/(\/…)+/g, '/…'), sub: h.starts.length > 1 ? `and ${h.starts.length - 1} more way${h.starts.length > 2 ? 's' : ''} in` : WHO[st.kind] || '' });
+  const jobName = (id) => short(id.replace(/#perform$/, '')).replace(/Job$/, ' job').replace(/([a-z])([A-Z])/g, '$1 $2');
+  for (const s of h.steps) {
+    // the chain of background jobs this step runs in
+    let parent = root, depth = 0; const hops = s.why || [];
+    hops.forEach((x, i) => { if (x.how === 'later' && hops[i + 1]) { depth++; const j = add(`job:${hops[i + 1].in}`, { lane: 2, col: depth, title: jobName(hops[i + 1].in) }); edges.add(`${parent.key}>${j.key}`); parent = j; } });
+    if (s.kind === 'job') { const u = unsure(s); const j = add(`q:${s.label}`, { lane: 2, col: depth + 1, title: s.label.replace(/^Queues /, '').replace(/^./, (c) => c.toUpperCase()), unsure: u?.t }); edges.add(`${parent.key}>${j.key}`); continue; }
+    if (s.lane === 'later' && depth === 0) depth = 1;
+    if (s.kind === 'world') { const w = W.get(s.ref); const o = add(`w:${s.ref}:${depth}`, { lane: 3, col: depth, title: w?.name?.replace(/ \(.*\)/, '') || s.label, go: 'w:' + s.ref }); o.n += s.n || 1; edges.add(`${parent.key}>${o.key}`); continue; }
+    if (!s.ref || !['create', 'update', 'destroy'].includes(s.kind)) continue;
+    const r = add(`t:${s.ref}:${depth}`, { lane: 1, col: depth, title: short(s.ref), go: T.get(s.ref) ? 't:' + s.ref : null, pr: PR && P.t.has(s.ref) });
+    r.ops.add(s.kind); r.n += s.n || 1; edges.add(`${parent.key}>${r.key}`);
+  }
+  return { nodes: [...nodes.values()], edges: [...edges].map((e) => e.split('>')) };
+}
+const WHO = { http: 'web request', scheduled: 'timer', job: 'job', cli: 'command' };
+function swim(h) {
+  const { nodes, edges } = flowOf(h);
+  const casc = {}; for (const r of h.risk || []) { const m = /^Deletes (\S+), and up to (\d+) more/.exec(r.t); if (m) casc[m[1]] = +m[2]; }
+  const LANES = ['Way in', 'Records', 'Background jobs', 'Outside the app'];
+  const used = LANES.map((_, i) => nodes.some((n) => n.lane === i));
+  const cols = Math.max(...nodes.map((n) => n.col)) + 1, MAXN = 6;
+  // cap each cell; the rest become "+N more"
+  const cells = new Map();
+  for (const n of nodes) { const k = `${n.lane}:${n.col}`; if (!cells.has(k)) cells.set(k, []); cells.get(k).push(n); }
+  const opOrder = { destroy: 0, create: 1, update: 2 };
+  for (const [k, ns] of cells) { ns.sort((a, b) => Math.min(...[...a.ops].map((o) => opOrder[o] ?? 3), 3) - Math.min(...[...b.ops].map((o) => opOrder[o] ?? 3), 3)); if (ns.length > MAXN) { const more = ns.splice(MAXN - 1); ns.push({ key: 'more:' + k, lane: more[0].lane, col: more[0].col, title: `+${more.length} more`, ops: new Set(), more: true }); for (const m of more) m.hidden = true; } }
+  const LW = 100, CW = 172, NW = 146, NH = 38, G = 8, PAD = 14;
+  let y = 6; const laneY = [], laneH = [];
+  LANES.forEach((_, i) => { if (!used[i]) return; const h2 = Math.max(1, ...[...Array(cols).keys()].map((c) => (cells.get(`${i}:${c}`) || []).length)); laneY[i] = y; laneH[i] = h2 * (NH + G) - G + PAD * 2; y += laneH[i]; });
+  const W = LW + cols * CW + 10, H = y + 6;
+  const pos = new Map();
+  for (const [k, ns] of cells) ns.forEach((n, i) => pos.set(n.key, { x: LW + n.col * CW + (CW - NW) / 2, y: laneY[n.lane] + PAD + i * (NH + G) }));
+  const vis = (k) => pos.has(k);
+  const opWord = { create: 'created', update: 'changed', destroy: 'deleted' };
+  // edges run in the gutter left of each column: down/up the gutter, then a short tick into the box
+  const path = ([a, b]) => { const p = pos.get(a), q = pos.get(b); if (!p || !q) return '';
+    const gx = q.x - 9, y2 = q.y + NH / 2;
+    if (Math.abs(p.x - q.x) < 2) { if (a === 'in') return `<path d="M${p.x} ${p.y + NH / 2} H${gx} V${y2} H${q.x}"/>`; const rx = q.x + NW + 7; return `<path d="M${p.x + NW} ${p.y + NH / 2} H${rx} V${y2} H${q.x + NW}"/>`; }
+    const y1 = p.y + NH / 2; return `<path d="M${p.x + NW} ${y1} H${gx} V${y2} H${q.x}"/>`; };
+  const box = (n) => { const p = pos.get(n.key); if (!p) return ''; const op = [...n.ops][0];
+    const sub = n.more ? '' : n.lane === 1 ? [...n.ops].sort((a, b) => opOrder[a] - opOrder[b]).map((o) => opWord[o]).join(', ') + (n.n > 1 ? ` ×${n.n}` : '') + (n.ops.has('destroy') && casc[n.title] ? ` + ${casc[n.title]} more via cascades` : '') : n.sub || (n.lane === 2 ? (n.unsure ? 'not followed further' : 'runs later') : n.lane === 3 ? 'sends' : '');
+    const t = n.title.length > 20 ? n.title.slice(0, 19) + '…' : n.title; const sb = sub.length > 30 ? sub.slice(0, 29) + '…' : sub;
+    return `<g class="nd l${n.lane}${op ? ' ' + op : ''}${n.pr ? ' on' : ''}${n.unsure ? ' unsure' : ''}"${n.go ? ` data-go="${esc(n.go)}" tabindex="0" role="button"` : ''}${n.unsure || n.title !== t ? ` aria-label="${esc(n.unsure || n.title)}"` : ''}><title>${esc(n.unsure || n.title)}</title><rect x="${p.x}" y="${p.y}" width="${NW}" height="${NH}" rx="8"/><text x="${p.x + 10}" y="${p.y + (sub ? 16 : 23)}" class="t">${esc(t)}</text>${sb ? `<text x="${p.x + 10}" y="${p.y + 30}" class="s">${esc(sb)}</text>` : ''}</g>`; };
+  const lanes = LANES.map((l, i) => used[i] ? `<rect class="lane${i % 2 ? ' alt' : ''}" x="0" y="${laneY[i]}" width="${W}" height="${laneH[i]}"/><text class="ln" x="10" y="${laneY[i] + 20}">${l}</text>` : '').join('');
+  const colHead = cols > 1 ? [...Array(cols).keys()].map((c) => `<text class="ch" x="${LW + c * CW + CW / 2}" y="${H - 2}">${c === 0 ? 'right away' : c === 1 ? 'later' : 'later still'}</text>`).join('') : '';
+  return `<div class="swim"><p class="kick">How it flows</p><div class="sw"><svg viewBox="0 0 ${W} ${H + (colHead ? 12 : 0)}" width="${W}" height="${H + (colHead ? 12 : 0)}" role="img" aria-label="${esc(h.name)} as swimlanes">${lanes}${edges.filter(([a, b]) => vis(a) && vis(b)).map(path).join('')}${nodes.map(box).join('')}${colHead}</svg></div></div>`;
+}
 const piecesOf = (hs) => { const on = new Set(); for (const h of hs) { if (!h) continue; for (const m of [...h.things.create, ...h.things.update, ...h.things.destroy]) on.add('t:' + m); for (const w of h.world) on.add('w:' + w); } return on; };
 const goKey = (k) => { const id = k.slice(2); return k[0] === 't' ? (T.get(id) ? tk(T.get(id)) : null) : k[0] === 'w' ? '#w-' + id : '#s-' + id; };
 // the map keeps the same 12 biggest records so it never jumps; smaller ones lit on this page are named under it
@@ -220,6 +282,7 @@ const onMap = () => new Set(D.things.slice().sort((a, b) => b.n - a.n).slice(0, 
 function renderMap(where) {
   const el = $('#map'); if (getComputedStyle(el).display === 'none') return;
   const shown = onMap(), extra = [...(S.hl.on || []), S.hl.sel].filter((k) => k && k[0] === 't' && !shown.has(k.slice(2))).map((k) => T.get(k.slice(2))).filter(Boolean);
+  if (S.flow) { el.innerHTML = swim(S.flow) + `<p class="where">Tap a record to open it. <a href="#home">Whole app map</a></p>`; return; }
   el.innerHTML = picture() + (where ? `<p class="where">${where}</p>` : '') + (extra.length ? `<div class="chips" style="margin:6px 4px 0"><span class="small">Also, too small for the map:</span>${[...new Set(extra)].map((t) => `<a class="chip" href="${tk(t)}">${esc(short(t.id))}</a>`).join('')}</div>` : '');
 }
 const prTag = (h) => { const c = PR && P.h.get(h.id); return c && !PR.notes?.[h.id]?.noise ? `<span class="tag${c.kind === 'reaches' ? ' soft' : ''}">${c.kind === 'new' ? 'new in' : c.kind === 'reaches' ? 'runs code changed in' : 'changed in'} #${PR.number}</span>` : ''; };
@@ -289,6 +352,7 @@ function showH(h) {
     <h2>${esc(h.name)}</h2>
     <p class="lead">${esc((h.what || '').split(/(?<=\.)\s/)[0] || plainWhat(h))}</p>
     ${prLine('h', h)}
+    <div class="inline-pic">${swim(h)}</div>
     ${example(h)}
     ${h.steps.some((s) => s.because && s.kind === 'destroy') ? `<p class="small">${h.steps.filter((s) => s.because && s.kind === 'destroy').map((s) => `<b>${esc(s.label)}?</b> ${esc(s.because)}`).join(' ')}</p>` : ''}
     ${confFor('h', h)}
@@ -386,16 +450,17 @@ function showAll(kind) {
 }
 function route() {
   const k = location.hash.slice(1) || 'home';
+  $('#back').hidden = k === 'home';
   $('#walkbar').hidden = true;
   for (const a of document.querySelectorAll('.nav a')) a.setAttribute('aria-current', String(a.getAttribute('href') === '#' + k || (k.startsWith('walk') && a.id === 'n-walk')));
   let m, where = '';
-  S.hl = { sel: null, on: null };
-  if ((m = /^h-(\d+)$/.exec(k)) && D.happenings[+m[1]]) { const h = D.happenings[+m[1]]; S.hl.on = piecesOf([h]); where = `<b>${esc(h.name)}</b> touches what's left lit.`; showH(h); }
+  S.hl = { sel: null, on: null }; S.flow = null;
+  if ((m = /^h-(\d+)$/.exec(k)) && D.happenings[+m[1]]) { const h = D.happenings[+m[1]]; S.hl.on = piecesOf([h]); S.flow = h; where = `<b>${esc(h.name)}</b> touches what's left lit.`; showH(h); }
   else if ((m = /^t-(\d+)$/.exec(k)) && D.things[+m[1]]) { const t = D.things[+m[1]]; S.hl = { sel: 't:' + t.id, on: piecesOf([...t.by.create, ...t.by.update, ...t.by.destroy].map((id) => H.get(id))) }; where = `Lit: what the behaviors that write <b>${esc(t.id)}</b> also touch.`; showT(t); }
   else if ((m = /^w-([\w-]+)$/.exec(k)) && W.get(m[1])) { const w = W.get(m[1]); S.hl = { sel: 'w:' + w.id, on: piecesOf(w.by.map((id) => H.get(id))) }; showW(w); }
   else if ((m = /^s-([\w-]+)$/.exec(k)) && D.stores?.find((x) => x.id === m[1])) { const st = D.stores.find((x) => x.id === m[1]); S.hl = { sel: 's:' + st.id, on: piecesOf(st.by.map((id) => H.get(id))) }; showS(st); }
   else if ((m = /^walk-(\d+)$/.exec(k)) && PR?.walk?.[+m[1]]) { const st = PR.walk[+m[1]];
-    if (st.on?.[0] === 'h') S.hl.on = piecesOf([objOf(st.on)]); else if (st.on) S.hl = { sel: st.on, on: new Set([st.on]) };
+    if (st.on?.[0] === 'h') { S.hl.on = piecesOf([objOf(st.on)]); S.flow = objOf(st.on); } else if (st.on) S.hl = { sel: st.on, on: new Set([st.on]) };
     else if (st.ripple) S.hl.on = piecesOf(PR.changes.filter((c) => c.kind === 'reaches').map((c) => H.get(c.id)));
     else S.hl.on = new Set([...P.t].map((x) => 't:' + x).concat([...P.w].map((x) => 'w:' + x)));
     where = `#${PR.number}, stop ${+m[1] + 1}: what it touches is lit.`; showWalk(+m[1]); }
@@ -418,7 +483,10 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight' && PR.walk[+w[1] + 1]) location.hash = `walk-${+w[1] + 1}`;
   if (e.key === 'ArrowLeft') location.hash = +w[1] ? `walk-${+w[1] - 1}` : 'home';
 });
-addEventListener('hashchange', route);
+// Back: step back through pages opened here; from the first page opened, go to the front door
+let NAVS = 0;
+addEventListener('hashchange', () => { NAVS++; route(); });
+$('#back').addEventListener('click', () => { if (NAVS > 0) { NAVS -= 2; history.back(); } else location.hash = 'home'; });
 matchMedia('(min-width: 960px)').addEventListener('change', route);
 addEventListener('claude:export', (e) => e.detail.setRows('#main', D.happenings.map((h) => ({ Behavior: h.name, 'What it does': h.what || '', Steps: h.steps.map((s) => s.label).join('; ') }))));
 
