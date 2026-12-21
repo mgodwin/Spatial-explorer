@@ -52,6 +52,7 @@ h3{font-size:15px;margin:26px 0 10px}
 .fchain .fcard{border:1px solid var(--line);border-radius:12px;padding:4px 12px 10px;background:var(--bg)}.fchain .fhead{display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:8px 0 6px;border-bottom:1px solid var(--line);margin-bottom:6px;cursor:pointer}.fchain .fhead small{color:var(--mute);font-size:12px}.fchain .fhead:hover small{text-decoration:underline}
 .farrow{color:var(--mute);font-size:12.5px;padding:6px 0 6px 18px;border-left:2px solid var(--line);margin-left:16px}
 .fs{padding:5px 8px;margin:3px 0;border-radius:7px;font-size:14px;cursor:pointer;border:1px solid transparent}.fs:hover{border-color:var(--line)}.fs.mute{color:var(--mute);cursor:default}.fs .nx{color:var(--mute);font-size:12px}
+.lead{margin:-1px 0 5px 14px;padding-left:8px;border-left:2px solid light-dark(#e6c65a,#6b5a1d);font-size:12.5px}.lead .ll{display:block;color:var(--mute);margin:2px 0}.lc{font:inherit;font-size:12.5px;margin:2px 4px 2px 0;padding:2px 8px;border-radius:999px;border:1px solid light-dark(#e6c65a,#6b5a1d);background:light-dark(#fff8d6,#2e2810);color:inherit;cursor:pointer}.lc[aria-pressed=true]{background:light-dark(#fff1b8,#3d3412);font-weight:600}
 .fs.on,.fd.on>.dq{background:light-dark(#fff1b8,#3d3412);border-color:light-dark(#e6c65a,#6b5a1d)}
 .fd{margin:4px 0}.fd .dq{display:inline-block;font-size:13.5px;font-weight:600;padding:4px 10px;border:1.5px solid var(--ink);border-radius:999px;cursor:pointer;background:var(--bg)}
 .fb{margin:2px 0 2px 14px;padding-left:12px;border-left:2px solid var(--line)}.fl{display:block;font-size:12px;color:var(--mute);padding-top:4px}
@@ -344,18 +345,33 @@ function methodTree(m) {
     if (n.t === 'try') { const norm = []; while (list[i + 1] && list[i + 1].line <= n.end) norm.push(list.splice(i + 1, 1)[0]); if (norm.length) n.br = new Map([['then', norm], ...[...n.br].filter(([b]) => b !== 'then')]); } } };
   absorb(root); return root;
 }
-function flowHtml(list, hit, file) {
+function flowHtml(list, hit, file, leads) {
+  const lead = (n) => { if (!leads?.has(n.line)) return ''; leads.done ??= new Set(); if (leads.done.has(n.line)) return ''; leads.done.add(n.line); return leads.get(n.line); };
   const brName = (b, d) => b === 'then' ? (d.t === 'try' ? 'normally' : 'yes') : b === 'else' ? 'no' : /^rescue/.test(b) ? 'if it fails' : b.replace(/^when /, '');
   return list.map((n) => {
     const at = `${file}:${n.line}`, on = n.line === hit.line && (n.t === 'call' || n.t === 'spawn' ? !hit.last && (!hit.next || n.target === hit.next || n.target?.startsWith(hit.next.split('#')[0] + '#')) : n.t === 'write' ? hit.last || hit.implied : true) ? ' on' : '', go = ` data-at="${esc(JSON.stringify([{ at, label: n.label }]))}" title="Show this line in the code"`;
-    if (n.t === 'write') { const what = n.label.replace(/^[a-z_]+\./, '').split(/[#.]/); const rec = what[0]; return `<div class="fs w ${n.op}${on}"${go}><span class="chip ${n.op}">${{ create: 'creates', update: 'changes', destroy: 'deletes' }[n.op]} ${esc(rec)}</span></div>`; }
-    if (n.t === 'spawn') return `<div class="fs c${on}"${go}>queues <b>${esc(short(n.label.replace(/\.perform_later.*|\.deliver_later.*/, '')))}</b> <span class="nx">runs later</span></div>`;
+    if (n.t === 'write') { const what = n.label.replace(/^[a-z_]+\./, '').split(/[#.]/); const rec = what[0]; return `<div class="fs w ${n.op}${on}"${go}><span class="chip ${n.op}">${{ create: 'creates', update: 'changes', destroy: 'deletes' }[n.op]} ${esc(rec)}</span></div>${lead(n)}`; }
+    if (n.t === 'spawn') return `<div class="fs c${on}"${go}>queues <b>${esc(short(n.label.replace(/\.perform_later.*|\.deliver_later.*/, '')))}</b> <span class="nx">runs later</span></div>${lead(n)}`;
     if (n.t === 'throw') return `<div class="fs mute">stops with an error (${esc(n.label)})</div>`;
-    if (n.t === 'call') return `<div class="fs c${on}"${go}>calls <b>${esc(n.label)}</b>${on && n.target ? ' <span class="nx">↓ below</span>' : ''}</div>`;
-    if (n.t === 'box') return `<div class="fbox"><span class="fl">all or nothing (one transaction)</span>${flowHtml(n.kids, hit, file)}</div>`;
+    if (n.t === 'call') return `<div class="fs c${on}"${go}>calls <b>${esc(n.label)}</b>${on && n.target ? ' <span class="nx">↓ below</span>' : ''}</div>${lead(n)}`;
+    if (n.t === 'box') return `<div class="fbox"><span class="fl">all or nothing (one transaction)</span>${flowHtml(n.kids, hit, file, leads)}</div>`;
     const ord = (b) => b === 'then' ? 0 : b === 'else' ? 1 : 2; const brs = [...n.br].filter(([, l]) => l.length).sort((a, b) => ord(a[0]) - ord(b[0]));
-    return `<div class="fd${on}"><div class="dq"${go}>${n.t === 'try' ? 'try' : esc(n.label.replace(/^(if|unless|case|when) /, (x) => x))}</div>${brs.map(([b, l]) => `<div class="fb"><span class="fl">${esc(brName(b, n))}</span>${flowHtml(l, hit, file)}</div>`).join('')}${n.t === 'if' && !n.br.has('else') ? '<div class="fb"><span class="fl">no</span><div class="fs mute">nothing</div></div>' : ''}</div>`;
+    return `<div class="fd${on}"><div class="dq"${go}>${n.t === 'try' ? 'try' : esc(n.label.replace(/^(if|unless|case|when) /, (x) => x))}</div>${lead(n)}${brs.map(([b, l]) => `<div class="fb"><span class="fl">${esc(brName(b, n))}</span>${flowHtml(l, hit, file, leads)}</div>`).join('')}${n.t === 'if' && !n.br.has('else') ? '<div class="fb"><span class="fl">no</span><div class="fs mute">nothing</div></div>' : ''}</div>`;
   }).join('');
+}
+// for the way in: under each line of the core method, what it ends up doing (from every step's call path)
+function leadsOf(h) {
+  const by = new Map(), file = h.core.at.split(':')[0];
+  (h.steps || []).forEach((st, i) => { const w = (st.why || [])[0]; if (!w || w.in !== h.core.id) return;
+    if (st.why.length === 1 && !w.how) return; // the line is itself the write
+    const line = +w.at.split(':')[1]; const kind = st.why.some((x) => x.how === 'later') ? 'later' : w.how === 'implied' ? 'after' : 'now';
+    if (!by.has(line)) by.set(line, []); by.get(line).push({ st, i, kind }); });
+  const html = new Map();
+  for (const [line, list] of by) {
+    const grp = (k, t) => { const l = list.filter((x) => x.kind === k); return l.length ? `<div class="lead"><span class="ll">${t}</span>${l.map((x) => `<button class="lc" data-lead="${x.i}">${esc(x.st.label)}</button>`).join('')}</div>` : ''; };
+    html.set(line, grp('now', 'leads to') + grp('after', 'saving this also runs callbacks that') + grp('later', 'and later, in background jobs'));
+  }
+  return { html, count: (h.steps || []).length, placed: [...by.values()].reduce((a, l) => a + l.length, 0), file };
 }
 function flowChain(st) {
   const hops = (st.why || []).filter((x) => D.methods?.[x.in]);
@@ -367,8 +383,11 @@ function openSide(h, n) {
   const pane = $('#code'); pane.hidden = false; pane.dataset.tab = 'flow'; document.body.classList.add('coding');
   $('#code .stitle').textContent = n.title;
   const st = n.steps[0];
-  const chain = n.lane === 0 ? (D.methods?.[h.core.id] ? flowChain({ why: [{ in: h.core.id, at: h.core.at }], label: '' }) : '') : st ? flowChain(st) : '';
-  $('#code .flowview').innerHTML = drillOf(h, n).replace(/<button class="x"[^>]*>×<\/button>/, '').replace(/<div class="hoplist">[\s\S]*$/, '</div>') + (chain ? `<p class="kick" style="margin:16px 0 6px">How the code gets there</p><div class="fchain">${chain}</div><p class="small">Built from the code's structure. Tap a step or a heading to see the real lines.</p>` : '');
+  let chain = '';
+  if (n.lane === 0 && D.methods?.[h.core.id]) { const m = D.methods[h.core.id], L = leadsOf(h);
+    chain = `<div class="fcard"><div class="fhead" data-at="${esc(JSON.stringify([{ at: h.core.at, label: shortM(h.core.id) }]))}"><b>${esc(h.core.id.split('::').pop())}</b><small>${esc(m.file.split('/').pop())}:${m.loc[0]} · code</small></div>${flowHtml(methodTree(m), { line: -1 }, m.file, L.html) || '<div class="fs mute">nothing the map tracks</div>'}</div><div class="leadchain"></div>`;
+  } else if (st) chain = flowChain(st);
+  $('#code .flowview').innerHTML = drillOf(h, n).replace(/<button class="x"[^>]*>×<\/button>/, '').replace(/<div class="hoplist">[\s\S]*$/, '</div>') + (chain ? `<p class="kick" style="margin:16px 0 6px">How the code gets there</p><div class="fchain">${chain}</div><p class="small">Built from the code's structure. Tap a step or a heading to see the real lines${n.lane === 0 ? ', or a yellow result to see the path to it' : ''}.</p>` : '');
   setTabs(); $('#code .flowview').scrollTop = 0;
 }
 function setTabs() { const t = $('#code').dataset.tab; for (const b of document.querySelectorAll('#code [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === t)); }
@@ -605,6 +624,7 @@ function route() {
 
 document.addEventListener('click', (e) => {
   const cb = e.target.closest('[data-code]'); if (cb) { const inPane = cb.closest('#code'); openCode(inPane ? S.code.hops : S.codeHops, +cb.dataset.code); return; }
+  const ld = e.target.closest('[data-lead]'); if (ld && S.code) { const st = S.code.h.steps[+ld.dataset.lead]; for (const b of document.querySelectorAll('#code [data-lead]')) b.setAttribute('aria-pressed', String(b === ld)); const box = $('#code .leadchain'); box.innerHTML = `<p class="kick" style="margin:14px 0 6px">How it gets to: ${esc(st.label)}</p><div class="fchain">${flowChain(st)}</div>`; box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
   const at = e.target.closest('[data-at]'); if (at) { e.preventDefault(); openCode(JSON.parse(at.dataset.at), +(at.dataset.i || 0)); return; }
   if (e.target.closest('[data-closecode]')) { closeCode(); return; }
   const tb = e.target.closest('#code [data-tab]'); if (tb) { if (tb.dataset.tab === 'code') { if (S.code?.hops?.length) openCode(S.code.hops, S.code.i || 0); } else if (S.code?.n) openSide(S.code.h, S.code.n); return; }
