@@ -1,0 +1,731 @@
+{
+ "_note": "Claude-written names and descriptions for Fizzy (basecamp/fizzy at eceb6c9b4), after reading routes, models and the README.",
+ "happenings": {
+  "Account::Cancellable#cancel": {
+   "name": "The owner deletes the account",
+   "what": "The owner presses Delete account in settings. Nobody can get in from then on, an email goes out, and 30 days later a timer deletes everything."
+  },
+  "Account::EntropiesController#update": {
+   "name": "Set how soon idle cards are put aside (account)",
+   "what": "The default for every board: after this many days without activity, a card moves to Not now on its own."
+  },
+  "Account::ExportsController#create": {
+   "name": "Export the whole account",
+   "what": "Starts a zip of everything in the account; it's emailed when ready."
+  },
+  "Account::JoinCodesController#update": {
+   "name": "Change the invite link's limit",
+   "what": "How many people can still join with the account's invite link."
+  },
+  "Account::JoinCode#reset": {
+   "name": "Reset the invite link",
+   "what": "Makes a new invite code, so the old link stops working."
+  },
+  "Account::SettingsController#update": {
+   "name": "Rename the account",
+   "what": "An owner changes the account's name in settings."
+  },
+  "Boards::ColumnsController#create": {
+   "name": "Add a column to a board",
+   "what": "Someone adds a new column to a board, such as \"In review\", so cards can move through it."
+  },
+  "Boards::ColumnsController#update": {
+   "name": "Rename or recolor a column",
+   "what": "Someone changes a column's name or color."
+  },
+  "Boards::ColumnsController#destroy": {
+   "name": "Delete a column",
+   "what": "Its cards go back to the board's stream."
+  },
+  "Boards::EntropiesController#update": {
+   "name": "Set how soon idle cards are put aside (board)",
+   "what": "Overrides the account default for one board."
+  },
+  "Boards::InvolvementsController#update": {
+   "name": "Choose how closely to follow a board",
+   "what": "Watching, or only notified when mentioned or assigned."
+  },
+  "Board::Publishable#publish": {
+   "name": "Share a board publicly",
+   "what": "Makes a public read-only link to the board."
+  },
+  "Board::Publishable#unpublish": {
+   "name": "Stop sharing a board",
+   "what": "Someone turns off a board's public link, so people outside the account can no longer view it."
+  },
+  "BoardsController#create": {
+   "name": "Create a board",
+   "what": "The creator gets access; others are added by access."
+  },
+  "BoardsController#update": {
+   "name": "Change a board's settings",
+   "what": "Name, who has access, idle period."
+  },
+  "BoardsController#destroy": {
+   "name": "Delete a board",
+   "what": "Deletes the board and, through cascades, its cards, comments and events."
+  },
+  "Card::Assignable#toggle_assignment": {
+   "name": "Assign someone to a card",
+   "what": "Assigning also makes them watch the card, and records an event that notifies them and goes to webhooks."
+  },
+  "Card#move_to": {
+   "name": "Move a card to another board",
+   "what": "Someone moves a card to a different board. Its history moves with it, watchers are told, and webhooks fire."
+  },
+  "Card::Closeable#close": {
+   "name": "Close a card (done)",
+   "what": "Marks it done, records who closed it, and records an event."
+  },
+  "Card::Closeable#reopen": {
+   "name": "Reopen a closed card",
+   "what": "Someone reopens a closed card, putting it back on its board. Watchers are told and webhooks fire."
+  },
+  "Cards::Comments::ReactionsController#create": {
+   "name": "React to a comment",
+   "what": "Someone adds an emoji reaction to a comment. It counts as activity on the card."
+  },
+  "Cards::Comments::ReactionsController#destroy": {
+   "name": "Remove a reaction",
+   "what": "Someone takes back their emoji reaction on a comment."
+  },
+  "Cards::CommentsController#create": {
+   "name": "Comment on a card",
+   "what": "Comments can @mention people, which notifies them; the commenter starts watching the card."
+  },
+  "Cards::CommentsController#update": {
+   "name": "Edit a comment",
+   "what": "The author edits a comment they left on a card."
+  },
+  "Cards::CommentsController#destroy": {
+   "name": "Delete a comment",
+   "what": "The author deletes a comment from a card."
+  },
+  "Card::Golden#gild": {
+   "name": "Mark a card golden",
+   "what": "A golden card sorts to the top of its column."
+  },
+  "Card::Golden#ungild": {
+   "name": "Unmark a golden card",
+   "what": "Someone takes the golden (pinned to the top) mark off a card."
+  },
+  "Card::Postponable#postpone": {
+   "name": "Put a card aside (Not now)",
+   "what": "Takes it off the board without closing it."
+  },
+  "Card::Pinnable#pin_by": {
+   "name": "Pin a card",
+   "what": "Pins are personal: a quick list of cards in the header."
+  },
+  "Cards::PublishesController#create": {
+   "name": "Publish a draft card",
+   "what": "A card starts as a draft; publishing gives it a number and puts it on the board."
+  },
+  "Cards::ReadingsController#create": {
+   "name": "Open a card (marks it read)",
+   "what": "Opening a card marks its notifications as read for that person and records that they visited the board."
+  },
+  "Access#accessed": {
+   "name": "Mark a card unread",
+   "what": "Someone marks a card unread again, so its notifications come back."
+  },
+  "Cards::StepsController#create": {
+   "name": "Add a step to a card",
+   "what": "Steps are a checklist inside a card."
+  },
+  "Cards::StepsController#update": {
+   "name": "Tick or edit a step",
+   "what": "Someone ticks off a step on a card's checklist, or rewords it."
+  },
+  "Cards::StepsController#destroy": {
+   "name": "Delete a step",
+   "what": "Someone removes a step from a card's checklist."
+  },
+  "Card::Taggable#toggle_tag_with": {
+   "name": "Tag a card",
+   "what": "Someone tags a card, or removes the tag if it's already there. A new tag name creates the tag."
+  },
+  "Card::Triageable#triage_into": {
+   "name": "Move a card to a column",
+   "what": "Dragging a card into a column, or back to the Maybe? stream."
+  },
+  "Card::Watchable#watch_by": {
+   "name": "Watch a card",
+   "what": "Someone starts watching a card, so they get notified when it changes."
+  },
+  "CardsController#create": {
+   "name": "Create a card",
+   "what": "A new card on a board. Recording its event fans out to notifications, the activity feed and webhooks."
+  },
+  "CardsController#update": {
+   "name": "Edit a card",
+   "what": "Title, description, image. Changes are recorded as events."
+  },
+  "CardsController#destroy": {
+   "name": "Delete a card",
+   "what": "Someone deletes a card for good, along with its comments."
+  },
+  "Column::Positioned#move_left": {
+   "name": "Move a column left",
+   "what": "Someone moves a column one place to the left on its board."
+  },
+  "Column::Positioned#move_right": {
+   "name": "Move a column right",
+   "what": "Someone moves a column one place to the right on its board."
+  },
+  "FiltersController#destroy": {
+   "name": "Delete a saved filter",
+   "what": "Someone deletes one of their saved filters."
+  },
+  "JoinCodesController#create": {
+   "name": "Join an account with an invite link",
+   "what": "Creates the person, gives them access, and emails a sign-in link."
+  },
+  "JoinCodesController#set_identity": {
+   "name": "Invite link: remember who is joining",
+   "what": "A newcomer opens an invite link and types their email. Fizzy remembers who they are before they join."
+  },
+  "My::TimezonesController#update": {
+   "name": "Set my time zone",
+   "what": "Someone sets their time zone, so dates and digests use their local time."
+  },
+  "Notification#unread": {
+   "name": "Mark notifications read or unread",
+   "what": "Someone marks several notifications read, or unread, at once."
+  },
+  "Notification#read": {
+   "name": "Read a notification",
+   "what": "Someone marks one notification as read."
+  },
+  "NotificationsController#index": {
+   "name": "Open the notifications tray",
+   "what": "Someone opens the notifications tray to see what changed on cards they follow."
+  },
+  "User::Searcher#remember_search": {
+   "name": "Search (remembers the query)",
+   "what": "Someone searches cards and comments. The query is saved to their recent searches."
+  },
+  "Sessions::MagicLinksController#create": {
+   "name": "Sign in with an emailed code",
+   "what": "Someone types the code from their sign-in email. The code is used up and they're signed in."
+  },
+  "Authentication#start_new_session_for": {
+   "name": "Move a sign-in to another device",
+   "what": "Someone scans a code to carry their sign-in over to another device, such as their phone."
+  },
+  "Signup#create_identity": {
+   "name": "Start signing up or signing in",
+   "what": "Fizzy has no passwords: it emails a magic link."
+  },
+  "Authentication#terminate_session": {
+   "name": "Sign out",
+   "what": "Someone signs out on this device."
+  },
+  "Signup#complete": {
+   "name": "Finish signing up (new account)",
+   "what": "Creates the account, its owner, and a starter board with sample cards."
+  },
+  "Users::EmailAddresses::ConfirmationsController#create": {
+   "name": "Confirm a new email address",
+   "what": "Someone clicks the link sent to their new email address, and their sign-in email switches to it."
+  },
+  "User::EmailAddressChangeable#send_email_address_change_confirmation": {
+   "name": "Change my email address",
+   "what": "Emails a confirmation link to the new address."
+  },
+  "Users::JoinsController#create": {
+   "name": "Finish joining (set my name)",
+   "what": "A newcomer finishes joining an account by entering their name."
+  },
+  "Users::RolesController#update": {
+   "name": "Make someone an admin",
+   "what": "An admin makes someone an admin, or takes that away."
+  },
+  "User#verify": {
+   "name": "Verify a new person",
+   "what": "A person who just joined is marked as verified, so they count as a full member."
+  },
+  "UsersController#update": {
+   "name": "Edit my profile",
+   "what": "Someone edits a person's profile, such as their name or avatar."
+  },
+  "User#deactivate": {
+   "name": "Remove a person from the account",
+   "what": "They lose access to everything; their notifications and watches are cleaned up later."
+  },
+  "Webhook#activate": {
+   "name": "Turn a webhook back on",
+   "what": "Webhooks switch off after repeated failures."
+  },
+  "WebhooksController#create": {
+   "name": "Add a webhook to a board",
+   "what": "Someone adds a webhook to a board, so another app gets told whenever cards on it change."
+  },
+  "WebhooksController#update": {
+   "name": "Edit a webhook",
+   "what": "Someone edits a board's webhook, such as its address or which events it sends."
+  },
+  "WebhooksController#destroy": {
+   "name": "Delete a webhook",
+   "what": "Someone deletes a board's webhook, so that app stops getting updates."
+  },
+  "Account::Incineratable#incinerate": {
+   "name": "Delete accounts cancelled 30+ days ago",
+   "what": "Every 8 hours. Deletes each such account and, through cascades, everything in it."
+  },
+  "DeleteUnusedTagsJob#perform": {
+   "name": "Delete tags nobody uses",
+   "what": "Every night a timer deletes tags that no card uses anymore."
+  },
+  "Account::Export.cleanup": {
+   "name": "Delete old exports",
+   "what": "Every hour a timer deletes account exports finished more than 24 hours ago."
+  },
+  "MagicLink.cleanup": {
+   "name": "Delete expired sign-in links",
+   "what": "Every 4 hours a timer deletes sign-in codes that have expired."
+  },
+  "Notification::Bundle.deliver_all_later": {
+   "name": "Email notification digests",
+   "what": "Every 30 minutes, people who chose bundled email get one email with what they missed."
+  },
+  "Webhook::Delivery.cleanup": {
+   "name": "Delete old webhook delivery logs",
+   "what": "Every 4 hours a timer deletes webhook delivery logs older than 7 days."
+  },
+  "Card::Entropic.auto_postpone_all_due": {
+   "name": "Put idle cards aside",
+   "what": "Every hour: cards with no activity for the board's idle period move to Not now."
+  },
+  "Card::Triageable#send_back_to_triage": {
+   "name": "Send a card back to Maybe?",
+   "what": "Someone sends a card out of its column back to the Maybe? stream, to be sorted again."
+  },
+  "Card::Watchable#unwatch_by": {
+   "name": "Stop watching a card",
+   "what": "Someone stops watching a card and stops getting its notifications."
+  }
+ },
+ "things": {
+  "Card": {
+   "what": "A piece of work on a board: title, description, steps. Lives in a column, the Maybe? stream, Not now, or closed."
+  },
+  "Board": {
+   "what": "A kanban board in an account. Has columns, cards and people with access."
+  },
+  "Event": {
+   "what": "One thing that happened to a card or comment (created, closed, assigned…). Drives the activity feed, notifications and webhooks."
+  },
+  "Account": {
+   "what": "A team's whole Fizzy. Everything else belongs to one."
+  },
+  "User": {
+   "what": "A person in an account, with a role (owner, admin, member)."
+  },
+  "Identity": {
+   "what": "An email address that can sign in; one identity can be a user in several accounts."
+  },
+  "Account::Cancellation": {
+   "what": "Marks an account as deleted by its owner. While it exists nobody can use the account; 30 days later the account is incinerated."
+  },
+  "Column": {
+   "what": "A stage on a board (e.g. Doing). Cards move between them."
+  },
+  "Comment": {
+   "what": "A comment on a card. Can mention people."
+  },
+  "Access": {
+   "what": "A person's access to a board, and when they last saw it."
+  },
+  "Webhook": {
+   "what": "A URL a board posts its events to."
+  },
+  "Webhook::Delivery": {
+   "what": "One attempt to post an event to a webhook, with the response."
+  },
+  "Notification": {
+   "what": "Something a person should see: they were assigned, mentioned, or a watched card changed."
+  },
+  "Closure": {
+   "what": "Marks a card done, and who closed it."
+  },
+  "Card::NotNow": {
+   "what": "Marks a card as put aside."
+  },
+  "Card::Goldness": {
+   "what": "Marks a card golden (top of its column)."
+  },
+  "Card::ActivitySpike": {
+   "what": "A burst of activity on a card, which keeps it from being put aside as idle."
+  },
+  "Storage::Entry": {
+   "what": "A change in how much file storage an account uses; totals are recomputed from these."
+  },
+  "Account::JoinCode": {
+   "what": "The account's invite link and how many more people can use it."
+  },
+  "MagicLink": {
+   "what": "A one-time sign-in code that was emailed."
+  },
+  "Session": {
+   "what": "A signed-in browser."
+  },
+  "Step": {
+   "what": "One checklist item inside a card."
+  },
+  "Entropy": {
+   "what": "How many idle days before cards are put aside, for an account or a board."
+  }
+ },
+ "examples": {
+  "CardsController#create": {
+   "story": "Ana presses + on the Website board.",
+   "rows": [
+    [
+     "Card",
+     "new",
+     "draft #0, “Untitled”, only Ana sees it"
+    ]
+   ],
+   "then": [
+    "Ana types a title and presses Create (that's Publish a draft card)"
+   ],
+   "branches": [
+    [
+     1,
+     "From the app's JSON API: the card is created already published"
+    ],
+    [
+     0,
+     "From the web page: only a draft, nothing else happens yet"
+    ]
+   ]
+  },
+  "Cards::PublishesController#create": {
+   "story": "Ana publishes her draft “Fix the login page”.",
+   "rows": [
+    [
+     "Card",
+     "changed",
+     "draft → published, gets number #42"
+    ],
+    [
+     "Event",
+     "new",
+     "card_published on #42"
+    ],
+    [
+     "Comment",
+     "new",
+     "system comment: “Ana added this card”"
+    ]
+   ],
+   "then": [
+    "Everyone watching the board is notified",
+    "The board's webhooks get card_published"
+   ]
+  },
+  "Card::Triageable#triage_into": {
+   "story": "Ben drags #42 from Maybe? into Doing.",
+   "rows": [
+    [
+     "Card",
+     "changed",
+     "column: none → Doing"
+    ],
+    [
+     "Card::NotNow",
+     "deleted",
+     "if it had been put aside"
+    ],
+    [
+     "Event",
+     "new",
+     "card_triaged, column “Doing”"
+    ]
+   ],
+   "then": [
+    "Watchers are notified",
+    "Webhooks get card_triaged"
+   ],
+   "branches": [
+    [
+     1,
+     "Column is on the same board → moves"
+    ],
+    [
+     0,
+     "Column from another board → refused"
+    ]
+   ]
+  },
+  "Card::Closeable#close": {
+   "story": "Ben closes #42 when the fix ships.",
+   "rows": [
+    [
+     "Closure",
+     "new",
+     "#42 closed by Ben"
+    ],
+    [
+     "Event",
+     "new",
+     "card_closed on #42"
+    ]
+   ],
+   "then": [
+    "Ana (watching) gets a notification",
+    "Webhooks get card_closed"
+   ],
+   "branches": [
+    [
+     1,
+     "Open card → closed"
+    ],
+    [
+     0,
+     "Already closed → nothing happens"
+    ]
+   ]
+  },
+  "Cards::CommentsController#create": {
+   "story": "Ana comments “@Ben can you check Safari?” on #42.",
+   "rows": [
+    [
+     "Comment",
+     "new",
+     "on #42 by Ana"
+    ],
+    [
+     "Watch",
+     "new",
+     "Ana now watches #42"
+    ],
+    [
+     "Event",
+     "new",
+     "comment_created"
+    ]
+   ],
+   "then": [
+    "Later: a Mention for Ben, and a notification",
+    "Webhooks get comment_created"
+   ]
+  },
+  "Signup#complete": {
+   "story": "Cara signs up as “Acme”.",
+   "rows": [
+    [
+     "Account",
+     "new",
+     "Acme"
+    ],
+    [
+     "User",
+     "new",
+     "Cara, owner"
+    ],
+    [
+     "Board",
+     "new",
+     "a starter board with sample cards"
+    ]
+   ],
+   "then": [
+    "If any step fails, the half-made account is deleted again"
+   ]
+  },
+  "Account::Cancellable#cancel": {
+   "story": "Cara (owner of Acme) presses Delete my account.",
+   "rows": [
+    [
+     "Account::Cancellation",
+     "new",
+     "Acme, by Cara, 20 Dec"
+    ],
+    [
+     "Account",
+     "locked",
+     "nobody can open it from now on"
+    ]
+   ],
+   "then": [
+    "Cara gets an email: deleted in 30 days",
+    "On hosted Fizzy, billing is paused"
+   ],
+   "branches": [
+    [
+     1,
+     "Owner, sign-ups open → cancelled"
+    ],
+    [
+     0,
+     "Admin who isn't owner → refused"
+    ],
+    [
+     0,
+     "Self-hosted with sign-ups closed → no button"
+    ]
+   ]
+  },
+  "Account::Incineratable#incinerate": {
+   "story": "19 Jan: the timer finds Acme, cancelled on 20 Dec.",
+   "rows": [
+    [
+     "Account",
+     "deleted",
+     "Acme"
+    ],
+    [
+     "Board, Card, Comment, Event, User…",
+     "deleted",
+     "everything in Acme, by cascade"
+    ]
+   ],
+   "then": [
+    "Files are purged from storage later",
+    "There is no copy to restore from in the app"
+   ],
+   "branches": [
+    [
+     1,
+     "Cancelled 30+ days ago → deleted"
+    ],
+    [
+     0,
+     "Cancelled 29 days ago → waits for a later run"
+    ]
+   ]
+  }
+ },
+ "thingExamples": {
+  "Card": {
+   "rows": [
+    [
+     "number",
+     "42"
+    ],
+    [
+     "title",
+     "Fix the login page"
+    ],
+    [
+     "board",
+     "Website"
+    ],
+    [
+     "column",
+     "Doing"
+    ],
+    [
+     "status",
+     "published"
+    ]
+   ]
+  },
+  "Event": {
+   "rows": [
+    [
+     "action",
+     "card_closed"
+    ],
+    [
+     "eventable",
+     "Card #42"
+    ],
+    [
+     "creator",
+     "Ben"
+    ],
+    [
+     "board",
+     "Website"
+    ]
+   ]
+  },
+  "Account::Cancellation": {
+   "rows": [
+    [
+     "account",
+     "Acme"
+    ],
+    [
+     "initiated_by",
+     "Cara"
+    ],
+    [
+     "created_at",
+     "20 Dec (deleted after 19 Jan)"
+    ]
+   ]
+  },
+  "Account": {
+   "rows": [
+    [
+     "name",
+     "Acme"
+    ],
+    [
+     "cancelled?",
+     "yes, since 20 Dec"
+    ]
+   ]
+  }
+ },
+ "stepWhy": {
+  "Signup#complete|Deletes Account": "Clean-up, not the goal. If anything goes wrong partway through signing up, the half-made account is deleted again so no broken account is left behind.",
+  "Card::Closeable#close|Deletes NotNow": "A card that was put aside (Not now) loses that mark when it's closed, so it doesn't show in two places.",
+  "Card::Postponable#postpone|Deletes ActivitySpike": "Putting a card aside clears its \"busy lately\" flag, so a parked card doesn't look hot.",
+  "Card::Triageable#triage_into|Deletes ActivitySpike": "Moving a card into a column resumes it: any \"busy lately\" flag from before is cleared.",
+  "Card::Triageable#triage_into|Deletes NotNow": "If the card had been put aside (Not now), moving it into a column brings it back, so that mark is removed.",
+  "Card::Triageable#send_back_to_triage|Deletes ActivitySpike": "Sending a card back to Maybe? resumes it, which clears its \"busy lately\" flag.",
+  "Card::Triageable#send_back_to_triage|Deletes NotNow": "If the card had been put aside, sending it back to Maybe? brings it back, so the Not now mark is removed.",
+  "Sessions::MagicLinksController#create|Deletes MagicLink": "Each emailed code works once: using it deletes it.",
+  "JoinCodesController#create|Deletes Session": "If someone else is signed in on this browser, joining signs them out first.",
+  "Users::EmailAddresses::ConfirmationsController#create|Deletes Session": "After the email address changes, this browser's sign-in is ended, so the person signs in again with the new address."
+ },
+ "worldDetail": {
+  "webhooks": {
+   "rows": [
+    [
+     "Who gets it",
+     "Every active webhook on the card's board that subscribed to this event's action. Webhooks belong to a board, not the account."
+    ],
+    [
+     "Which events",
+     "Only 11 actions can be sent: card_assigned, card_closed, card_postponed, card_auto_postponed, card_board_changed, card_published, card_reopened, card_sent_back_to_triage, card_triaged, card_unassigned, comment_created. Any other event (a title edit, for example) goes to nobody."
+    ],
+    [
+     "What's sent",
+     "A POST with the event as JSON: id, action, created_at, the card or comment, the board and who did it. Slack, Campfire and Basecamp addresses get a chat message instead."
+    ],
+    [
+     "Headers",
+     "X-Webhook-Signature (HMAC-SHA256 of the body, with the webhook's secret) and X-Webhook-Timestamp."
+    ],
+    [
+     "If it fails",
+     "7-second timeout, 100 KB response cap, private addresses refused. Each try is saved as a Delivery (kept 7 days), and a tracker counts failures for the webhook."
+    ],
+    [
+     "Since #2246",
+     "Nothing is sent for a cancelled account."
+    ]
+   ],
+   "at": [
+    "app/models/webhook.rb:9",
+    "app/views/webhooks/event.json.jbuilder:1",
+    "app/models/webhook/delivery.rb:113",
+    "app/models/webhook/triggerable.rb:9"
+   ]
+  },
+  "email": {
+   "rows": [
+    [
+     "How",
+     "Sent by a mailer from a background job (deliver_later), so a slow mail server never holds up the page."
+    ]
+   ]
+  }
+ }
+}

@@ -765,4 +765,70 @@ Mark: "maybe you shouldn't actually see the code… but files are kind of the pr
 
 **PR as an overlay, not a tab (Dec 19, Mark).** "Happenings" is now **Behaviors** (and Things → Records). The Changes tab is gone. A PR picker in the header overlays one PR on the whole map in a single PR color (magenta). Tabs show how many items it changes. Each list pulls changed items to the top, marked new or changed. Each changed page gets a box with what changed there, plus that page's scenario cards and migrations; added steps are outlined and removed ones struck through. The opening wall of text is replaced by a three-line strip and a "Start with the riskiest part" button. Changes marked as noise don't mark records or systems. Records count as changed when the PR touches their model file (`changedThings` in prdiff).
 
+## Behavior map on an unseen repo: Umami (Dec 19)
+
+Umami (Next.js App Router + React + Prisma, 1,416 TS files, sha 71b7be5) was never indexed before. Out of the box the TypeScript
+frontend gave 0 entry points and 0 models, so the map was empty. Fixes, all in the IR (no view branches on language):
+Next.js `app/**/route.ts` exports become routes (147 files, 213 entry points); `schema.prisma` models become model entities
+(29) and `prisma.client.x.op` / `tx.x.op` write them; raw-SQL helpers (`writeRawQuery(\`insert into session …\`)`) map to tables;
+receivers typed by a package type (`let producer: Producer` from kafkajs) reach that package even without node_modules;
+closures inside expressions (`runQuery({ [PRISMA]: () => …, [CLICKHOUSE]: () => … })`) are walked. flow.js takes routes the
+frontend found as entry points and client-library systems (Kafka, ClickHouse, Stripe…) as a `service` effect.
+Map: 65 happenings, 29 things, 2 outside systems; 145 of 213 routes only read. Indexing 5 s. Effects that >50% of happenings share
+(API key last-used, auth refresh in Redis) are said once instead of on every happening. Names for all 65 happenings and 19 things
+are Claude-written (experiments/behavior-map/labels.umami.json) after reading routes and the schema; ~1.5 h end to end, most of it IR fixes.
+Limits: a happening's steps come from its core only, so work the entry does beside the core is dropped (POST /api/record's heatmap
+writes); config-chosen stores (Postgres vs ClickHouse vs Kafka) show as if all happen; the tracker script and React UI are not
+entry points (the map starts at the server). Unit tests fail in this container before and after (Prism gem version), outline not re-checked.
+
 **Overlay round 2 (Dec 19, Mark).** The PR box now sits under each page's description. The strip at the top is one sentence on what the PR is for (Claude, `why` in the notes) plus a computed overview: new records, new behaviors, changed records and behaviors (all linked), how many more it ripples into through deletes, and how many migrations can delete data. A record's added columns are marked (`colsChanged` in prdiff). To reuse it on another repo: `extract.mjs` at REV=sha^ and sha → `build.mjs` each → `prdiff.mjs` → `prpage.mjs` with a notes file (`why`, `notes`, `scenarios[].on`, `migrations[].on`, `things`, `world`, `unseen`, `startHere`). `index.html` reads `pr-<n>.json`.
+
+## Behavior map on a Rails app nobody here had read: Fizzy, with a PR (Dec 19)
+
+Fizzy (basecamp/fizzy, 37signals' kanban app) at the merge of #2246 "Add self-service account deletion" (eceb6c9b4, Jan 2026).
+Map: 75 behaviors, 34 records, 228 ways in (routes + Solid Queue timers), 146 only read; index 1.2 s. PR overlay: 2 new behaviors,
+1 new record, 1 migration, and 12 behaviors that run code the PR edited (the webhook guard), from `prdiff.mjs`. Names, overview,
+PR summary and scenario cards are Claude-written (`labels.fizzy.json`, `profiles/fizzy.mjs`, `pr-2246.notes.json`), ~1.5 h end to end.
+
+Indexer fixes Fizzy needed (37signals style: thin controllers, behavior in many small model concerns):
+- `include Closeable` inside `class Card` now resolves to `Card::Closeable` (Ruby looks inside the class body first); `include ::Eventable` resolves top-level only. Before, almost every card action reached nothing: 43 behaviors → 65.
+- Inside a concern, an implicit-self call the concern doesn't define (`track_event`, `create_closure!`) is looked up on the one model that includes it.
+- `create_<assoc>!` on a has_one/belongs_to is a create of the target model.
+- `Current.account` / `Current.user` (ActiveSupport::CurrentAttributes) are typed by name.
+- Solid Queue `config/recurring.yml`: entries are read as blocks (`class:` or `job:` or `command: "Model.method"`, schedule before or after); a command on a concern's class method finds the concern. Before, every timer got the wrong schedule or none.
+- `prdiff.mjs` adds a `reaches` kind: walk each behavior's calls (jobs, callbacks) and mark it when it reaches a method whose lines the PR changed. This is what shows the "percolation" of a guard like `unless account.cancelled?` that changes no step.
+- `ops.mjs` recognises Kamal (`config/deploy.yml`).
+
+Page changes (shared with the Mastodon map; Mastodon still loads `pr-41636.json` when `data.meta` has no `pr`): the PR file comes from
+`data.meta.pr`; an optional hand-written `summary` (with `[[t:Id|label]]` links) replaces the computed overview; behaviors that only run
+changed code get their own "Run code #N changed" group and a box listing the edited lines in plain words (`edited` in the notes);
+records named in the notes' `things` are marked; with no PR the strip and picker stay hidden (they showed an empty pink bar before).
+
+Limits: `set_callback`/`run_callbacks` hooks aren't followed, so Stripe (saas/) is invisible and named in "Can't see" notes. Jobs whose
+target is picked at runtime (`NotifyRecipientsJob`, digests, push) stop the walk, so "push notifications stop for cancelled accounts" is
+a note, not a mark. Turbo Stream broadcasts (live updates) aren't effects yet. Routes and schedules are read from the working tree, so
+the corpus is checked out at the PR's merge commit and the parent is indexed with REV.
+
+**Fizzy map v2 (Dec 20, Mark said yes to the coordinator's UX list).** `experiments/behavior-map/v2.html`, same data.json and pr json, phone first.
+Front door: one sentence, the PR banner (2 sentences + "Walk through it"), a picture (records packed in the middle sized by how many
+behaviors write them, outside systems and other stores on the rim; tap to filter the tiles), then the 6 core flows as tiles.
+Behavior pages: one sentence, a worked example (made-up people, real records and branches; `examples` in labels.fizzy.json), and
+three marks: seen in code / guessed / can't see (profile `meta.blind` rules plus the PR's unseen notes); the rest is behind Details.
+PR: a 5-stop walk (`walk` in the notes), riskiest first, Next/Back and arrow keys; elsewhere the PR is a one-line note and a small tag,
+never a frame. Checked at iPhone 13 width, no horizontal overflow.
+
+v2 two-panel (Dec 20): on screens 960px and wider the records/outside picture stays on the left (sticky) and pages open in the right panel. Clicking a piece of the map opens that record, system or store; the map lights whatever the current page touches (behavior, walk stop, record) and keeps one fixed arrangement so it works as orientation. Phones keep the single column with the picture inline on the front door.
+
+Round 4 on the Fizzy v2 page (Dec 20, Mark):
+- PR coverage check (prdiff `coverage`): every changed non-test line goes in one bucket: run by a behavior, a way in, a guard (called or before_action, writes nothing), read by the map (routes/timers/schema), screens, changed code with no caller, or a declaration outside any method. On #2246: 17 of 21 changed methods are on the map; not on the map were `discard_on ActiveJob::DeserializationError` added to 11 jobs (queued work for deleted records now vanishes quietly), `has_one :join_code, dependent: :destroy`, the Stripe set_callback hooks, and `reactivate`, which nothing calls. The walk's last stop shows this; `coverNotes` in the notes file give plain words per declaration.
+- Why a step happens: extract.mjs records each effect's call path with the IR's guards on every hop (if / else / rescue / when). The page flags only conditions most of the behavior's steps don't share (so "if the form is valid" isn't noise) and shows the hops with source links. `stepWhy` in labels holds Claude's one-liners for surprising steps (signup "Deletes Account" = clean-up in a rescue).
+- Indexer fix: a bare `session` / `cookies` / `flash` / `params` in a controller is Rails' request object, not a model (session.delete(:return_to) showed as "Deletes Session" on sign-in).
+- Record pages say Created by / Changed by / Deleted by with each behavior's one sentence; examples are labeled "Example" with an op + record column and an "In the example" column. An Ask box (artifact `sample` capability) answers questions from the page's facts only.
+- Swimlanes (Mark, Dec 20): on a behavior page (and behavior walk stops) the left panel shows that behavior as lanes (Way in, Records, Background jobs, Outside the app), left to right in time (right away / later / later still). Built from each step's call path: a `later` hop starts a job column. Jobs the map can't follow get the yellow dotted underline. Plus a header Back button (history back, front door if nothing to go back to).
+- Drill-in (Mark, Dec 20): tapping a box in the swimlanes opens a panel about that box in this behavior instead of jumping to another page: for a record, what this behavior does to it, when, the example value, columns it sets and why; for an outside system, what is sent and to whom (Claude-written `worldDetail` in labels, e.g. webhooks: only 11 actions are ever sent, HMAC header, 7 s timeout); for a job, what it then does. Every panel has "The code that gets here": the source lines along the call path, embedded at build time (`SRC_DIR`, 147 snippets for Fizzy, ~30 KB).
+- Code panel (Mark, Dec 20): code opens in its own panel over the right column (full screen on a phone), not under the lanes: the whole file in a read-only CodeMirror 5 editor (vendored in experiments/behavior-map/vendor, MIT, loaded on first use), syntax colours, line numbers, ⌘F search, scrolled to the line with every hop of the path marked, and the call path as clickable breadcrumbs across files. build.mjs writes the files a page needs with SRC_OUT (77 files, 97 KB for Fizzy).
+- Flow before code (Mark, Dec 20): tapping a swimlane box opens the right-hand panel on a Flow tab: what happens there (the drill summary), then "How the code gets there" as a chain of method flowcharts built from the IR (decisions as pills with yes/no/if-it-fails branches, transactions as dashed "all or nothing" boxes, writes as coloured chips, queued jobs, the step that leads on highlighted, arrows saying "calls x", "that save runs a callback", "later, in a background job"). Any step or heading opens the Code tab at that line. extract.mjs now emits `methods` (ops of every method on a path; 121 for Fizzy).
+
+### Behavior map v2: way in shows what each line leads to (Dec 21)
+- Mark asked why tapping the way in on "Move a card to a column" didn't show where Event and Entry get created. The panel only drew the core method's own flowchart; Event is made one call deeper (Eventable#track_event) and Entry by an after-save callback (Card::Tracked#track_board_transfer -> Entry.record), so neither appeared.
+- Now each line of the core flowchart lists the steps whose call path starts there, split into "leads to", "saving this also runs callbacks that", "and later, in background jobs" (from each step's `why` path). Tapping one draws that step's full chain below. Check: all 73 cores place every step on a drawn line (3 land on a decision whose test is the call).

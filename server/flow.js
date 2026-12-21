@@ -427,7 +427,7 @@ export function flowIndex(idx, repoRoot) {
     if (/\bredis\b.*\.publish\b|\bpublish\(|ActionCable\.server\.broadcast|\bbroadcast_to\b/.test(lab)) return 'broadcast';
     if (/\bupdate_index\b|Index\.(import!?|update|delete|bulk)\b/.test(lab)) return 'search';
     if (/\b(File|FileUtils|IO)\.(write|open|delete|rm|mv|cp|binwrite)|Paperclip|\.attach\(/.test(lab)) return 'file';
-    if (o.external) return /HTTP|Net::HTTP|Faraday|Excon|Typhoeus/.test(o.external) ? 'http' : /Redis/.test(o.external) ? 'redis' : null;
+    if (o.external) return /HTTP|Net::HTTP|Faraday|Excon|Typhoeus/.test(o.external) ? 'http' : /Redis/.test(o.external) ? 'redis' : SERVICES.test(o.external) ? 'service' : null;
     if (/^(redis|with_redis)\b/.test(o.recv || '') || o.name === 'with_redis') return 'redis';
     if (o.mail || /Mailer\b/.test(o.recv || '') && /deliver/.test(o.label)) return 'mail';
     return null;
@@ -448,7 +448,7 @@ export function flowIndex(idx, repoRoot) {
       // local variable types for later ops
       const record = (t) => { for (const d of o.defs || []) if (t && !env.has(d)) env.set(d, t); };
       const fx = o.k === 'SPAWN' ? null : fxOf(o);
-      if (fx) edges.push({ kind: 'effect', fx, line: line(o), op: o.i, label: o.label });
+      if (fx) edges.push({ kind: 'effect', fx, line: line(o), op: o.i, label: fx === 'service' ? `${o.external}: ${o.label}` : o.label });
       if (o.k === 'SPAWN') {
         const dyn = o.target && /#(public_send|send)$/.test(o.target);
         const mail = /Mailer/.test(o.target || o.recv || '');
@@ -649,6 +649,8 @@ const snake = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase();
 const VERB = { index: 'GET', show: 'GET', new: 'GET', edit: 'GET', create: 'POST', update: 'PATCH', destroy: 'DELETE' };
 export function rootLabel(idx, id, hasCallers) {
   if (id.startsWith('rake:')) return { kind: 'rake', text: `rake ${id.slice(5)}` };
+  const rm = idx.methods.get(id)?.route; // routed by the frontend itself (file-based or router.get(...) registrations)
+  if (rm?.text) return { kind: rm.kind || 'http', text: rm.text, api: /^\w+ \/api\//.test(rm.text) };
   const e = idx.entities.get(ownerOf(id));
   const [cls, act] = id.split('#');
   if (/^Mastodon::CLI::/.test(cls) || /::CLI\b/.test(cls)) return { kind: 'cli', text: `tootctl ${snake(cls.split('::').pop())} ${act || ''}`.replace(/_/g, '-').trim() };
@@ -691,7 +693,9 @@ export function rootLabel(idx, id, hasCallers) {
     const p = base + (member ? '/:id' : '') + (VERB[act] ? (act === 'new' || act === 'edit' ? `/${act}` : '') : `/${act}`);
     return { kind: 'http', text: `${VERB[act] || 'POST'} ${p}`, api: /^\/api\//.test(p), convention: true };
   }
-  const sch = act === 'perform' && schedules(idx).get(cls);
+  // a command: "Card.auto_postpone_all_due" can land on a concern's class method (Card::Entropic.auto_postpone_all_due)
+  const sch = (act === 'perform' && schedules(idx).get(cls)) || schedules(idx).get(`cmd:${id}`) ||
+    (!act && id.includes('.') && [...idx.entities.values()].filter((x) => (x.include_ids || []).includes(ownerOf(id))).map((x) => schedules(idx).get(`cmd:${x.id}.${id.split('.').pop()}`)).find(Boolean));
   if (sch) return { kind: 'scheduled', text: `${sch.when}: ${cls.split('::').pop().replace(/Scheduler$/, '')}`, routed: sch.at };
   if (/^Scheduler::/.test(cls) && act === 'perform') return { kind: 'scheduled', text: `scheduled: ${cls.split('::').pop().replace(/Scheduler$/, '')}` };
   if (e?.lane === 'job' && act === 'perform' && !hasCallers) return { kind: 'job', text: `${cls.split('::').pop()} (enqueued by name elsewhere)`, weak: true };
@@ -707,14 +711,18 @@ function schedules(idx) {
   const out = new Map();
   const root = idx._flow?.root || idx.root;
   const read = (f) => { try { return fs.readFileSync(path.join(root, f), 'utf8').split('\n'); } catch { return []; } };
-  const human = (v) => { v = v.replace(/['"\[\]]/g, '').split(',')[0].trim(); const m = /^(\d+)([smhd])$/.exec(v); if (/^0 \* \* \* \*$/.test(v)) return 'hourly'; if (/^\d+ (minute|hour|day|second)s?$/.test(v)) return `every ${v}`; return m ? `every ${m[1]}${{ s: ' s', m: ' min', h: ' h', d: ' days' }[m[2]]}` : /<%|^\S+ \S+ \* \* \*$/.test(v) ? 'daily (cron)' : `cron ${v}`; };
+  const human = (v) => { v = v.replace(/['"\[\]]/g, '').split(',')[0].trim();  if (/^every\b/.test(v)) return v; const m = /^(\d+)([smhd])$/.exec(v); if (/^0 \* \* \* \*$/.test(v)) return 'hourly'; if (/^\d+ (minute|hour|day|second)s?$/.test(v)) return `every ${v}`; return m ? `every ${m[1]}${{ s: ' s', m: ' min', h: ' h', d: ' days' }[m[2]]}` : /<%|^\S+ \S+ \* \* \*$/.test(v) ? 'daily (cron)' : `cron ${v}`; };
   for (const f of ['config/sidekiq.yml', 'config/schedule.yml', 'config/recurring.yml', 'config/sidekiq_cron.yml']) {
-    const L = read(f); let when = null, whenLine = 0;
+    // one entry per block: its class (job: in Solid Queue, or a command: "Model.method") and its schedule, in either order
+    const L = read(f); let cur = null;
+    const flush = () => { if (cur?.key) out.set(cur.key, { when: cur.when || 'scheduled', at: cur.at }); cur = null; };
     L.forEach((l, i) => {
-      const w = /^\s*(every|cron|schedule|interval):\s*(.+)$/.exec(l); if (w) { when = human(w[2]); whenLine = i + 1; }
-      const c = /^\s*class:\s*['"]?([\w:]+)/.exec(l);
-      if (c) { out.set(c[1], { when: when || 'scheduled', at: `${f}:${i + 1}` }); when = null; }
+      if (/^\s*[\w-]+:\s*(&\w+)?\s*$/.test(l) || /^\S/.test(l)) flush();
+      const w = /^\s*(every|cron|schedule|interval):\s*(.+)$/.exec(l); if (w) { cur ||= {}; cur.when = human(w[2]); }
+      const c = /^\s*(?:class|job):\s*['"]?([\w:]+)/.exec(l); if (c) { cur ||= {}; cur.key = c[1]; cur.at = `${f}:${i + 1}`; }
+      const cm = /^\s*command:\s*['"]([\w:]+)\.(\w+[!?]?)/.exec(l); if (cm) { cur ||= {}; cur.key = `cmd:${cm[1]}.${cm[2]}`; cur.at = `${f}:${i + 1}`; }
     });
+    flush();
   }
   const W = read('config/schedule.rb'); let ev = null;
   W.forEach((l, i) => { const e = /^\s*every\s+(.+?)\s+do/.exec(l); if (e) ev = e[1].replace(/:at\s*=>|at:/, 'at').replace(/['"]/g, ''); const r = /(runner|rake)\s+['"]([\w:]+)\.(perform_async|perform_later|new)/.exec(l); if (r) out.set(r[2], { when: `every ${ev || '?'}`, at: `config/schedule.rb:${i + 1}` }); });
@@ -826,11 +834,13 @@ export function reach(idx, repoRoot, mid, { maxNodes = 400 } = {}) {
 // db writes carry their columns; destroys carry the cascade; anything that can't be undone
 // (job, email, HTTP, Redis, broadcast) but happens inside a transaction is flagged: if the
 // transaction rolls back, that already happened.
-const IRREVERSIBLE = new Set(['job', 'mail', 'http', 'redis', 'broadcast', 'search', 'file']);
+const IRREVERSIBLE = new Set(['job', 'mail', 'http', 'redis', 'broadcast', 'search', 'file', 'service']);
+// outside systems reached through a client library (the frontend names the system)
+const SERVICES = /^(Kafka|ClickHouse|Email API|Stripe|Slack|LLM|AWS|GitHub|Google|Queue|WebSocket)$/;
 // Reads (get, exists?, pfcount) and client setup (Redis.new, HTTP.use) can't leak out of a rollback.
 const MUTATES = { redis: /\.(set|setex|incr|incrby|decr|del|unlink|expire|publish|pfadd|sadd|srem|zadd|zrem|zincrby|lpush|rpush|lpop|rpop|ltrim|hset|hdel|hincrby|mset|getdel|multi|pipelined)\b/, http: /\.(get|post|put|patch|delete|perform|request)\b|Request\.new/ };
 // "what it changes" leaves out pure reads and client setup
-const readOnly = (fx, name = '') => (fx === 'redis' && !MUTATES.redis.test(name)) || (fx === 'cache' && /\.(read|read_multi|exist\?)\b/.test(name));
+const readOnly = (fx, name = '') => (fx === 'service' && (/(^|\.)(createClient|connect|disconnect|producer|consumer)$/.test(name.split(': ').pop()) || !/\b(insert|send|produce|publish|put|post|create|write|delete|remove|update|upload|charge|emit)\w*\b/i.test(name.split(': ').pop()))) || (fx === 'redis' && !MUTATES.redis.test(name)) || (fx === 'cache' && /\.(read|read_multi|exist\?)\b/.test(name));
 const mutates = (fx, name) => !MUTATES[fx] || MUTATES[fx].test(name || '');
 const TX_EVENTS = /^(before|after|around)_(save|create|update|destroy|validation)$|^validat/;
 export function effects(idx, repoRoot, mid, { maxNodes = 500 } = {}) {

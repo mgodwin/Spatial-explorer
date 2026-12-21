@@ -1,0 +1,278 @@
+{
+  "_note": "Names and one-line meanings written by Claude after reading the routes and schema. Everything else on the page (who starts it, what it changes, where it reaches) comes from the index.",
+  "happenings": {
+    "src::app::api::send::route.POST": {
+      "name": "A visitor views a page",
+      "what": "The tracking script on someone's site reports a page view or custom event. Umami finds or starts the visitor's session and stores the event. Where it is stored depends on setup: the main database, or ClickHouse (through Kafka when that is on), never both. The same endpoint takes JavaScript error reports from the site, which become error issues. Tracked links and pixels come in the same way."
+    },
+    "src::queries::sql::replays::saveRecording.saveRecording": {
+      "name": "A visitor's session is recorded",
+      "what": "Session replay: the tracker sends chunks of what the visitor did on the page so it can be played back later."
+    },
+    "src::app::api::websites::route.POST": {
+      "name": "Someone adds a website to track",
+      "what": "Creates the website (for a person or a team) and its share settings; the tracking code for the site comes from its id."
+    },
+    "src::app::api::websites::_websiteId_::route.POST": {
+      "name": "Someone edits a website",
+      "what": "Name, domain or public sharing; turning sharing off deletes the share link."
+    },
+    "src::queries::prisma::website.deleteWebsite": {
+      "name": "Someone deletes a website",
+      "what": "Deletes the website and everything recorded for it: events, sessions, replays, errors, revenue, reports, segments and share links, in one transaction. On Umami Cloud the website itself is only marked deleted."
+    },
+    "src::queries::prisma::website.resetWebsite": {
+      "name": "Someone resets a website's data",
+      "what": "Keeps the website but deletes everything recorded for it so stats start from zero."
+    },
+    "src::queries::prisma::website.transferWebsite": {
+      "name": "Someone moves a website to a team or person"
+    },
+    "src::queries::prisma::session.deleteSession": {
+      "name": "Someone deletes one visitor's data",
+      "what": "Removes one session and its events, for example on a privacy request."
+    },
+    "src::queries::prisma::team.createTeam": {
+      "name": "Someone creates a team",
+      "what": "Creates the team and makes the creator its owner."
+    },
+    "src::queries::prisma::team.deleteTeam": {
+      "name": "Someone deletes a team",
+      "what": "Deletes the team, its memberships and its links, pixels and boards, then deletes each of its websites."
+    },
+    "src::app::api::teams::join::route.POST": {
+      "name": "Someone joins a team with an access code"
+    },
+    "src::app::api::teams::_teamId_::users::route.POST": {
+      "name": "A team manager adds a member"
+    },
+    "src::app::api::teams::_teamId_::users::_userId_::route.POST": {
+      "name": "A team manager changes a member's role"
+    },
+    "src::app::api::teams::_teamId_::users::_userId_::route.DELETE": {
+      "name": "A team manager removes a member"
+    },
+    "src::app::api::teams::_teamId_::route.POST": {
+      "name": "Someone renames a team or resets its code"
+    },
+    "src::app::api::users::route.POST": {
+      "name": "An admin creates a user"
+    },
+    "src::app::api::users::_userId_::route.POST": {
+      "name": "An admin edits a user"
+    },
+    "src::queries::prisma::user.deleteUser": {
+      "name": "An admin deletes a user",
+      "what": "Deletes the user with their websites, teams they own, links, pixels, boards and reports, and the data recorded for those websites."
+    },
+    "src::app::api::me::password::route.POST": {
+      "name": "Someone changes their password"
+    },
+    "src::app::api::me::api-keys::route.POST": {
+      "name": "Someone creates an API key"
+    },
+    "src::app::api::me::api-keys::_keyId_::route.DELETE": {
+      "name": "Someone revokes an API key"
+    },
+    "src::app::api::links::route.POST": {
+      "name": "Someone creates a tracked link",
+      "what": "A short link (/q/slug) that records a visit and then redirects to the real URL."
+    },
+    "src::app::api::links::_linkId_::route.POST": {
+      "name": "Someone edits a tracked link"
+    },
+    "src::app::api::links::_linkId_::route.DELETE": {
+      "name": "Someone deletes a tracked link"
+    },
+    "src::app::api::pixels::route.POST": {
+      "name": "Someone creates a tracking pixel",
+      "what": "An invisible image (/p/slug) for emails or pages without JavaScript; loading it records a visit."
+    },
+    "src::app::api::pixels::_pixelId_::route.POST": {
+      "name": "Someone edits a tracking pixel"
+    },
+    "src::app::api::pixels::_pixelId_::route.DELETE": {
+      "name": "Someone deletes a tracking pixel"
+    },
+    "src::app::api::boards::route.POST": {
+      "name": "Someone creates a board",
+      "what": "A custom dashboard of charts and reports."
+    },
+    "src::app::api::boards::_boardId_::route.POST": {
+      "name": "Someone edits a board"
+    },
+    "src::app::api::boards::_boardId_::route.DELETE": {
+      "name": "Someone deletes a board"
+    },
+    "src::app::api::boards::_boardId_::clone::route.POST": {
+      "name": "Someone copies a board"
+    },
+    "src::app::api::dashboard::route.POST": {
+      "name": "Someone arranges their home dashboard"
+    },
+    "src::app::api::websites::_websiteId_::shares::route.POST": {
+      "name": "Someone shares a website's stats publicly",
+      "what": "Creates a public link where anyone can see the website's stats without signing in."
+    },
+    "src::app::api::boards::_boardId_::shares::route.POST": {
+      "name": "Someone shares a board publicly"
+    },
+    "src::app::api::links::_linkId_::shares::route.POST": {
+      "name": "Someone shares a link's stats publicly"
+    },
+    "src::app::api::pixels::_pixelId_::shares::route.POST": {
+      "name": "Someone shares a pixel's stats publicly"
+    },
+    "src::app::api::share::route.POST": {
+      "name": "Someone creates a share link"
+    },
+    "src::app::api::share::id::_shareId_::route.POST": {
+      "name": "Someone edits a share link"
+    },
+    "src::app::api::share::id::_shareId_::route.DELETE": {
+      "name": "Someone deletes a share link"
+    },
+    "src::app::api::websites::_websiteId_::funnels::route.POST": {
+      "name": "Someone saves a funnel",
+      "what": "A funnel is a saved report: the steps visitors should take, and how many drop off at each."
+    },
+    "src::app::api::websites::_websiteId_::funnels::_funnelId_::route.POST": {
+      "name": "Someone edits a funnel"
+    },
+    "src::app::api::websites::_websiteId_::funnels::_funnelId_::route.DELETE": {
+      "name": "Someone deletes a funnel"
+    },
+    "src::app::api::websites::_websiteId_::goals::route.POST": {
+      "name": "Someone saves a goal",
+      "what": "A goal is a saved report: an event or page that counts as a conversion."
+    },
+    "src::app::api::websites::_websiteId_::goals::_goalId_::route.POST": {
+      "name": "Someone edits a goal"
+    },
+    "src::app::api::websites::_websiteId_::goals::_goalId_::route.DELETE": {
+      "name": "Someone deletes a goal"
+    },
+    "src::app::api::websites::_websiteId_::segments::route.POST": {
+      "name": "Someone saves a segment",
+      "what": "A saved filter (for example, visitors from Germany on mobile) to reuse across reports."
+    },
+    "src::app::api::websites::_websiteId_::segments::_segmentId_::route.POST": {
+      "name": "Someone edits a segment"
+    },
+    "src::app::api::websites::_websiteId_::segments::_segmentId_::route.DELETE": {
+      "name": "Someone deletes a segment"
+    },
+    "src::app::api::websites::_websiteId_::annotations::route.POST": {
+      "name": "Someone notes a date on the charts",
+      "what": "An annotation, like \"launched pricing page\", shown on the website's charts."
+    },
+    "src::app::api::websites::_websiteId_::annotations::_annotationId_::route.POST": {
+      "name": "Someone edits a chart note"
+    },
+    "src::app::api::websites::_websiteId_::annotations::_annotationId_::route.DELETE": {
+      "name": "Someone deletes a chart note"
+    },
+    "src::app::api::websites::_websiteId_::errors::_issueId_::route.PATCH": {
+      "name": "Someone resolves or reopens an error",
+      "what": "Errors that visitors' browsers hit on the tracked site are grouped into issues; this changes an issue's status."
+    },
+    "src::app::api::websites::_websiteId_::replays::saved::_replayId_::route.POST": {
+      "name": "Someone saves or unsaves a replay"
+    },
+    "src::app::api::2fa::setup::initiate::route.POST": {
+      "name": "Someone starts setting up two-factor sign-in"
+    },
+    "src::app::api::2fa::setup::confirm::route.POST": {
+      "name": "Someone confirms two-factor sign-in"
+    },
+    "src::app::api::2fa::setup::cancel::route.POST": {
+      "name": "Someone cancels two-factor setup"
+    },
+    "src::app::api::2fa::disable::route.POST": {
+      "name": "Someone turns off two-factor sign-in"
+    },
+    "src::app::api::2fa::verify::route.POST": {
+      "name": "Someone enters a two-factor code at sign-in"
+    },
+    "src::app::api::admin::2fa::global::route.POST": {
+      "name": "An admin requires two-factor for everyone"
+    },
+    "src::app::api::admin::teams::_teamId_::2fa::route.POST": {
+      "name": "An admin requires two-factor for a team"
+    },
+    "src::app::api::admin::users::_userId_::2fa::route.POST": {
+      "name": "An admin requires two-factor for a user"
+    },
+    "src::app::api::admin::users::_userId_::2fa::route.DELETE": {
+      "name": "An admin resets a user's two-factor"
+    },
+    "src::app::_compat_::compat::api::reports::route.POST": {
+      "name": "An old API client saves a report"
+    },
+    "src::app::_compat_::compat::api::reports::_reportId_::route.POST": {
+      "name": "An old API client edits a report"
+    },
+    "src::app::_compat_::compat::api::reports::_reportId_::route.DELETE": {
+      "name": "An old API client deletes a report"
+    }
+  },
+  "things": {
+    "Website": {
+      "what": "A site being tracked. Everything recorded belongs to one; owned by a person or a team."
+    },
+    "WebsiteEvent": {
+      "what": "One page view or custom event (\"signup clicked\") from a visitor, with URL, referrer and UTM tags."
+    },
+    "Session": {
+      "what": "One visitor on one website: browser, OS, device, screen, language and country. Many events share a session."
+    },
+    "EventData": {
+      "what": "The custom properties sent with an event, one row per property."
+    },
+    "SessionData": {
+      "what": "Properties the site attached to a visitor (identify), one row per property."
+    },
+    "SessionLink": {
+      "what": "Ties an anonymous session to a known visitor id once the site identifies them."
+    },
+    "User": {
+      "what": "Someone who signs in to the dashboard."
+    },
+    "Team": {
+      "what": "A group of users who share websites, links, pixels and boards."
+    },
+    "TeamUser": {
+      "what": "A user's membership and role in a team."
+    },
+    "Report": {
+      "what": "A saved analysis: funnel, goal, journey, retention and so on, with its settings."
+    },
+    "Share": {
+      "what": "A public link that shows a website's, board's, link's or pixel's stats without signing in."
+    },
+    "Board": {
+      "what": "A custom dashboard of charts and reports."
+    },
+    "Link": {
+      "what": "A tracked short link (/q/slug) that records a visit, then redirects."
+    },
+    "Pixel": {
+      "what": "A tracking pixel (/p/slug) for places where JavaScript can't run."
+    },
+    "Segment": {
+      "what": "A saved set of filters to reuse across reports."
+    },
+    "SessionReplay": {
+      "what": "Recorded chunks of a visitor's session, for playing it back."
+    },
+    "Revenue": {
+      "what": "Money attached to an event (an order), with currency."
+    },
+    "ErrorIssue": {
+      "what": "A group of identical errors from visitors' browsers, with a status (unresolved, resolved)."
+    },
+    "ApiKey": {
+      "what": "A key for calling the API without a browser sign-in."
+    }
+  }
+}
