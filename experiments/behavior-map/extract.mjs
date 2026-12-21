@@ -63,5 +63,11 @@ for (const c of new Set(out.map((x) => x.core))) {
   cores[c] = { file: m?.file, line: m?.loc?.[0], methods: r.methods, truncated: r.truncated, fx: r.items.filter((it) => it.type !== 'cascade' && !it.maybe).map((it) => ({ type: it.type, model: it.model, op: it.op, name: it.name, later: it.later, tx: it.tx, escapes: it.escapes, via: it.via, line: it.line, hops: it.path.length, path: it.path, why: whyOf(it), file: idx.methods.get(it.via)?.file, cols: it.columns })), cascades: r.items.filter((it) => it.type === 'cascade').map((it) => ({ model: it.model, chain: it.chain })) };
 }
 const models = idx.data.entities.filter((x) => x.lane === 'model').map((x) => ({ id: x.id, file: x.files?.[0], line: x.locs?.[0]?.[1], table: F.columns.tableOf(x.id) || x.table, cols: [...(F.columns.colsOf?.(x.id) || F.columns.tables.get(F.columns.tableOf(x.id)) || idx.data.tables?.[x.table] || [])], assocs: (x.rails?.associations || []).map((a) => a.name) }));
-fs.writeFileSync(process.argv[3] || '/tmp/bm.json', JSON.stringify({ repo, sha: idx.sha, entries: out, cores, models }));
+// the IR of every method a step's path runs through, for a flowchart per method (kind, label, guard, line, target, end line)
+const methods = {};
+for (const c of Object.values(cores)) for (const f of c.fx) for (const x of f.why || []) {
+  if (methods[x.in]) continue; const m = idx.methods.get(x.in); if (!m) continue;
+  methods[x.in] = { file: m.file, loc: [m.loc?.[0], m.loc?.[2]], ops: (m.ops || []).map((o) => [o.k, o.label, o.guard || null, o.loc?.[0] || null, o.target || (F.out.get(x.in) || []).find((e) => e.op === m.ops.indexOf(o) && e.to)?.to || null, o.loc?.[2] || null]) };
+}
+fs.writeFileSync(process.argv[3] || '/tmp/bm.json', JSON.stringify({ repo, sha: idx.sha, entries: out, cores, models, methods }));
 process.exit(0);

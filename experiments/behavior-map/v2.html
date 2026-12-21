@@ -46,6 +46,16 @@ h3{font-size:15px;margin:26px 0 10px}
 .hoplist .hop{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;font:inherit;font-size:13.5px;background:none;border:0;border-top:1px solid var(--line);padding:8px 2px;cursor:pointer;color:var(--ink);min-height:40px;align-items:center}.hoplist .hop small{color:var(--mute);font-family:ui-monospace,Menlo,monospace;font-size:12px}.hoplist .hop:hover span{text-decoration:underline}
 #code{position:fixed;z-index:8;top:61px;right:0;bottom:0;left:46%;background:var(--bg);border-left:1px solid var(--line);display:flex;flex-direction:column;box-shadow:-8px 0 24px rgba(0,0,0,.08)}
 #code[hidden]{display:none}
+#code .shead{display:flex;align-items:center;gap:10px;padding:8px 10px 8px 16px;border-bottom:1px solid var(--line)}#code .stitle{flex:1;font-size:16px}#code .tabs{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}#code .tabs button{font:inherit;font-size:13.5px;border:0;background:var(--bg);color:var(--ink);padding:6px 14px;min-height:34px;cursor:pointer}#code .tabs button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+#code[data-tab=flow] .chead,#code[data-tab=flow] .cpath,#code[data-tab=flow] .ed{display:none}#code[data-tab=code] .flowview{display:none}
+#code .flowview{flex:1;overflow:auto;padding:4px 16px 24px}#code .flowview .drill{border:0;padding:6px 0;margin:0}#code .flowview .drill h3,#code .flowview .drill>.kick{display:none}
+.fchain .fcard{border:1px solid var(--line);border-radius:12px;padding:4px 12px 10px;background:var(--bg)}.fchain .fhead{display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:8px 0 6px;border-bottom:1px solid var(--line);margin-bottom:6px;cursor:pointer}.fchain .fhead small{color:var(--mute);font-size:12px}.fchain .fhead:hover small{text-decoration:underline}
+.farrow{color:var(--mute);font-size:12.5px;padding:6px 0 6px 18px;border-left:2px solid var(--line);margin-left:16px}
+.fs{padding:5px 8px;margin:3px 0;border-radius:7px;font-size:14px;cursor:pointer;border:1px solid transparent}.fs:hover{border-color:var(--line)}.fs.mute{color:var(--mute);cursor:default}.fs .nx{color:var(--mute);font-size:12px}
+.fs.on,.fd.on>.dq{background:light-dark(#fff1b8,#3d3412);border-color:light-dark(#e6c65a,#6b5a1d)}
+.fd{margin:4px 0}.fd .dq{display:inline-block;font-size:13.5px;font-weight:600;padding:4px 10px;border:1.5px solid var(--ink);border-radius:999px;cursor:pointer;background:var(--bg)}
+.fb{margin:2px 0 2px 14px;padding-left:12px;border-left:2px solid var(--line)}.fl{display:block;font-size:12px;color:var(--mute);padding-top:4px}
+.fbox{border:1.5px dashed var(--mute);border-radius:10px;padding:2px 8px 6px;margin:4px 0}
 #code .chead{display:flex;align-items:center;gap:6px;padding:8px 10px 6px 16px;border-bottom:1px solid var(--line)}#code .crumbs{flex:1;display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:13px}#code .crumbs span{color:var(--mute)}#code .crumbs button{font:inherit;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:7px;padding:4px 8px;cursor:pointer;min-height:32px}#code .crumbs button[aria-current=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 #code .x{border:0;background:none;font-size:22px;cursor:pointer;color:var(--mute);min-width:40px;min-height:40px}
 #code .cpath{display:flex;gap:12px;align-items:baseline;padding:6px 16px;font-size:13px;border-bottom:1px solid var(--line)}#code .cpath code{flex:1;overflow-wrap:anywhere}
@@ -156,7 +166,7 @@ aside{display:none}
 <header><button class="back" id="back" hidden aria-label="Back">‹ Back</button><a class="home" href="#home" id="appname">…</a><span class="sp"></span><nav class="nav"><a href="#all" id="n-all">Behaviors</a><a href="#records" id="n-rec">Records</a><a href="#walk-0" id="n-walk" hidden>PR walk</a></nav></header>
 <div class="app"><aside id="map" aria-label="Map of the app"></aside><main id="main"><p class="small">Loading the map…</p></main></div>
 <div class="walkbar" id="walkbar" hidden></div>
-<section id="code" hidden aria-label="Code"><div class="chead"><div class="crumbs"></div><button class="x" data-closecode aria-label="Close the code">×</button></div><div class="cpath"><code class="path"></code><a class="gh small" target="_blank" rel="noopener">GitHub</a><span class="small">⌘F to search</span></div><div class="ed"></div></section>
+<section id="code" hidden aria-label="Details"><div class="shead"><b class="stitle"></b><div class="tabs" role="tablist"><button data-tab="flow" role="tab">Flow</button><button data-tab="code" role="tab">Code</button></div><button class="x" data-closecode aria-label="Close">×</button></div><div class="chead"><div class="crumbs"></div></div><div class="flowview"></div><div class="cpath"><code class="path"></code><a class="gh small" target="_blank" rel="noopener">GitHub</a><span class="small">⌘F to search</span></div><div class="ed"></div></section>
 <script>
 {
 const $ = (s) => document.querySelector(s);
@@ -296,7 +306,7 @@ function loadEditor() {
   return CMLOAD;
 }
 async function openCode(hops, i) {
-  S.code = { hops, i }; const pane = $('#code'); pane.hidden = false; document.body.classList.add('coding');
+  S.code = { ...(S.code || {}), hops, i }; const pane = $('#code'); pane.hidden = false; pane.dataset.tab = 'code'; document.body.classList.add('coding'); setTabs();
   const x = hops[i], [file, line] = [x.at.split(':')[0], +x.at.split(':')[1] || 1];
   $('#code .crumbs').innerHTML = hops.map((y, j) => `<button data-code="${j}" aria-current="${j === i}">${esc(y.label)}</button>`).join('<span>›</span>');
   $('#code .path').textContent = file;
@@ -305,13 +315,65 @@ async function openCode(hops, i) {
   const text = FILES?.[file]; if (text == null) { $('#code .ed').textContent = 'This file is not included.'; return; }
   if (!CM) CM = window.CodeMirror($('#code .ed'), { readOnly: true, lineNumbers: true, mode: 'ruby', viewportMargin: 50, extraKeys: { 'Cmd-F': 'findPersistent', 'Ctrl-F': 'findPersistent', 'Alt-G': 'jumpToLine' } });
   if (CM.getValue() !== text) CM.setValue(text);
-  for (let l = 0; l < CM.lineCount(); l++) CM.removeLineClass(l, 'background', 'hit');
+  for (let l = 0; l < CM.lineCount(); l++) { CM.removeLineClass(l, 'background', 'hit'); CM.removeLineClass(l, 'background', 'hit2'); }
   for (const y of hops) if (y.at.split(':')[0] === file) CM.addLineClass((+y.at.split(':')[1] || 1) - 1, 'background', y === x ? 'hit' : 'hit2');
   CM.refresh(); CM.setCursor({ line: line - 1, ch: 0 });
   const top = CM.charCoords({ line: line - 1, ch: 0 }, 'local').top; CM.scrollTo(null, Math.max(0, top - CM.getScrollInfo().clientHeight / 3));
 }
-function closeCode() { $('#code').hidden = true; document.body.classList.remove('coding'); S.code = null; }
-function drawDrill() { const h = S.flow; const n = h && S.drill && flowOf(h).nodes.find((x) => x.key === S.drill); for (const el of document.querySelectorAll('.drillbox')) el.innerHTML = n ? drillOf(h, n) : '<p class="small" style="margin:8px 2px">Tap a box to see what happens there, and the code behind it.</p>'; for (const g of document.querySelectorAll('.swim [data-drill]')) g.setAttribute('aria-pressed', String(g.dataset.drill === S.drill)); }
+// ---- flow view: the path as a chain of method flowcharts, from the IR (steps, decisions, writes)
+const opVerb = (label) => /destroy|delete/i.test(label) ? 'destroy' : /create|new\b|insert/i.test(label) ? 'create' : 'update';
+const NOISE = /^(Rails\.|logger|errors\b|redirect_to|render|respond_to|head\b|format\.)/;
+function methodTree(m) {
+  const root = [], dec = new Map();
+  m.ops.forEach(([k, label, guard, line, target, end], i) => {
+    const g = guard || []; const last = g[g.length - 1];
+    let list = root; if (last) { const d = dec.get(last[0]); if (d) { if (!d.br.has(last[1])) d.br.set(last[1], []); list = d.br.get(last[1]); } }
+    if (k === 'DECIDE' || (k === 'REGION' && /rescue/.test(label))) { const d = { t: k === 'DECIDE' ? 'if' : 'try', label, line, end, br: new Map() }; dec.set(i, d); list.push(d); return; }
+    if (k === 'REGION') { list.push({ t: 'box', label, line, end, kids: [] }); return; }
+    if (k === 'WRITE' && !/^@/.test(label)) { list.push({ t: 'write', label, line, op: opVerb(label) }); return; }
+    if (k === 'SPAWN') { list.push({ t: 'spawn', label, line, target }); return; }
+    if (k === 'THROW') { list.push({ t: 'throw', label, line }); return; }
+    if (k === 'CALL' && !NOISE.test(label)) {
+      if (m.ops.some(([k2, l2, , ln2]) => k2 === 'DECIDE' && ln2 === line && l2.includes(label))) return; // the decision's own test
+      if (target || /perform_later|deliver_later|broadcast|perform_async/.test(label)) list.push({ t: 'call', label, line, target });
+    }
+  });
+  // a transaction box takes in the steps after it that sit inside its lines
+  const absorb = (list) => { for (let i = 0; i < list.length; i++) { const n = list[i]; if (n.br) for (const l of n.br.values()) absorb(l);
+    if (n.t === 'box') { while (list[i + 1] && list[i + 1].line <= n.end) n.kids.push(list.splice(i + 1, 1)[0]); absorb(n.kids); }
+    if (n.t === 'try') { const norm = []; while (list[i + 1] && list[i + 1].line <= n.end) norm.push(list.splice(i + 1, 1)[0]); if (norm.length) n.br = new Map([['then', norm], ...[...n.br].filter(([b]) => b !== 'then')]); } } };
+  absorb(root); return root;
+}
+function flowHtml(list, hit, file) {
+  const brName = (b, d) => b === 'then' ? (d.t === 'try' ? 'normally' : 'yes') : b === 'else' ? 'no' : /^rescue/.test(b) ? 'if it fails' : b.replace(/^when /, '');
+  return list.map((n) => {
+    const at = `${file}:${n.line}`, on = n.line === hit.line && (n.t === 'call' || n.t === 'spawn' ? !hit.last && (!hit.next || n.target === hit.next || n.target?.startsWith(hit.next.split('#')[0] + '#')) : n.t === 'write' ? hit.last || hit.implied : true) ? ' on' : '', go = ` data-at="${esc(JSON.stringify([{ at, label: n.label }]))}" title="Show this line in the code"`;
+    if (n.t === 'write') { const what = n.label.replace(/^[a-z_]+\./, '').split(/[#.]/); const rec = what[0]; return `<div class="fs w ${n.op}${on}"${go}><span class="chip ${n.op}">${{ create: 'creates', update: 'changes', destroy: 'deletes' }[n.op]} ${esc(rec)}</span></div>`; }
+    if (n.t === 'spawn') return `<div class="fs c${on}"${go}>queues <b>${esc(short(n.label.replace(/\.perform_later.*|\.deliver_later.*/, '')))}</b> <span class="nx">runs later</span></div>`;
+    if (n.t === 'throw') return `<div class="fs mute">stops with an error (${esc(n.label)})</div>`;
+    if (n.t === 'call') return `<div class="fs c${on}"${go}>calls <b>${esc(n.label)}</b>${on && n.target ? ' <span class="nx">↓ below</span>' : ''}</div>`;
+    if (n.t === 'box') return `<div class="fbox"><span class="fl">all or nothing (one transaction)</span>${flowHtml(n.kids, hit, file)}</div>`;
+    const ord = (b) => b === 'then' ? 0 : b === 'else' ? 1 : 2; const brs = [...n.br].filter(([, l]) => l.length).sort((a, b) => ord(a[0]) - ord(b[0]));
+    return `<div class="fd${on}"><div class="dq"${go}>${n.t === 'try' ? 'try' : esc(n.label.replace(/^(if|unless|case|when) /, (x) => x))}</div>${brs.map(([b, l]) => `<div class="fb"><span class="fl">${esc(brName(b, n))}</span>${flowHtml(l, hit, file)}</div>`).join('')}${n.t === 'if' && !n.br.has('else') ? '<div class="fb"><span class="fl">no</span><div class="fs mute">nothing</div></div>' : ''}</div>`;
+  }).join('');
+}
+function flowChain(st) {
+  const hops = (st.why || []).filter((x) => D.methods?.[x.in]);
+  return hops.map((x, i) => { const m = D.methods[x.in]; const line = +x.at.split(':')[1]; const via = x.how === 'later' ? 'later, in a background job' : x.how === 'implied' ? 'runs because of a save or callback' : '';
+    const pv = hops[i - 1]; return `${i ? `<div class="farrow">↓ ${pv.how === 'implied' ? `that save runs a callback: ${esc(pv.call || '')}` : pv.how === 'later' ? 'later, in a background job' : `calls ${esc(pv.call || '')}`}</div>` : ''}<div class="fcard"><div class="fhead" data-at="${esc(JSON.stringify(codeHops(st)))}" data-i="${i}"><b>${esc(x.in.split('::').pop())}</b><small>${esc(m.file.split('/').pop())}:${m.loc[0]} · code</small></div>${flowHtml(methodTree(m), { line, next: hops[i + 1]?.in, last: i === hops.length - 1, implied: x.how === 'implied' }, m.file) || '<div class="fs mute">nothing the map tracks</div>'}</div>`; }).join('');
+}
+function openSide(h, n) {
+  S.code = { h, n, hops: n.lane === 0 ? [{ at: h.core.at, label: `${shortM(h.core.id)} does the work` }] : n.steps[0] ? codeHops(n.steps[0]) : [], i: 0 };
+  const pane = $('#code'); pane.hidden = false; pane.dataset.tab = 'flow'; document.body.classList.add('coding');
+  $('#code .stitle').textContent = n.title;
+  const st = n.steps[0];
+  const chain = n.lane === 0 ? (D.methods?.[h.core.id] ? flowChain({ why: [{ in: h.core.id, at: h.core.at }], label: '' }) : '') : st ? flowChain(st) : '';
+  $('#code .flowview').innerHTML = drillOf(h, n).replace(/<button class="x"[^>]*>×<\/button>/, '').replace(/<div class="hoplist">[\s\S]*$/, '</div>') + (chain ? `<p class="kick" style="margin:16px 0 6px">How the code gets there</p><div class="fchain">${chain}</div><p class="small">Built from the code's structure. Tap a step or a heading to see the real lines.</p>` : '');
+  setTabs(); $('#code .flowview').scrollTop = 0;
+}
+function setTabs() { const t = $('#code').dataset.tab; for (const b of document.querySelectorAll('#code [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === t)); }
+function closeCode() { $('#code').hidden = true; document.body.classList.remove('coding'); S.code = null; S.drill = null; for (const g of document.querySelectorAll('.swim [data-drill]')) g.setAttribute('aria-pressed', 'false'); }
+function drawDrill() { const h = S.flow; const n = h && S.drill && flowOf(h).nodes.find((x) => x.key === S.drill); for (const el of document.querySelectorAll('.drillbox')) el.innerHTML = '<p class="small" style="margin:8px 2px">Tap a box to see what happens there, and the code behind it.</p>'; for (const g of document.querySelectorAll('.swim [data-drill]')) g.setAttribute('aria-pressed', String(g.dataset.drill === S.drill)); }
 const WHO = { http: 'web request', scheduled: 'timer', job: 'job', cli: 'command' };
 function swim(h) {
   const { nodes, edges } = flowOf(h);
@@ -545,7 +607,8 @@ document.addEventListener('click', (e) => {
   const cb = e.target.closest('[data-code]'); if (cb) { const inPane = cb.closest('#code'); openCode(inPane ? S.code.hops : S.codeHops, +cb.dataset.code); return; }
   const at = e.target.closest('[data-at]'); if (at) { e.preventDefault(); openCode(JSON.parse(at.dataset.at), +(at.dataset.i || 0)); return; }
   if (e.target.closest('[data-closecode]')) { closeCode(); return; }
-  const dr = e.target.closest('[data-drill]'); if (dr) { S.drill = S.drill === dr.dataset.drill ? null : dr.dataset.drill; drawDrill(); return; }
+  const tb = e.target.closest('#code [data-tab]'); if (tb) { if (tb.dataset.tab === 'code') { if (S.code?.hops?.length) openCode(S.code.hops, S.code.i || 0); } else if (S.code?.n) openSide(S.code.h, S.code.n); return; }
+  const dr = e.target.closest('[data-drill]'); if (dr) { S.drill = dr.dataset.drill; drawDrill(); const n = flowOf(S.flow).nodes.find((x) => x.key === S.drill); if (n) openSide(S.flow, n); return; }
   if (e.target.closest('[data-undrill]')) { S.drill = null; drawDrill(); return; }
   const g = e.target.closest('[data-go]');
   if (g) { const to = goKey(g.dataset.go); if (to) location.hash = to.slice(1); return; }

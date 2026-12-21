@@ -195,6 +195,8 @@ if (SRC_DIR && process.env.SRC_OUT) {
   const all = {}; for (const f of files) { try { all[f] = fs.readFileSync(`${SRC_DIR}/${f}`, 'utf8'); } catch { /* gone */ } }
   fs.writeFileSync(process.env.SRC_OUT, JSON.stringify(all));
 }
-const out = { src, repo: d.repo, meta, background: [...background.values()], sha: process.env.SHA || null, counts: { entries: d.entries.length, readOnly: d.entries.length - happenings.reduce((n, h) => n + h.starts.length, 0), models: d.models.length }, happenings, things, world, stores, overview, running };
+const usedM = new Set(happenings.flatMap((h) => h.steps.flatMap((st) => (st.why || []).map((x) => x.in))));
+const methods = Object.fromEntries(Object.entries(d.methods || {}).filter(([id]) => usedM.has(id)));
+const out = { methods, src, repo: d.repo, meta, background: [...background.values()], sha: process.env.SHA || null, counts: { entries: d.entries.length, readOnly: d.entries.length - happenings.reduce((n, h) => n + h.starts.length, 0), models: d.models.length }, happenings, things, world, stores, overview, running };
 fs.writeFileSync(outF, JSON.stringify(out));
 console.log(`happenings ${happenings.length}, things ${things.length}, world ${world.length}, ${(JSON.stringify(out).length / 1024) | 0} KB`);
