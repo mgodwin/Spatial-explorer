@@ -43,6 +43,17 @@ h3{font-size:15px;margin:26px 0 10px}
 .swim .nd.create rect{fill:var(--createbg);stroke:var(--create)}.swim .nd.update rect{fill:var(--updatebg);stroke:var(--update)}.swim .nd.destroy rect{fill:var(--destroybg);stroke:var(--destroy)}
 .swim .nd.l2 rect{stroke-dasharray:4 3;stroke:var(--mute)}.swim .nd.l3 rect{fill:var(--worldbg);stroke:var(--world)}.swim .nd.on rect{stroke:var(--pr);stroke-width:2.5}
 .swim .nd.unsure .t{text-decoration:underline dotted #d4a017;text-decoration-thickness:2px;text-underline-offset:3px}.swim [data-drill]{cursor:pointer}.swim [data-drill]:hover rect{stroke-width:2.2}.swim [aria-pressed=true] rect{stroke:var(--ink);stroke-width:2.5}
+.hoplist .hop{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;font:inherit;font-size:13.5px;background:none;border:0;border-top:1px solid var(--line);padding:8px 2px;cursor:pointer;color:var(--ink);min-height:40px;align-items:center}.hoplist .hop small{color:var(--mute);font-family:ui-monospace,Menlo,monospace;font-size:12px}.hoplist .hop:hover span{text-decoration:underline}
+#code{position:fixed;z-index:8;top:61px;right:0;bottom:0;left:46%;background:var(--bg);border-left:1px solid var(--line);display:flex;flex-direction:column;box-shadow:-8px 0 24px rgba(0,0,0,.08)}
+#code[hidden]{display:none}
+#code .chead{display:flex;align-items:center;gap:6px;padding:8px 10px 6px 16px;border-bottom:1px solid var(--line)}#code .crumbs{flex:1;display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:13px}#code .crumbs span{color:var(--mute)}#code .crumbs button{font:inherit;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:7px;padding:4px 8px;cursor:pointer;min-height:32px}#code .crumbs button[aria-current=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#code .x{border:0;background:none;font-size:22px;cursor:pointer;color:var(--mute);min-width:40px;min-height:40px}
+#code .cpath{display:flex;gap:12px;align-items:baseline;padding:6px 16px;font-size:13px;border-bottom:1px solid var(--line)}#code .cpath code{flex:1;overflow-wrap:anywhere}
+#code .ed{flex:1;min-height:0;position:relative}#code .CodeMirror{position:absolute;inset:0;height:auto;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);color:var(--ink)}
+#code .CodeMirror-gutters{background:var(--panel);border-right:1px solid var(--line)}#code .CodeMirror-linenumber{color:var(--mute)}#code .CodeMirror-cursor{border-left-color:var(--ink)}
+#code .hit{background:light-dark(#fff1b8,#3d3412)}#code .hit2{background:light-dark(#fbf6e2,#2a2615)}
+#code .cm-keyword{color:light-dark(#8a2be2,#c39bff)}#code .cm-string{color:light-dark(#a11,#ff9b8f)}#code .cm-atom{color:light-dark(#219,#9fb6ff)}#code .cm-variable-2{color:light-dark(#05a,#7cc7ff)}#code .cm-comment{color:light-dark(#8a8a6a,#8f8f78)}#code .cm-def{color:light-dark(#00f,#8fb5ff)}#code .cm-number{color:light-dark(#164,#8fe0a6)}
+@media(max-width:959px){#code{left:0;top:0;z-index:20}#code .cpath span{display:none}}
 .drill{border:1px solid var(--line);border-radius:14px;background:var(--bg);padding:12px 14px;margin:10px 0 4px;font-size:14px;position:relative}.drill h3{margin:0 0 6px;font-size:17px}.drill .x{position:absolute;right:8px;top:6px;border:0;background:none;font-size:20px;cursor:pointer;color:var(--mute);min-width:36px;min-height:36px}
 .drill dl{display:grid;grid-template-columns:7.5em 1fr;gap:6px 10px;margin:8px 0}.drill dt{color:var(--mute);font-size:13px}.drill dd{margin:0}
 .drill .code{margin:8px 0 0}.drill .hopn{font-size:12.5px;color:var(--mute);margin:10px 0 2px}.drill pre{margin:0;background:var(--panel);border-radius:8px;padding:6px 0;overflow-x:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}.drill pre span{display:block;padding:0 10px;white-space:pre}.drill pre .hit{background:light-dark(#fff3c4,#3a3212)}.drill pre i{font-style:normal;color:var(--mute);display:inline-block;width:3.2em;user-select:none}
@@ -145,6 +156,7 @@ aside{display:none}
 <header><button class="back" id="back" hidden aria-label="Back">‹ Back</button><a class="home" href="#home" id="appname">…</a><span class="sp"></span><nav class="nav"><a href="#all" id="n-all">Behaviors</a><a href="#records" id="n-rec">Records</a><a href="#walk-0" id="n-walk" hidden>PR walk</a></nav></header>
 <div class="app"><aside id="map" aria-label="Map of the app"></aside><main id="main"><p class="small">Loading the map…</p></main></div>
 <div class="walkbar" id="walkbar" hidden></div>
+<section id="code" hidden aria-label="Code"><div class="chead"><div class="crumbs"></div><button class="x" data-closecode aria-label="Close the code">×</button></div><div class="cpath"><code class="path"></code><a class="gh small" target="_blank" rel="noopener">GitHub</a><span class="small">⌘F to search</span></div><div class="ed"></div></section>
 <script>
 {
 const $ = (s) => document.querySelector(s);
@@ -252,6 +264,7 @@ function codeOf(at, label) {
   const ln = +at.split(':')[1];
   return `<div class="hopn">${esc(label)} · ${cite(at)}</div><pre>${sn[1].map((t, i) => `<span class="${sn[0] + i === ln ? 'hit' : ''}"><i>${sn[0] + i}</i>${esc(t)}</span>`).join('')}</pre>`;
 }
+function codeHops(s) { const hops = s.why || []; return hops.filter((x) => x.at).map((x, i) => ({ at: x.at, label: i === hops.length - 1 ? `${shortM(x.in)}: ${s.label.toLowerCase()}` : `${shortM(x.in)} calls ${x.call}` })); }
 function pathCode(s) { const hops = s.why || []; return hops.map((x, i) => codeOf(x.at, i === hops.length - 1 ? `${shortM(x.in)}: ${s.label.toLowerCase()}` : `${shortM(x.in)} calls ${x.call}${x.when?.length ? ` (${x.when.filter((w) => !/ block$/.test(w)).join('; ')})` : ''}`)).join(''); }
 function drillOf(h, n) {
   const OPV = { create: 'creates', update: 'changes', destroy: 'deletes' };
@@ -269,9 +282,35 @@ function drillOf(h, n) {
   else if (n.job) { const inside = flowOf(h).nodes.filter((m) => m.col === n.col && m.lane !== 2 && m.steps.some((x) => (x.why || []).some((y) => y.in === n.job))); body = `<p>Runs ${when}, so the person doesn't wait for it. Then it:</p><div class="chips">${inside.map((m) => `<span class="chip ${[...m.ops][0] || 'world'}">${esc(m.lane === 1 ? `${[...m.ops].map((o) => OPV[o]).join(', ')} ${m.title}` : m.title)}</span>`).join('') || '<span class="small">writes nothing the map shows</span>'}</div>`; }
   else body = `<p>Queued ${when}.</p>`;
   const st = n.lane === 0 ? null : n.steps[0];
-  const code = st && (st.why || []).length ? `<details class="code" ${n.world || n.unsure ? 'open' : ''}><summary>The code that gets here</summary>${pathCode(st)}</details>` : '';
+  const hops = st ? codeHops(st) : n.lane === 0 ? [{ at: h.core.at, label: `${shortM(h.core.id)} does the work` }] : [];
+  const code = hops.length ? `<div class="hoplist"><p class="kick" style="margin:12px 0 4px">The code that gets here</p>${hops.map((x, i) => `<button class="hop" data-code="${i}"><span>${esc(x.label)}</span><small>${esc(x.at.split('/').pop())}</small></button>`).join('')}</div>` : '';
+  S.codeHops = hops;
   return `<div class="drill"><button class="x" data-undrill aria-label="Close">×</button><p class="kick">${['Way in', 'Record', 'Background job', 'Outside the app'][n.lane]}</p><h3>${esc(n.title)}</h3>${body}${code}${n.go && n.rec ? `<p><a href="${goKey(n.go)}">Open the ${esc(short(n.rec))} record page</a></p>` : n.go ? `<p><a href="${goKey(n.go)}">Everything that uses ${esc(n.title)}</a></p>` : ''}</div>`;
 }
+// ---- code panel: the real files, editor-style, beside the behavior (CodeMirror, loaded on first use)
+let CM = null, FILES = null, CMLOAD = null;
+function loadEditor() {
+  if (CMLOAD) return CMLOAD;
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'vendor/codemirror.css'; document.head.append(css);
+  CMLOAD = Promise.all([new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'vendor/codemirror.js'; sc.onload = ok; sc.onerror = no; document.head.append(sc); }), fetch('src.json').then((r) => r.json()).then((j) => { FILES = j; })]);
+  return CMLOAD;
+}
+async function openCode(hops, i) {
+  S.code = { hops, i }; const pane = $('#code'); pane.hidden = false; document.body.classList.add('coding');
+  const x = hops[i], [file, line] = [x.at.split(':')[0], +x.at.split(':')[1] || 1];
+  $('#code .crumbs').innerHTML = hops.map((y, j) => `<button data-code="${j}" aria-current="${j === i}">${esc(y.label)}</button>`).join('<span>›</span>');
+  $('#code .path').textContent = file;
+  const gh = src(x.at); $('#code .gh').hidden = !gh; if (gh) $('#code .gh').href = gh;
+  try { await loadEditor(); } catch { $('#code .ed').textContent = 'The code viewer could not load.'; return; }
+  const text = FILES?.[file]; if (text == null) { $('#code .ed').textContent = 'This file is not included.'; return; }
+  if (!CM) CM = window.CodeMirror($('#code .ed'), { readOnly: true, lineNumbers: true, mode: 'ruby', viewportMargin: 50, extraKeys: { 'Cmd-F': 'findPersistent', 'Ctrl-F': 'findPersistent', 'Alt-G': 'jumpToLine' } });
+  if (CM.getValue() !== text) CM.setValue(text);
+  for (let l = 0; l < CM.lineCount(); l++) CM.removeLineClass(l, 'background', 'hit');
+  for (const y of hops) if (y.at.split(':')[0] === file) CM.addLineClass((+y.at.split(':')[1] || 1) - 1, 'background', y === x ? 'hit' : 'hit2');
+  CM.refresh(); CM.setCursor({ line: line - 1, ch: 0 });
+  const top = CM.charCoords({ line: line - 1, ch: 0 }, 'local').top; CM.scrollTo(null, Math.max(0, top - CM.getScrollInfo().clientHeight / 3));
+}
+function closeCode() { $('#code').hidden = true; document.body.classList.remove('coding'); S.code = null; }
 function drawDrill() { const h = S.flow; const n = h && S.drill && flowOf(h).nodes.find((x) => x.key === S.drill); for (const el of document.querySelectorAll('.drillbox')) el.innerHTML = n ? drillOf(h, n) : '<p class="small" style="margin:8px 2px">Tap a box to see what happens there, and the code behind it.</p>'; for (const g of document.querySelectorAll('.swim [data-drill]')) g.setAttribute('aria-pressed', String(g.dataset.drill === S.drill)); }
 const WHO = { http: 'web request', scheduled: 'timer', job: 'job', cli: 'command' };
 function swim(h) {
@@ -353,7 +392,7 @@ function stepList(h, lane, title) {
   for (const c of all) for (const x of c) cnt.set(x, (cnt.get(x) || 0) + 1);
   const odd = (s) => whenOf(s).filter((x) => cnt.get(x) <= h.steps.length / 2);
   return `<h3 style="font-size:14px">${title}</h3><ul class="steps">${st.map((s) => { const w = odd(s); const c = w.find((x) => /fails/.test(x)) ? 'only if something fails' : w.length === 1 && w[0].length < 48 ? `only ${w[0].replace(/^if /, 'if ').replace(/^not: /, 'unless ')}` : w.length ? 'only in some cases' : '';
-    return `<li><details><summary>${stepChip(s).replace(/^<a ([^>]*)href="[^"]*"([^>]*)>(.*)<\/a>$/, '<span $1$2>$3</span>')}${c ? `<span class="when">${c}</span>` : ''}${s.because ? '<span class="q">why?</span>' : ''}</summary><div class="why">${unsure(s) ? `<div class="because unsure-note">${esc(unsure(s).t)}</div>` : ''}${s.because ? `<div class="because">${esc(s.because)}</div>` : ''}${(s.why || []).map((x) => `<div class="hop"><code>${esc(shortM(x.in))}</code> calls <code>${esc(x.call || '')}</code>${x.when?.length ? ` <i>${esc(x.when.map((y) => y.length > 60 ? y.slice(0, 58) + '…' : y).join(', '))}</i>` : ''} ${cite(x.at)}</div>`).join('') || `<div class="small">${cite(s.at)}</div>`}</div></details></li>`; }).join('')}</ul>`;
+    return `<li><details><summary>${stepChip(s).replace(/^<a ([^>]*)href="[^"]*"([^>]*)>(.*)<\/a>$/, '<span $1$2>$3</span>')}${c ? `<span class="when">${c}</span>` : ''}${s.because ? '<span class="q">why?</span>' : ''}</summary><div class="why">${unsure(s) ? `<div class="because unsure-note">${esc(unsure(s).t)}</div>` : ''}${s.because ? `<div class="because">${esc(s.because)}</div>` : ''}${(s.why || []).map((x, i) => `<div class="hop"><code>${esc(shortM(x.in))}</code> calls <code>${esc(x.call || '')}</code>${x.when?.length ? ` <i>${esc(x.when.map((y) => y.length > 60 ? y.slice(0, 58) + '…' : y).join(', '))}</i>` : ''} ${x.at ? `<a href="#" class="small" data-at="${esc(JSON.stringify(codeHops(s)))}" data-i="${codeHops(s).findIndex((y) => y.at === x.at)}">${esc(x.at.split('/').pop())}</a>` : ''}</div>`).join('') || `<div class="small">${cite(s.at)}</div>`}</div></details></li>`; }).join('')}</ul>`;
 }
 // ---- ask a question about the page in front of you (Claude answers from the map's facts only)
 let SAMPLE = null;
@@ -485,7 +524,7 @@ function route() {
   $('#walkbar').hidden = true;
   for (const a of document.querySelectorAll('.nav a')) a.setAttribute('aria-current', String(a.getAttribute('href') === '#' + k || (k.startsWith('walk') && a.id === 'n-walk')));
   let m, where = '';
-  S.hl = { sel: null, on: null }; S.flow = null; S.drill = null;
+  S.hl = { sel: null, on: null }; S.flow = null; S.drill = null; if (S.code) closeCode();
   if ((m = /^h-(\d+)$/.exec(k)) && D.happenings[+m[1]]) { const h = D.happenings[+m[1]]; S.hl.on = piecesOf([h]); S.flow = h; where = `<b>${esc(h.name)}</b> touches what's left lit.`; showH(h); }
   else if ((m = /^t-(\d+)$/.exec(k)) && D.things[+m[1]]) { const t = D.things[+m[1]]; S.hl = { sel: 't:' + t.id, on: piecesOf([...t.by.create, ...t.by.update, ...t.by.destroy].map((id) => H.get(id))) }; where = `Lit: what the behaviors that write <b>${esc(t.id)}</b> also touch.`; showT(t); }
   else if ((m = /^w-([\w-]+)$/.exec(k)) && W.get(m[1])) { const w = W.get(m[1]); S.hl = { sel: 'w:' + w.id, on: piecesOf(w.by.map((id) => H.get(id))) }; showW(w); }
@@ -503,6 +542,9 @@ function route() {
 }
 
 document.addEventListener('click', (e) => {
+  const cb = e.target.closest('[data-code]'); if (cb) { const inPane = cb.closest('#code'); openCode(inPane ? S.code.hops : S.codeHops, +cb.dataset.code); return; }
+  const at = e.target.closest('[data-at]'); if (at) { e.preventDefault(); openCode(JSON.parse(at.dataset.at), +(at.dataset.i || 0)); return; }
+  if (e.target.closest('[data-closecode]')) { closeCode(); return; }
   const dr = e.target.closest('[data-drill]'); if (dr) { S.drill = S.drill === dr.dataset.drill ? null : dr.dataset.drill; drawDrill(); return; }
   if (e.target.closest('[data-undrill]')) { S.drill = null; drawDrill(); return; }
   const g = e.target.closest('[data-go]');
@@ -511,6 +553,7 @@ document.addEventListener('click', (e) => {
   if (c) { const box = document.getElementById(c.parentElement.dataset.x); const open = !box.hidden && box.dataset.open === c.dataset.c; box.hidden = open; box.dataset.open = c.dataset.c; if (!open) box.innerHTML = `<b>${{ seen: 'Seen in the code', guess: 'Guessed', cant: "Can't see" }[c.dataset.c]}</b><ul>${JSON.parse(box.dataset[c.dataset.c]).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`; }
 });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && S.code) { closeCode(); return; }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-drill]')) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); return; }
   if (e.target.closest?.('[data-go]') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.closest('[data-go]').dispatchEvent(new MouseEvent('click', { bubbles: true })); }
   const w = /^#walk-(\d+)$/.exec(location.hash); if (!w || e.target.matches?.('input')) return;

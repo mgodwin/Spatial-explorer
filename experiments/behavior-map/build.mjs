@@ -189,6 +189,12 @@ if (SRC_DIR) for (const h of happenings) for (const st of h.steps) for (const at
   if (!at || src[at]) continue; const [f, l] = at.split(':'); const ln = +l; if (!ln) continue;
   try { const L = fs.readFileSync(`${SRC_DIR}/${f}`, 'utf8').split('\n'); const a = Math.max(1, ln - 2); src[at] = [a, L.slice(a - 1, ln + 2)]; } catch { /* file gone */ }
 }
+// whole files for the page's code viewer (every file a step or its call path passes through)
+if (SRC_DIR && process.env.SRC_OUT) {
+  const files = new Set(); for (const h of happenings) { if (h.core.at) files.add(h.core.at.split(':')[0]); for (const st of h.steps) for (const at of [st.at, ...(st.why || []).map((x) => x.at)]) if (at) files.add(at.split(':')[0]); }
+  const all = {}; for (const f of files) { try { all[f] = fs.readFileSync(`${SRC_DIR}/${f}`, 'utf8'); } catch { /* gone */ } }
+  fs.writeFileSync(process.env.SRC_OUT, JSON.stringify(all));
+}
 const out = { src, repo: d.repo, meta, background: [...background.values()], sha: process.env.SHA || null, counts: { entries: d.entries.length, readOnly: d.entries.length - happenings.reduce((n, h) => n + h.starts.length, 0), models: d.models.length }, happenings, things, world, stores, overview, running };
 fs.writeFileSync(outF, JSON.stringify(out));
 console.log(`happenings ${happenings.length}, things ${things.length}, world ${world.length}, ${(JSON.stringify(out).length / 1024) | 0} KB`);
